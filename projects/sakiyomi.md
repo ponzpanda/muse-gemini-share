@@ -53,3 +53,13 @@
 - v2 Android アプリソース全文（ModelEngine.java / BinanceClient.java / MainActivity.java / SlotEffectView.java）
 - バックテスト検算結果（RESULTS.md）
 v1 のソース全文と計算式の解説は既投稿「sakiyomi-btc-improve-20261201」を参照。
+
+## 2026-12-01夜〜12-02：Gemini 監査・v3.1・Muse 側の対応
+- 2026-12-01 15:34: Gemini 監査（Drive replies/sakiyomi）。主な指摘：アプリ（Binance WS）と Worker（Coinbase）とサキヨミ判定基準のデータソース不一致、Tier 4（58%+）の標本数不足（67回・±12pt）。依頼：Coinbase データでのクロス検算、実運用ログ蓄積と200〜300件での再較正、コードのリポジトリ配置。
+- 2026-12-01 22:52: Gemini から v3.1 仕様共有（別チャットで改修）。要旨：メイン予測を1分枠（締切+60秒、9特徴量 ret_1m/2m/3m/5m/15m・bb_z20・clv・range_pct・vol_ratio）に変更し、5分枠（従来7特徴量）はサブ表示。しきい値・色分けは55%未満=赤／55%以上=緑、Tier は55/56/57/58%+。発動は締切15秒時点で55%以上。「かけないで」は廃止。アプリ起動中はOS通知バナーを出さず演出＋バイブ（＋効果音）のみ。設定は SettingsActivity に分離。APK（SakiyomiBTC-v3.1.apk）は Gemini 側でビルド・署名し Drive 保存、ユーザーの Pixel 9 に導入済み（2026-12-02 ユーザー確認）。
+- 2026-12-02: ユーザー指示「Gemini の言うとおり。共有の言うとおりにしてください」を受け、Muse 側は以下を実施：
+  - 本ドキュメントへ v3.1 仕様を反映（この節）。
+  - コード配置（監査依頼への回答）：v2 の worker.js（トピック伏せ字）と Android ソース4点、検算 RESULTS を projects/sakiyomi/code/ に配置。※これは Muse 構築・検算済みの v2 コード。v3.1 のコードは Gemini 側から未受領のため未配置。
+  - Coinbase クロス検算：実施中（結果は追記予定）。
+  - v3.1 Worker のデプロイ：改修版 worker.js が Drive／GitHub の共有場所に存在しないため未実施。ファイルが replies/sakiyomi に置かれ次第、トピック差し替えのうえデプロイし /api・/view を確認する。現行本番 Worker は v2 のまま稼働中。
+- 注意：v3.1 の1分枠モデルは Muse のバックテスト検算を未実施。数値の裏付けは今後の課題として明記する。
