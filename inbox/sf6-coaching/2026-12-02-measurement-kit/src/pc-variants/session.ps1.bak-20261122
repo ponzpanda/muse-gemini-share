@@ -1,0 +1,139 @@
+# SF6 session kit - main session script (v2, xperf edition).
+# Started by the SF6SessionStart scheduled task (interactive, highest).
+# Flow: start recorders -> launch SF6 -> wait for game exit (or STOP flag)
+#       -> stop recorders -> write DONE flag for Muse.
+# Recorders: xperf kernel trace (DPC / ISR / hard pagefaults), sampler.ps1
+# (perf counters + nvidia-smi), PresentMon (frame times).
+# -Test: dry run against dwm.exe for 30 seconds, no game launch.
+param([switch]$Test)
+
+$ErrorActionPreference = 'Continue'
+$kit   = 'C:\Users\jshos\Muse\sf6-session-kit'
+$flags = Join-Path $kit 'flags'
+$sessionsRoot = 'C:\Users\jshos\Muse\sessions'
+$xperf = 'C:\Program Files (x86)\Windows Kits\10\Windows Performance Toolkit\xperf.exe'
+foreach ($d in @($flags, $sessionsRoot)) {
+  if (-not (Test-Path $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
+}
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$sessionDir = Join-Path $sessionsRoot $stamp
+New-Item -ItemType Directory -Path $sessionDir -Force | Out-Null
+$logFile = Join-Path $sessionDir 'session.log'
+function Log($m) {
+  $line = '{0} {1}' -f (Get-Date -Format 'HH:mm:ss'), $m
+  Add-Content -Path $logFile -Value $line -Encoding utf8
+}
+
+# --- single-run lock -------------------------------------------------------
+$lockFile = Join-Path $flags 'SESSION-RUNNING.txt'
+if (Test-Path $lockFile) {
+  $old = (Get-Content $lockFile -Raw).Trim()
+  Log "abort: another session seems to be running ($old)"
+  return
+}
+[IO.File]::WriteAllText($lockFile, "session=$sessionDir pid=$PID started=$stamp")
+
+# --- flags for Muse --------------------------------------------------------
+[IO.File]::WriteAllText((Join-Path $flags "STARTED-$stamp.txt"), $sessionDir)
+Log "session start v2 (test=$Test) dir=$sessionDir"
+
+# --- start xperf kernel trace ------------------------------------------------
+$etlFile = Join-Path $sessionDir 'kernel.etl'
+& $xperf -stop 2>$null | Out-Null
+& $xperf -on PROC_THREAD+LOADER+DPC+INTERRUPT+HARD_FAULTS -f $etlFile -BufferSize 1024 -MinBuffers 32 -MaxBuffers 128 2>$null | Out-Null
+if ($LASTEXITCODE -eq 0) { Log 'xperf trace started' } else { Log "xperf start FAILED exit=$LASTEXITCODE" }
+
+# --- start perf counter + GPU sampler -----------------------------------------
+$samplerStop = Join-Path $sessionDir 'sampler-stop.txt'
+$samplerCsv = Join-Path $sessionDir 'system.csv'
+$samplerArgs = '-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $kit 'sampler.ps1') + '" -OutFile "' + $samplerCsv + '" -StopFlag "' + $samplerStop + '"'
+$samplerProc = Start-Process 'powershell.exe' -ArgumentList $samplerArgs -WindowStyle Hidden -PassThru
+Log "sampler pid=$($samplerProc.Id)"
+
+# --- start network latency sampler (shares the sampler stop flag) ---------------
+$netCsv = Join-Path $sessionDir 'net.csv'
+$netArgs = '-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $kit 'net-sampler.ps1') + '" -OutFile "' + $netCsv + '" -StopFlag "' + $samplerStop + '"'
+$netProc = Start-Process 'powershell.exe' -ArgumentList $netArgs -WindowStyle Hidden -PassThru
+Log "net sampler pid=$($netProc.Id)"
+
+# --- launch game / pick PresentMon target ------------------------------------
+if ($Test) {
+  $targetName = 'dwm'
+  Log 'test mode: target dwm.exe, fixed 30 s'
+} else {
+  $targetName = 'StreetFighter6'
+  Start-Process 'steam://rungameid/1364780'
+  Log 'SF6 launch requested via steam'
+}
+$gameProc = $null
+$waitDeadline = (Get-Date).AddSeconds(180)
+while ((Get-Date) -lt $waitDeadline) {
+  $gameProc = Get-Process $targetName -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($gameProc) { break }
+  Start-Sleep -Seconds 2
+}
+if (-not $gameProc) {
+  Log "target process $targetName never appeared; wrapping up"
+} else {
+  Log "target process up: $($gameProc.ProcessName) pid=$($gameProc.Id) at $(Get-Date -Format 'HH:mm:ss')"
+  # --- start PresentMon now that the target exists ---
+  $pmCsv = Join-Path $sessionDir 'frametime.csv'
+  $pmArgs = @('--process_name', "$targetName.exe", '--output_file', $pmCsv,
+              '--no_console_stats', '--date_time',
+              '--session_name', 'SF6Kit', '--stop_existing_session',
+              '--terminate_on_proc_exit')
+  $pmProc = Start-Process (Join-Path $kit 'PresentMon.exe') -ArgumentList $pmArgs -WindowStyle Hidden -PassThru
+  Log "presentmon pid=$($pmProc.Id)"
+  # --- wait for game exit / stop flag / timeout ---
+  if ($Test) {
+    Start-Sleep -Seconds 30
+  } else {
+    $maxEnd = (Get-Date).AddHours(4)
+    while ((Get-Date) -lt $maxEnd) {
+      if (-not (Get-Process $targetName -ErrorAction SilentlyContinue)) { Log 'game process exited'; break }
+      if (Get-ChildItem $flags -Filter 'STOP-*.txt' -ErrorAction SilentlyContinue) { Log 'stop flag detected'; break }
+      Start-Sleep -Seconds 2
+    }
+  }
+  Log "play phase ended at $(Get-Date -Format 'HH:mm:ss')"
+  # --- stop PresentMon ---
+  & (Join-Path $kit 'PresentMon.exe') --session_name SF6Kit --terminate_existing_session 2>$null
+  Start-Sleep -Seconds 2
+  Stop-Process -Name PresentMon -Force -ErrorAction SilentlyContinue
+  if (Test-Path $pmCsv) { Log "frametime.csv lines: $((Get-Content $pmCsv | Measure-Object -Line).Lines)" }
+  else { Log 'frametime.csv NOT created' }
+}
+
+# --- stop sampler ---------------------------------------------------------------
+[IO.File]::WriteAllText($samplerStop, 'stop')
+Start-Sleep -Seconds 3
+Stop-Process -Id $samplerProc.Id -Force -ErrorAction SilentlyContinue
+Stop-Process -Id $netProc.Id -Force -ErrorAction SilentlyContinue
+Log 'sampler stopped'
+
+# --- stop xperf and build reports ----------------------------------------------
+& $xperf -stop 2>$null | Out-Null
+if (Test-Path $etlFile) { Log "kernel.etl MB: $([math]::Round((Get-Item $etlFile).Length / 1MB, 1))" }
+& $xperf -i $etlFile -o (Join-Path $sessionDir 'dpcisr.txt') -a dpcisr 2>$null | Out-Null
+Log "dpcisr report exit=$LASTEXITCODE"
+& $xperf -i $etlFile -o (Join-Path $sessionDir 'hardfaults.txt') -a hardfault 2>$null | Out-Null
+Log "hardfault report exit=$LASTEXITCODE"
+
+# --- delete the raw trace once both text reports look complete ------------------
+# kernel.etl is 100-400 MB per session and only the text reports are collected.
+$dpcFile = Join-Path $sessionDir 'dpcisr.txt'
+$hfFile = Join-Path $sessionDir 'hardfaults.txt'
+$reportsOk = ((Test-Path $dpcFile) -and ((Get-Item $dpcFile).Length -gt 1024)) -and `
+             ((Test-Path $hfFile) -and ((Get-Item $hfFile).Length -gt 1024))
+if ((Test-Path $etlFile) -and $reportsOk) {
+  Remove-Item $etlFile -Force -ErrorAction SilentlyContinue
+  if (Test-Path $etlFile) { Log 'kernel.etl delete FAILED' } else { Log 'kernel.etl deleted after report generation' }
+} elseif (Test-Path $etlFile) {
+  Log 'kernel.etl KEPT: report generation looks incomplete'
+}
+
+# --- done flag ------------------------------------------------------------------
+[IO.File]::WriteAllText((Join-Path $flags "DONE-$stamp.txt"), $sessionDir)
+Remove-Item $lockFile -Force -ErrorAction SilentlyContinue
+Get-ChildItem $flags -Filter 'STOP-*.txt' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+Log 'session done'
