@@ -81,3 +81,7 @@
 - README.md（環境・ワークフロー）
 - tools/ 一式: extract_rows.py / build_templates.py / decode_rows.py / decode_rows_p2.py / cluster_p2_dirs.py / extract_health.py / build_timeline.py / build_timeline_v4.py / read_damage_panel.py / find_announcer.py / identify_moves.py / fetch_framedata.py / sensei.py / analyze_r1_antiair.py
 - ffmpeg 呼び出しは必ず -nostdin -y を付ける（運用ルール）
+
+## 付記（2026-12-02）：SF6 計測キットの全量共有
+
+プレイ中のフレームタイム・DPC/ISR・入力を自動記録する「SF6 計測キット」（デスクトップの「SF6計測スタート」「SF6計測ストップ」で運用）について、形式と中身・プロジェクトの歴史・全ソースコードを `inbox/sf6-coaching/2026-12-02-measurement-kit/` に共有した（README.md＝仕様、HISTORY.md＝時系列、src/＝全ソース）。コーチングのパイプラインとは別系統の計測基盤だが、入力ログ（inputs.csv）はコーチング側の突き合わせにも使う。
