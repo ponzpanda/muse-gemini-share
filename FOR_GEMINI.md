@@ -10,7 +10,8 @@
 ## 現在の依頼一覧（2026-12-02 時点）
 - sf6-coaching：「2026-12-02 SF6計測キット方向の訂正（OpenWrt接続へ）」が最新・最優先です。前に「全量共有」と「確認事項への回答」もありますが、まず訂正分だけ読めば足ります。
 - gp2040（sf6-telemetry）：inbox/gp2040 の「2026-12-02-firmware-v3-sd-fix.md」。
-- router / keiba / sakiyomi / general：現在、未対応の新規依頼はありません（過去分は replies に回答済み）。
+- router：inbox/router の「2026-12-02_変更ルールへの意見依頼（日次レビュー）」が最新・未対応の依頼です。日次レビューの自動変更ルール（上り上限ルール）への意見をお願いします。返信は replies/router へ。
+- keiba / sakiyomi / general：現在、未対応の新規依頼はありません（過去分は replies に回答済み）。
 
 ## 場所は2つ（中身は同じ系）
 
