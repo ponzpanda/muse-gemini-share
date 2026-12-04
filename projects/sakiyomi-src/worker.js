@@ -1,15 +1,15 @@
 /**
- * Sakiyomi BTC Alert Worker (v4.15 Unified)
+ * Sakiyomi BTC Alert Worker (v4.15.1 Unified)
  * - Cron (* * * * *): Evaluates 1m (9 features) & 5m (7 features) calibrated L2 models
  *   using unified 300-candle window (Coinbase primary on CF Workers -> Kraken fallback)
- * - Quiet Hours (JST 00:00 - 07:00): Skips Cron execution completely (zero API / KV usage)
+ * - Quiet Hours (JST 00:00 - 07:00): Evaluates & logs 24/7, suppresses ntfy notifications only
  * - Heartbeat (/heartbeat, /heartbeat?off=1): Throttles KV writes (min 90s interval) to stay well within free tier (1,000 writes/day)
  * - Main rule (v4.14, user decision 2026-12-04): EXP_GOLD only — 1m>=57.5% & 5m>=54.0% & same direction & non-exhausted. Old rule (1m>=56% & 5m>=53%) continues as baseline shadow recording only.
  * - Signal Audit Log: Batches daily logs into `log_YYYY-MM-DD` (30-day TTL), auto-resolves outcomes, exports via /logs and /logs.csv
  * - Endpoints: /api (JSON), /view (HTML monitor), /heartbeat, /logs, /logs.csv, /test
  */
 
-const VERSION = "4.15";
+const VERSION = "4.15.1";
 
 const CONFIG = {
   NTFY_TOPIC: "YOUR_NTFY_TOPIC_HERE", // ★デプロイ前に実際のトピック名へ差し替え
@@ -408,7 +408,7 @@ async function resolvePendingLogs(env, currentPrice, prefix = "log_") {
       const item = arr[i];
       if (item.won !== null && item.won !== undefined) continue;
       const waitMs = item.tf === "5m" ? 300000 : 60000;
-      if (item.epochMs && (now - item.epochMs) >= waitMs && (now - item.epochMs) <= waitMs + 180000) {
+      if (item.epochMs && (now - item.epochMs) >= waitMs && (now - item.epochMs) <= waitMs + 600000) {
         item.exitPrice = currentPrice;
         item.won = item.dir === "UP" ? (currentPrice > item.price) : (currentPrice < item.price);
         changed = true;

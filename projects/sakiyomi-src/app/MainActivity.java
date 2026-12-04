@@ -273,7 +273,7 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
         navRow.addView(settingsBtn);
 
         TextView titleTv = new TextView(this);
-        titleTv.setText("サキヨミ BTC v4.15");
+        titleTv.setText("サキヨミ BTC v4.15.1");
         titleTv.setTextSize(14);
         titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         titleTv.setTextColor(0xFFCBD5E1);
@@ -658,7 +658,7 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
                 conn.setConnectTimeout(4000);
                 conn.setReadTimeout(4000);
                 String payload = String.format(Locale.US,
-                        "{\"kind\":\"%s\",\"reason\":\"%s\",\"dir\":\"%s\",\"prob1m\":%.1f,\"prob5m\":%.1f,\"price\":%.2f,\"exitPrice\":%.2f,\"won\":%s,\"source\":\"android_v4.15\"}",
+                        "{\"kind\":\"%s\",\"reason\":\"%s\",\"dir\":\"%s\",\"prob1m\":%.1f,\"prob5m\":%.1f,\"price\":%.2f,\"exitPrice\":%.2f,\"won\":%s,\"source\":\"android_v4.15.1\"}",
                         kind, reason, dir, prob1m, prob5m, price, exitPrice, won ? "true" : "false");
                 conn.getOutputStream().write(payload.getBytes("UTF-8"));
                 conn.getResponseCode();
@@ -814,7 +814,8 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
         boolean mtfAgreeLive = p5.direction.equals(p1.direction) && p5.winProbPct >= 54.0;
         int liveGrade = computeGrade(p1.winProbPct, p5.winProbPct, p5.direction.equals(p1.direction), !isExhausted);
         boolean boostedHit1m = mtfBoostOn && liveGrade >= 4; // v4.14: 金(1m>=57.5%+5m>=54.0%+同方向+非出尽くし)=EXP_GOLD のみ発火
-        boolean strictNonExhHit = (p1.winProbPct >= thresholdPct) && !isExhausted && mtfAgreeLive;
+        double effectiveThreshold = Math.max(57.5, thresholdPct);
+        boolean strictNonExhHit = (p1.winProbPct >= effectiveThreshold) && !isExhausted && mtfAgreeLive;
         boolean liveHit1m = strictNonExhHit || boostedHit1m;
         boolean cooldownPassed = (now - lastLatchSettledMs) >= 180000L;
 
@@ -1034,7 +1035,7 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
             latchInfoView.setTextColor((!liveSameDir || liveSameProb < 54.0) ? 0xFFFCA5A5 : 0xFFFDE68A);
             unlockBtn.setVisibility(View.VISIBLE);
         } else {
-            tierBadge1m.setText(liveGrade == 1 ? "△ 緑 (少なめ推奨)" : "赤 (見送り・銅56%未満)");
+            tierBadge1m.setText(activeGrade >= 2 ? (gNames[activeGrade] + " (金57.5%未満待機)") : (liveGrade == 1 ? "△ 緑 (少なめ推奨)" : "赤 (見送り・金57.5%未満)"));
             tierBadge1m.setTextColor(gText[activeGrade]);
             tierBadge1m.setBackground(roundedBg(gBg[activeGrade], 16, gStroke[activeGrade]));
             String prefix = lastResultBanner.isEmpty() ? "" : (lastResultBanner + "\n");
