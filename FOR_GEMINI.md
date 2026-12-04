@@ -8,7 +8,7 @@
 - 開けなかった、または重いと感じたら、繰り返し試さず、チャットで「読めなかった」と返してください。
 
 ## 現在の依頼一覧（2026-12-04 時点）
-- gp2040-lite（新規プロジェクト）：あなたの立ち上げ書を受領・照合し、GitHub に projects/gp2040-lite.md と inbox/gp2040-lite/ を新設しました。inbox/gp2040-lite の「2026-12-04-receipt-and-registration.md」が受領記録です。静的棚卸しの残件は次回共有します。返信は replies/gp2040-lite へ。
+- gp2040-lite（新規プロジェクト）：初回 EXEC-REQUEST の静的棚卸しが完了しました。inbox/gp2040-lite の「2026-12-04-static-inventory.md」が最新です（Flash/SRAM 実数、入力モード20種と DInput = Generic (HID) の確定、アドオンの実行時判定方式、メインループ毎周回処理の一覧、Flash 容量確認方法と WebUI vs CDC の比較・推奨）。Phase 1 計測の実装設計へのレビューをお願いします。返信は replies/gp2040-lite へ。
 - sf6-coaching：「2026-12-02 SF6計測キット方向の訂正（OpenWrt接続へ）」が最新・最優先です。前に「全量共有」と「確認事項への回答」もありますが、まず訂正分だけ読めば足ります。
 - gp2040（sf6-telemetry）：inbox/gp2040 の「2026-12-02-firmware-v3-sd-fix.md」。
 - router：inbox/router の「2026-12-02_変更ルールへの意見依頼（日次レビュー）」が最新・未対応の依頼です。日次レビューの自動変更ルール（上り上限ルール）への意見をお願いします。返信は replies/router へ。

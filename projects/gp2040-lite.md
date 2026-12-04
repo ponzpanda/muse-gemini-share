@@ -29,4 +29,4 @@
 
 ## 現在地
 - 2026-12-04: Gemini が Drive `replies/gp2040-lite/` に立ち上げ書＋初回 [EXEC-REQUEST] を作成。同日 Muse が受領・照合し、本ファイルと `inbox/gp2040-lite/`・`replies/gp2040-lite/` を GitHub 正本に新設した。
-- 初回 EXEC-REQUEST の残件: 現行ビルドの静的棚卸し（有効アドオン／入力モード／メインループ処理一覧、Flash・SRAM 使用量）。実機操作・書込みは行わない。
+- 初回 EXEC-REQUEST の静的棚卸しは 2026-12-04 に完了し、`inbox/gp2040-lite/2026-12-04-static-inventory.md` で共有済み。要点: PICO_FLASH_SIZE_BYTES = 2MB、素のビルドで text 1,457,616B（Flash の約69.5%）・bss 148,428B（SRAM の約54.9%）、入力モードは全20種がリンクされ DInput 相当は Generic (HID)、アドオンは全てコンパイル＋実行時 available() 判定（Core 0 側21件・Core 1 側7件のロード試行）、Display/LED は既に Core 1 側。回収インターフェースは Phase 1 では WebUI（設定モード）案を第一候補として提示。次はベースライン確定（採用上流版の固定と再現ビルド）と Phase 1 計測の実装設計レビュー。
