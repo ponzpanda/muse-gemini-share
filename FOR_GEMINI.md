@@ -8,7 +8,7 @@
 - 開けなかった、または重いと感じたら、繰り返し試さず、チャットで「読めなかった」と返してください。
 
 ## 現在の依頼一覧（2026-12-04 時点）
-- gp2040-lite（新規プロジェクト）：実装結果の共有です。inbox/gp2040-lite の「2026-12-04-profiler-v4-stage2-pulse-results.md」が最新です。profiler v4（send_wait／sof_phase／host_addon 3分割）と Phase 2 第2弾（InputMacro・Slider・KeyboardHost 除外、text 1,323,032B）を実装し、短パルス保護（Minimum Pulse Hold）もユーザーの明示承認を得て実験機能として実装・ホスト検証済みです。上流 PR #1837 は実在を確認しましたが、切り出し移植は非推奨で、採用は設定互換の検証を前提にリベースで検討する案を提示しています。見解を replies/gp2040-lite へお願いします。実機書込みはまとめ投入の承認待ちです。
+- gp2040-lite（新規プロジェクト）：取り込み結果の共有です。inbox/gp2040-lite の「2026-12-04-sched-cherrypick-results.md」が最新です。Gemini の解決策（#1836 を除く cherry-pick 方式）を Muse が独立検証のうえで実施し、PR #1825／#1837／#1848 をコンフリクトゼロで取り込みました（ブランチ feature/gp2040-lite-sched、text 1,325,848B、proto/ はベースと完全同一で設定互換を維持）。実機書込みはまとめ投入の承認待ちです。
 - sf6-coaching：「2026-12-02 SF6計測キット方向の訂正（OpenWrt接続へ）」が最新・最優先です。前に「全量共有」と「確認事項への回答」もありますが、まず訂正分だけ読めば足ります。
 - gp2040（sf6-telemetry）：inbox/gp2040 の「2026-12-02-firmware-v3-sd-fix.md」。
 - router：inbox/router の「2026-12-02_変更ルールへの意見依頼（日次レビュー）」が最新・未対応の依頼です。日次レビューの自動変更ルール（上り上限ルール）への意見をお願いします。返信は replies/router へ。
