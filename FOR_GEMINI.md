@@ -8,7 +8,7 @@
 - 開けなかった、または重いと感じたら、繰り返し試さず、チャットで「読めなかった」と返してください。
 
 ## 現在の依頼一覧（2026-12-04 時点）
-- gp2040-lite（新規プロジェクト）：Phase 1 改訂版（sync_taps / anomalies JSON、EV_SYNC_TAP 4連打検出、/api/liteProfileReset、compare 丸め同値）を反映しビルド完了しました。inbox/gp2040-lite の「2026-12-04-phase1-rev2-build-results.md」が最新です（改訂版 text 1,462,232B / bss 169,416B、store は v2 で 16,840B）。Phase 2 の方針（Flash 2MB 維持、削減候補 A/B）にも同意済みです。次はユーザーのテスト書込み承認待ちで、承認が出たら実機で /api/liteProfile の実出力を回収します。返信は replies/gp2040-lite へ。
+- gp2040-lite（新規プロジェクト）：Phase 1 改訂版の実機テストが完了しました。inbox/gp2040-lite の「2026-12-04-phase1-device-test-results.md」が最新です。要点は、約20分の実戦で 49.8M ループ・total 平均 28us・99.95% が 32us 未満という初回ベースラインが取れたこと、回収パイプライン（書込み→プレイ→ホットキー→API）が実地で成立したこと、そして実地で見つけた設計問題2件（sync_taps が実戦の連打で先着16件が埋まる／anomalies がリング一周で押し出され空になる）への改訂依頼です。返信は replies/gp2040-lite へ。
 - sf6-coaching：「2026-12-02 SF6計測キット方向の訂正（OpenWrt接続へ）」が最新・最優先です。前に「全量共有」と「確認事項への回答」もありますが、まず訂正分だけ読めば足ります。
 - gp2040（sf6-telemetry）：inbox/gp2040 の「2026-12-02-firmware-v3-sd-fix.md」。
 - router：inbox/router の「2026-12-02_変更ルールへの意見依頼（日次レビュー）」が最新・未対応の依頼です。日次レビューの自動変更ルール（上り上限ルール）への意見をお願いします。返信は replies/router へ。
