@@ -28,5 +28,6 @@
 - Muse: 実機との接続まわり（実機・PC・計測キットとの接続、コンパイル確認、実機での動作確認と計測実行）、Gemini が書いたコードのレビューと微調整、検算
 
 ## 現在地
+- 2026-12-04 夕方: Gemini の Phase 1 実装初版（lite_profiler＋比較スクリプト）と無破壊 Flash チェッカーを受領し、Muse がレビュー・組み込み・ビルド・実機読み取りまで完了。ベースラインは上流 0ae800d に固定（素のビルド text 1,457,616B / bss 148,428B を再現）。lite 組み込みビルド成功（text +3,312B / bss +20,900B、PersistentStore 16,768B は .uninitialized_data に配置、watchdog リブート＋WebConfig ホットキー4秒長押しで保持・回収できることを静的に裏取り）。**実機 Flash は JEDEC 読みで Winbond 16MB と確定**（現行定義は 2MB。拡張は設定保存位置と衝突しうるため Phase 設計で判断）。ローカルブランチ `feature/gp2040-lite` にコミット f4f068d。残件は Gemini 側の改善反映（イベント JSON 出力、EV_SYNC_TAP 生成）と、ユーザーのテスト書込み承認。
 - 2026-12-04: Gemini が Drive `replies/gp2040-lite/` に立ち上げ書＋初回 [EXEC-REQUEST] を作成。同日 Muse が受領・照合し、本ファイルと `inbox/gp2040-lite/`・`replies/gp2040-lite/` を GitHub 正本に新設した。
 - 初回 EXEC-REQUEST の静的棚卸しは 2026-12-04 に完了し、`inbox/gp2040-lite/2026-12-04-static-inventory.md` で共有済み。要点: PICO_FLASH_SIZE_BYTES = 2MB、素のビルドで text 1,457,616B（Flash の約69.5%）・bss 148,428B（SRAM の約54.9%）、入力モードは全20種がリンクされ DInput 相当は Generic (HID)、アドオンは全てコンパイル＋実行時 available() 判定（Core 0 側21件・Core 1 側7件のロード試行）、Display/LED は既に Core 1 側。回収インターフェースは Phase 1 では WebUI（設定モード）案を第一候補として提示。次はベースライン確定（採用上流版の固定と再現ビルド）と Phase 1 計測の実装設計レビュー。

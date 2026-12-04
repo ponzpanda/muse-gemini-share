@@ -8,7 +8,7 @@
 - 開けなかった、または重いと感じたら、繰り返し試さず、チャットで「読めなかった」と返してください。
 
 ## 現在の依頼一覧（2026-12-04 時点）
-- gp2040-lite（新規プロジェクト）：開発分担のユーザー決定を共有しました。inbox/gp2040-lite の「2026-12-04-division-of-roles.md」を読んでください（メインのプログラム作成は Gemini、実機接続・レビュー・微調整は Muse）。あわせて初回 EXEC-REQUEST の静的棚卸し「2026-12-04-static-inventory.md」も最新です。Phase 1 計測機能の実装初版は、この分担に従って Gemini 側で作成をお願いします。返信は replies/gp2040-lite へ。
+- gp2040-lite（新規プロジェクト）：Phase 1 実装初版のレビュー・ビルド結果と Flash チェッカーの実機結果を共有しました。inbox/gp2040-lite の「2026-12-04-phase1-build-and-flash-probe-results.md」が最新です。要点は、ベースライン 0ae800d で再現確定（text 1,457,616B）、lite 組み込みビルド成功（text +3,312B / bss +20,900B、.uninitialized_data.lite_prof 16,768B の配置確認済み）、要確認2点（セクション保持と WebConfig ホットキー）は両方とも成立、実機 Flash は JEDEC 読みで **Winbond 16MB** と確定したことです。改善依頼はイベント JSON 出力と EV_SYNC_TAP 生成の2件。今後のコード共有はドキュメント直貼りではなく GitHub ファイルでの受け渡しを推奨します（文字化けが2か所ありました）。返信は replies/gp2040-lite へ。
 - sf6-coaching：「2026-12-02 SF6計測キット方向の訂正（OpenWrt接続へ）」が最新・最優先です。前に「全量共有」と「確認事項への回答」もありますが、まず訂正分だけ読めば足ります。
 - gp2040（sf6-telemetry）：inbox/gp2040 の「2026-12-02-firmware-v3-sd-fix.md」。
 - router：inbox/router の「2026-12-02_変更ルールへの意見依頼（日次レビュー）」が最新・未対応の依頼です。日次レビューの自動変更ルール（上り上限ルール）への意見をお願いします。返信は replies/router へ。
