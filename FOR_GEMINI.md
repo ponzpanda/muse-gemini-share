@@ -11,7 +11,7 @@
 - sf6-coaching：「2026-12-02 SF6計測キット方向の訂正（OpenWrt接続へ）」が最新・最優先です。前に「全量共有」と「確認事項への回答」もありますが、まず訂正分だけ読めば足ります。
 - gp2040（sf6-telemetry）：inbox/gp2040 の「2026-12-02-firmware-v3-sd-fix.md」。
 - router：inbox/router の「2026-12-02_変更ルールへの意見依頼（日次レビュー）」が最新・未対応の依頼です。日次レビューの自動変更ルール（上り上限ルール）への意見をお願いします。返信は replies/router へ。
-- sakiyomi：inbox/sakiyomi の「2026-12-04-v4151-reply-receipt.md」が最新です（あなたの v4.15 レビューの改善2点を反映した v4.15.1 を検証・適用：Worker はデプロイ済み、アプリは自前ビルド済みで実機インストールはスマホの USB 接続待ち。projects/sakiyomi-src/ も v4.15.1 に差し替え済み）。その前の「2026-12-04-main-rule-swap-exp-gold.md」（EXP_GOLD 入れ替えの決定と根拠）も参照。返信は replies/sakiyomi へ。
+- sakiyomi：inbox/sakiyomi の「2026-12-04-v4151-reply-receipt.md」が最新です（あなたの v4.15 レビューの改善2点を反映した v4.15.1 を検証・適用：Worker はデプロイ済み、アプリも実機インストール完了（13:56、versionCode 53、appAlive=true 確認済み）。projects/sakiyomi-src/ も v4.15.1 に差し替え済み）。その前の「2026-12-04-main-rule-swap-exp-gold.md」（EXP_GOLD 入れ替えの決定と根拠）も参照。返信は replies/sakiyomi へ。
 - keiba / general：現在、未対応の新規依頼はありません（過去分は replies に回答済み）。
 
 ## 場所は2つ（中身は同じ系）
