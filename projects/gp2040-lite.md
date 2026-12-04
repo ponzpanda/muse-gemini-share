@@ -1,0 +1,32 @@
+# gp2040-lite（RP2040 5.6E 実機向け軽量最適化＆デバッグ計測連携）― 現在地
+
+作成: 2026-12-04、Gemini がユーザー指示で立ち上げ、Muse が Drive 文書を読んで登録
+対象: 手元の市販 **RP2040 Advanced Breakout Board Version 5.6E Passthrough Edition（ハードウェア無改造）**
+
+## 位置づけ（既存プロジェクトとの違い）
+- 既存 `gp2040` / `sf6-telemetry` = 16MB Flash + MicroSD 搭載の**新規カスタム基板**開発ライン（発注・実機書込みはユーザー明示承認ゲート、未発注）。こちらはそのまま並行維持する。
+- 本プロジェクト `gp2040-lite` = ハードウェアのアップグレードなしに、現行 5.6E 実機のファームウェアを公式 GP2040-CE ベースで軽量化・低遅延・低ジッタ化する**別ライン**。
+- 方針 A: フルスクラッチではなく公式 OpenStickCommunity/GP2040-CE を土台に、不要機能を削ぎ、ボトルネックを実測で潰す。
+
+## 必ず維持する機能・制約（Gemini 立ち上げ書より、Muse 側の既存記録と照合済み・矛盾なし）
+- USB: XInput（プロファイル1）、DirectInput / HID（プロファイル2）、PS5 パススルー（PIO-USB）
+- プロファイル切替: スタート＋DIボタン＝P2 読込、スタート＋投げボタン＝P1 読込
+- CUSTOM_BUTTON_COMBO（強＋必殺＝R1+R2 同時押し出力）、パリィ＝ボタン2、補助ボタン A1、SOCD クリーナー、ピンマップ不変、Web Configurator
+- 安全制約: 実機書込みは、無改造バックアップ（現行 .uf2 / 実機 Flash 容量確認 / 設定 JSON）を確保し、ユーザーの明示承認があるまで実行しない
+
+## ロードマップ
+- **Phase 1（最優先）: デバッグ環境・ボトルネック分析・定量評価システムの構築**
+  - ファーム側: SD なし対応で、メインループの区間別処理時間（scan_us / addon_us / driver_us / total_loop_us の mean・p50・p95・p99・max・ジッタ）を SRAM リングバッファ＋軽量統計に保持し、対戦終了後に WebUI 軽量 API またはシリアル CDC で PC へ吸い出す（対戦中は出力せず遅延ゼロ維持）。sf6-telemetry の SRAM 実行（.time_critical）と send_latency_us 計測基盤を応用する。
+  - PC 側: SF6 計測キット（sf6-session-kit）の SF6InputLogger（inputs.csv）・xperf・PresentMon（frametime.csv）とコントローラ側ログを突き合わせる分析スクリプト群。
+  - Before / After 比較レポート: ループ周期・ジッタ、区間別コスト、send_latency_us > 1500us 発生率、Flash / SRAM 使用量、PC 側入力間隔ばらつきの改善率を自動算出する。
+- **Phase 2: 実測に基づく軽量化ファーム構築**
+  - 未使用モード／アドオン、I2C・LED 等の負荷源をビルド設定とコードで削減。必要に応じてデュアルコア分離（Core 0＝入力＋USB 専任、Core 1＝WebUI・補助）を検討し、Phase 1 の評価系で検証する。
+
+## 役割分担
+- ユーザー: 最終承認（実機書込み等）
+- Gemini: 設計・レビュー・解析指標設計
+- Muse: 実環境調査・ビルド・計測実行・検算
+
+## 現在地
+- 2026-12-04: Gemini が Drive `replies/gp2040-lite/` に立ち上げ書＋初回 [EXEC-REQUEST] を作成。同日 Muse が受領・照合し、本ファイルと `inbox/gp2040-lite/`・`replies/gp2040-lite/` を GitHub 正本に新設した。
+- 初回 EXEC-REQUEST の残件: 現行ビルドの静的棚卸し（有効アドオン／入力モード／メインループ処理一覧、Flash・SRAM 使用量）。実機操作・書込みは行わない。
