@@ -9,7 +9,7 @@
  * - Endpoints: /api (JSON), /view (HTML monitor), /heartbeat, /logs, /logs.csv, /test
  */
 
-const VERSION = "4.15.1";
+const VERSION = "4.15.2";
 
 const CONFIG = {
   NTFY_TOPIC: "YOUR_NTFY_TOPIC_HERE", // ★デプロイ前に実際のトピック名へ差し替え
@@ -19,8 +19,9 @@ const CONFIG = {
   ALLOW_MTF_BOOST: true,
   MTF_1M_MIN_PCT: 56.0,
   MTF_5M_MIN_PCT: 53.0,
-  APP_ALIVE_TTL_SEC: 300,
-  HEARTBEAT_WRITE_MIN_INTERVAL_SEC: 170,
+  APP_ALIVE_TTL_SEC: 420,
+  HEARTBEAT_WRITE_MIN_INTERVAL_SEC: 280,
+  SHADOW_MIN_INTERVAL_SEC: 180,
   COOLDOWN_SEC: 180,
   QUIET_HOURS_JST: { START: 0, END: 7 }, // 0:00〜6:59 JSTは完全休止
   LOG_RETENTION_DAYS: 30
@@ -381,6 +382,16 @@ async function appendDailyKV(env, prefix, entry) {
     String(x.price) === String(entry.price)
   );
   if (isDup) return;
+  // v4.15.2 (plan A): space out shadow records per (reason, dir) to cut KV writes.
+  // Recording-only change; firing/notification logic is untouched.
+  if (prefix === "shadow_" && entry.epochMs) {
+    const spaced = arr.slice(-10).some(x =>
+      x.dir === entry.dir &&
+      (x.reason || "") === (entry.reason || "") &&
+      x.epochMs && (entry.epochMs - x.epochMs) < CONFIG.SHADOW_MIN_INTERVAL_SEC * 1000
+    );
+    if (spaced) return;
+  }
   arr.push(entry);
   if (arr.length > 500) arr = arr.slice(-500);
   await getKV(env).put(key, JSON.stringify(arr), {
@@ -441,6 +452,23 @@ async function collectKVByPrefix(env, prefix, days) {
   return all;
 }
 
+// v4.15.2 (plan A): cooldown for baseline/exp recording is checked against the
+// last stored entry instead of a separate cd_ KV key, saving one write per record.
+async function lastEntryEpochMs(env, prefix, dir) {
+  const kv = getKV(env);
+  if (!kv) return 0;
+  try {
+    const raw = await kv.get(`${prefix}${getJstDateStr()}`);
+    if (!raw) return 0;
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return 0;
+    for (let i = arr.length - 1; i >= 0; i--) {
+      if (arr[i].dir === dir && arr[i].epochMs) return arr[i].epochMs;
+    }
+  } catch (_) {}
+  return 0;
+}
+
 async function recordBaseline00sShadow(env, evalRes) {
   const kv = getKV(env);
   if (!kv || !evalRes || !evalRes.ok) return;
@@ -448,10 +476,8 @@ async function recordBaseline00sShadow(env, evalRes) {
   const p5 = evalRes.pred5m;
   const hit1m = isMtfBoostHit(p1, p5) && (p1.winProbPct >= CONFIG.MTF_1M_MIN_PCT);
   if (!hit1m) return;
-  const cdKey = `cd_base_1m_${p1.direction}`;
-  const prev = await kv.get(cdKey);
-  if (prev && (Date.now() - Number(prev)) < CONFIG.COOLDOWN_SEC * 1000) return;
-  await kv.put(cdKey, String(Date.now()), { expirationTtl: CONFIG.COOLDOWN_SEC });
+  const lastBase = await lastEntryEpochMs(env, "baseline_", p1.direction);
+  if (lastBase && (Date.now() - lastBase) < CONFIG.COOLDOWN_SEC * 1000) return;
   await appendDailyKV(env, "baseline_", {
     ts: new Date().toISOString(),
     epochMs: Date.now(),
@@ -503,10 +529,8 @@ async function recordExperimentalShadow(env, evalRes) {
   if (matchedRules.length === 0) return;
 
   const ruleTag = matchedRules.join("+");
-  const cdKey = `cd_exp_${p1.direction}`;
-  const prevCd = await kv.get(cdKey);
-  if (prevCd && (Date.now() - Number(prevCd)) < CONFIG.COOLDOWN_SEC * 1000) return;
-  await kv.put(cdKey, String(Date.now()), { expirationTtl: CONFIG.COOLDOWN_SEC });
+  const lastExp = await lastEntryEpochMs(env, "exp_", p1.direction);
+  if (lastExp && (Date.now() - lastExp) < CONFIG.COOLDOWN_SEC * 1000) return;
 
   await appendDailyKV(env, "exp_", {
     ts: new Date().toISOString(),
