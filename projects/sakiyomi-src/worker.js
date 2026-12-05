@@ -1,5 +1,5 @@
 /**
- * Sakiyomi BTC Alert Worker (v4.16 Unified)
+ * Sakiyomi BTC Alert Worker (v4.16.1 Unified)
  * - Cron (* * * * *): Evaluates 1m (9 features) & 5m (7 features) calibrated L2 models
  *   using unified 300-candle window (Coinbase primary on CF Workers -> Kraken fallback)
  * - Quiet Hours (JST 00:00 - 07:00): Evaluates & logs 24/7, suppresses ntfy notifications only
@@ -9,7 +9,7 @@
  * - Endpoints: /api (JSON), /view (HTML monitor), /heartbeat, /logs, /logs.csv, /test
  */
 
-const VERSION = "4.16";
+const VERSION = "4.16.1";
 
 const CONFIG = {
   NTFY_TOPIC: "YOUR_NTFY_TOPIC_HERE", // ★デプロイ前に実際のトピック名へ差し替え
@@ -514,6 +514,9 @@ async function recordExperimentalShadow(env, evalRes) {
   if (p1.winProbPct >= 57.5 && p5.winProbPct >= 54.0) matchedRules.push("EXP_GOLD");
   if (!p1.highVol && p1.winProbPct >= 57.0 && p5.winProbPct >= 54.0) matchedRules.push("EXP_LOWVOL57");
   if (sustained2m && p1.winProbPct >= 56.5 && p5.winProbPct >= 53.5) matchedRules.push("EXP_SUSTAINED");
+  if (sustained2m && p1.winProbPct >= 58.0 && p5.winProbPct >= 54.0 && Math.abs(p1.ret1m) <= 0.0015) matchedRules.push("EXP_C4");
+  if (sustained2m && p1.winProbPct >= 58.5 && p5.winProbPct >= 54.0 && Math.abs(p1.ret1m) <= 0.0015) matchedRules.push("EXP_C1");
+  if (sustained2m && p1.winProbPct >= 58.5 && p5.winProbPct >= 54.0 && (p1.volRatio ?? 9) <= 1.15) matchedRules.push("EXP_C2");
 
   if (matchedRules.length === 0) return;
 
@@ -687,6 +690,7 @@ function analyzeCandles(candles, is1m) {
     winProbPct,
     highVol,
     clv: Number(clv.toFixed(4)),
+    volRatio: Number(volRatio.toFixed(4)),
     ret1m: Number(ret1m.toFixed(6)),
     z: Number(z.toFixed(4))
   };
