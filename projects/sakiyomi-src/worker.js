@@ -1,5 +1,5 @@
 /**
- * Sakiyomi BTC Alert Worker (v4.15.1 Unified)
+ * Sakiyomi BTC Alert Worker (v4.16 Unified)
  * - Cron (* * * * *): Evaluates 1m (9 features) & 5m (7 features) calibrated L2 models
  *   using unified 300-candle window (Coinbase primary on CF Workers -> Kraken fallback)
  * - Quiet Hours (JST 00:00 - 07:00): Evaluates & logs 24/7, suppresses ntfy notifications only
@@ -9,7 +9,7 @@
  * - Endpoints: /api (JSON), /view (HTML monitor), /heartbeat, /logs, /logs.csv, /test
  */
 
-const VERSION = "4.15.2";
+const VERSION = "4.16";
 
 const CONFIG = {
   NTFY_TOPIC: "YOUR_NTFY_TOPIC_HERE", // ★デプロイ前に実際のトピック名へ差し替え
@@ -288,8 +288,9 @@ async function runCronCheck(env, forceTest) {
   const p5 = evalRes.pred5m;
   const hits = [];
 
-  if (isGoldHit(p1, p5)) {
-    hits.push({ label: "1m", tier: "GOLD", p: p1 });
+  const sustained2m = Boolean(evalRes.sustained2m);
+  if (isGoldHit(p1, p5, sustained2m)) {
+    hits.push({ label: "1m", tier: "GOLD_SUSTAINED", p: p1 });
   }
 
   if (hits.length === 0 && !forceTest) {
@@ -297,7 +298,7 @@ async function runCronCheck(env, forceTest) {
       const dirSignW = p1.direction === "UP" ? 1 : -1;
       const mtfOk = (p1.direction === p5.direction && p5.winProbPct >= CONFIG.GOLD_5M_MIN_PCT);
       const exhW = (p1.clv * dirSignW > 0.85) || (Math.abs(p1.ret1m) > 0.0022);
-      const reason = !mtfOk ? "no_mtf_agree" : (exhW ? "exhausted" : "below_gold");
+      const reason = !mtfOk ? "no_mtf_agree" : (exhW ? "exhausted" : (p1.winProbPct >= CONFIG.GOLD_1M_MIN_PCT && !sustained2m ? "not_sustained" : "below_gold"));
       await appendDailyKV(env, "shadow_", {
         ts: new Date().toISOString(), epochMs: Date.now(), jst: getJstTimestampStr(),
         tf: "1m", reason, dir: p1.direction, prob1m: p1.winProbPct, prob5m: p5.winProbPct,
@@ -350,7 +351,8 @@ async function runCronCheck(env, forceTest) {
   };
 }
 
-function isGoldHit(p1, p5) {
+function isGoldHit(p1, p5, sustained2m = true) {
+  if (!sustained2m) return false;
   if (p1.winProbPct < CONFIG.GOLD_1M_MIN_PCT || p5.winProbPct < CONFIG.GOLD_5M_MIN_PCT) return false;
   if (p1.direction !== p5.direction) return false;
   const dirSign = p1.direction === "UP" ? 1 : -1;
@@ -503,21 +505,8 @@ async function recordExperimentalShadow(env, evalRes) {
   const dirSign = p1.direction === "UP" ? 1 : -1;
   const nonExh = (p1.clv * dirSign <= 0.85) && (Math.abs(p1.ret1m) <= 0.0022);
 
-  // Track previous minute state for sustained-2m filter (1 KV read, write only when >=55%)
-  let prevState = null;
-  try {
-    const rawPrev = await kv.get("exp_prev_1m");
-    if (rawPrev) prevState = JSON.parse(rawPrev);
-  } catch (_) {}
-  const sustained2m = Boolean(
-    prevState &&
-    (Date.now() - prevState.ts) <= 130000 &&
-    prevState.dir === p1.direction &&
-    prevState.prob1m >= 55.0
-  );
-  if (p1.winProbPct >= 55.0 && (!prevState || prevState.dir !== p1.direction || (Date.now() - prevState.ts) >= 100000)) {
-    await kv.put("exp_prev_1m", JSON.stringify({ ts: Date.now(), dir: p1.direction, prob1m: p1.winProbPct }), { expirationTtl: 180 });
-  }
+  // v4.16: sustained is computed from the previous candle in evaluateCurrent (no KV).
+  const sustained2m = Boolean(evalRes.sustained2m);
 
   if (!agree || !nonExh) return;
 
@@ -552,7 +541,9 @@ async function evaluateCurrent(env) {
   try {
     const { candles, source } = await fetchCandles300();
     const pred1m = analyzeCandles(candles, true);
+    const prevPred1m = analyzeCandles(candles.slice(0, -1), true);
     const pred5m = analyzeCandles(candles, false);
+    const sustained2m = (prevPred1m.direction === pred1m.direction && prevPred1m.winProbPct >= 55.0);
     const appAlive = await isAppAlive(env);
     return {
       ok: true,
@@ -563,8 +554,10 @@ async function evaluateCurrent(env) {
       source,
       appAlive,
       thresholdPct: CONFIG.THRESHOLD_PCT,
-      mtfBoostHit: isMtfBoostHit(pred1m, pred5m),
+      sustained2m,
+      mtfBoostHit: isGoldHit(pred1m, pred5m, sustained2m),
       pred1m,
+      prevPred1m,
       pred5m
     };
   } catch (err) {
