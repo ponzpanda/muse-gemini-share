@@ -1,5 +1,5 @@
 /**
- * Sakiyomi BTC Alert Worker (v4.16.1 Unified)
+ * Sakiyomi BTC Alert Worker (v4.16.2 Unified)
  * - Cron (* * * * *): Evaluates 1m (9 features) & 5m (7 features) calibrated L2 models
  *   using unified 300-candle window (Coinbase primary on CF Workers -> Kraken fallback)
  * - Quiet Hours (JST 00:00 - 07:00): Evaluates & logs 24/7, suppresses ntfy notifications only
@@ -9,7 +9,7 @@
  * - Endpoints: /api (JSON), /view (HTML monitor), /heartbeat, /logs, /logs.csv, /test
  */
 
-const VERSION = "4.16.1";
+const VERSION = "4.16.2";
 
 const CONFIG = {
   NTFY_TOPIC: "YOUR_NTFY_TOPIC_HERE", // ★デプロイ前に実際のトピック名へ差し替え
@@ -21,7 +21,7 @@ const CONFIG = {
   MTF_5M_MIN_PCT: 53.0,
   APP_ALIVE_TTL_SEC: 420,
   HEARTBEAT_WRITE_MIN_INTERVAL_SEC: 280,
-  SHADOW_MIN_INTERVAL_SEC: 180,
+  SHADOW_MIN_INTERVAL_SEC: 300,
   COOLDOWN_SEC: 180,
   QUIET_HOURS_JST: { START: 0, END: 7 }, // 0:00〜6:59 JSTは完全休止
   LOG_RETENTION_DAYS: 30
