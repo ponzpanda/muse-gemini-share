@@ -1,0 +1,243 @@
+"""
+keiba_strategy_g_v2_platt.py
+----------------------------
+keiba_strategy_g.py（作戦G比較モジュール）の Platt 校正対応・拡張候補。
+Gemini 定期返信「2026-12-05-keiba-戦略比較モジュールPlatt拡張」（Drive
+replies/keiba、2026-12-05 08:57 JST）の仕様を Muse が再構成したもの。
+返信ドキュメント自体にコード全文が含まれていなかったため、仕様記述からの
+再構成であり、Gemini の原文コードそのものではない。
+
+拡張点（仕様＝Gemini 返信 §5、検証済み値と一致）:
+- apply_platt_place_calibration(probs, a=0.9164, b=-0.0308):
+  logit(p_raw) 入力の Platt 変換。a/b は 12/3 に検証済みの対応表と同一
+  （p_raw 0.60 -> p_platt 0.5844）。clip は 1e-6 .. 1-1e-6。
+- compare_strategies(df, place_calib_a=..., place_calib_b=...):
+  prob_place_calib 列があればそれを使い、無ければ prob_place_bin から
+  Platt 変換して算出。従来の 7 行に C_platt_equiv（>= 0.584）と
+  G_place_platt（prob >= 0.55 & EV >= 1.05）の 2 行を加えた計 9 行。
+- Bench_fav1_win / Bench_fav1_place の race_id 重複排除ガード:
+  現行版は settled 全行を数えるため、1レース複数行のログではベンチが
+  過大計上される潜在リスクがあった。race_id ごとに先頭行のみで集計する。
+  （現行の台帳は 1レース1行のため、48R の既存数値には影響しない）
+
+状態: ローカル候補。PC の D:\\keiba\\analysis\\ へは未配置（次回 PC 接続時に
+ユーザー指示で反映）。本番の 12/5-6 確定集計で使う 9 系統比較はこの版で行う。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Dict
+import numpy as np
+import pandas as pd
+
+
+@dataclass(frozen=True)
+class StrategyGConfig:
+    place_min_prob: float = 0.55
+    place_min_ev: float = 1.05
+    win_min_top1_race_prob: float = 0.15
+    win_min_prob: float = 0.10
+    win_max_odds: float = 20.0
+    win_min_ev: float = 1.20
+
+
+# Platt 校正パラメータ（2026-12-03 検証済み対応表と同一）
+PLACE_PLATT_A = 0.9164
+PLACE_PLATT_B = -0.0308
+C_PLATT_EQUIV_THRESHOLD = 0.584
+G_PLACE_PLATT_MIN_PROB = 0.55
+G_PLACE_PLATT_MIN_EV = 1.05
+
+
+def apply_platt_place_calibration(
+    probs,
+    a: float = PLACE_PLATT_A,
+    b: float = PLACE_PLATT_B,
+) -> pd.Series:
+    """logit(p_raw) 入力の Platt 変換。p_raw 0.60 -> 約 0.5844。"""
+    p = pd.to_numeric(pd.Series(probs), errors="coerce").clip(1e-6, 1 - 1e-6)
+    logit = np.log(p / (1 - p))
+    z = a * logit + b
+    return 1.0 / (1.0 + np.exp(-z))
+
+
+def apply_strategy_g(
+    df: pd.DataFrame,
+    cfg: StrategyGConfig = StrategyGConfig(),
+    race_id_col: str = "race_id",
+    win_prob_col: str = "prob_win_rank",
+    place_prob_col: str = "prob_place_bin",
+    win_odds_col: str = "pre_win_odds",
+    place_odds_col: str = "pre_place_odds_min",
+) -> pd.DataFrame:
+    out = df.copy()
+    p_win = pd.to_numeric(out[win_prob_col], errors="coerce")
+    p_place = pd.to_numeric(out[place_prob_col], errors="coerce")
+    o_win = pd.to_numeric(out[win_odds_col], errors="coerce")
+    o_place = pd.to_numeric(out[place_odds_col], errors="coerce")
+
+    if race_id_col in out.columns:
+        race_top1 = p_win.groupby(out[race_id_col]).transform("max")
+    else:
+        race_top1 = p_win
+
+    ev_win = p_win * o_win
+    ev_place = p_place * o_place
+
+    out["ev_G_win"] = ev_win
+    out["ev_G_place"] = ev_place
+
+    cond_g_win = (
+        (race_top1 >= cfg.win_min_top1_race_prob)
+        & (p_win >= cfg.win_min_prob)
+        & (o_win > 1.0)
+        & (o_win <= cfg.win_max_odds)
+        & (ev_win >= cfg.win_min_ev)
+    )
+    cond_g_place = (
+        (p_place >= cfg.place_min_prob)
+        & (o_place > 1.0)
+        & (ev_place >= cfg.place_min_ev)
+    )
+
+    out["buy_flag_G_win"] = cond_g_win.fillna(False).astype(int)
+    out["buy_flag_G_place"] = cond_g_place.fillna(False).astype(int)
+    return out
+
+
+def compare_strategies(
+    df: pd.DataFrame,
+    place_calib_a: float = PLACE_PLATT_A,
+    place_calib_b: float = PLACE_PLATT_B,
+) -> pd.DataFrame:
+    work = apply_strategy_g(df) if "buy_flag_G_win" not in df.columns else df.copy()
+    settled = work[pd.to_numeric(work.get("actual_jyuni"), errors="coerce").notna()].copy()
+
+    # 校正済み複勝確率: 既存列があればそれを使い、無ければ生確率から Platt 変換
+    if "prob_place_calib" in settled.columns:
+        p_place_platt = pd.to_numeric(settled["prob_place_calib"], errors="coerce")
+    else:
+        p_place_platt = apply_platt_place_calibration(
+            settled["prob_place_bin"], a=place_calib_a, b=place_calib_b
+        )
+        p_place_platt.index = settled.index
+    settled["prob_place_platt"] = p_place_platt
+    o_place = pd.to_numeric(settled["pre_place_odds_min"], errors="coerce")
+    ev_place_platt = p_place_platt * o_place
+    settled["ev_G_place_platt"] = ev_place_platt
+
+    def _row(name: str, mask: pd.Series, pay_col: str, hit_cond: pd.Series,
+             frame: pd.DataFrame | None = None) -> Dict[str, Any]:
+        base = settled if frame is None else frame
+        sub = base[mask]
+        bets = int(len(sub))
+        stake = bets * 100
+        ret = float(pd.to_numeric(sub[pay_col], errors="coerce").fillna(0).sum())
+        hits = int(hit_cond[mask].sum())
+        return {
+            "strategy": name,
+            "bets": bets,
+            "hits": hits,
+            "hit_rate_pct": round(hits * 100.0 / bets, 1) if bets > 0 else 0.0,
+            "roi_pct": round(ret * 100.0 / stake, 2) if stake > 0 else 0.0,
+            "profit_jpy": int(round(ret - stake)),
+        }
+
+    jyuni = pd.to_numeric(settled["actual_jyuni"], errors="coerce").fillna(99).astype(int)
+    o_place_valid = o_place.fillna(0) > 1.0
+    c_flag = (
+        (pd.to_numeric(settled.get("buy_flag_C_place"), errors="coerce").fillna(0) == 1)
+        if "buy_flag_C_place" in settled.columns
+        else (pd.to_numeric(settled["prob_place_bin"], errors="coerce") >= 0.60)
+    ) & o_place_valid
+
+    c_platt_flag = (p_place_platt >= C_PLATT_EQUIV_THRESHOLD) & o_place_valid
+    g_place_platt_flag = (
+        (p_place_platt >= G_PLACE_PLATT_MIN_PROB)
+        & (o_place > 1.0)
+        & (ev_place_platt >= G_PLACE_PLATT_MIN_EV)
+    )
+
+    # ベンチマークはレース単位: race_id 重複行を先頭のみに絞る
+    if "race_id" in settled.columns:
+        bench = settled[~settled["race_id"].duplicated(keep="first")].copy()
+    else:
+        bench = settled
+    bench_mask = pd.Series(True, index=bench.index)
+    bench_hit_win = pd.to_numeric(bench["fav1_tan_pay"], errors="coerce").fillna(0) > 0
+    bench_hit_place = pd.to_numeric(bench["fav1_fuku_pay"], errors="coerce").fillna(0) > 0
+
+    rows = [
+        _row("A_win", pd.to_numeric(settled["buy_flag_A"], errors="coerce") == 1, "actual_tan_pay", jyuni == 1),
+        _row("B_win (EV>=1.05)", pd.to_numeric(settled["buy_flag_B_win"], errors="coerce") == 1, "actual_tan_pay", jyuni == 1),
+        _row("G_win (厳選EV>=1.20)", settled["buy_flag_G_win"] == 1, "actual_tan_pay", jyuni == 1),
+        _row("C_place (>=0.60)", c_flag, "actual_fuku_pay", (jyuni >= 1) & (jyuni <= 3)),
+        _row("C_platt_equiv (>=0.584)", c_platt_flag, "actual_fuku_pay", (jyuni >= 1) & (jyuni <= 3)),
+        _row("G_place (prob>=0.55 & EV>=1.05)", settled["buy_flag_G_place"] == 1, "actual_fuku_pay", (jyuni >= 1) & (jyuni <= 3)),
+        _row("G_place_platt (platt>=0.55 & EV>=1.05)", g_place_platt_flag, "actual_fuku_pay", (jyuni >= 1) & (jyuni <= 3)),
+        _row("Bench_fav1_win", bench_mask, "fav1_tan_pay", bench_hit_win, frame=bench),
+        _row("Bench_fav1_place", bench_mask, "fav1_fuku_pay", bench_hit_place, frame=bench),
+    ]
+    return pd.DataFrame(rows)
+
+
+def run_self_tests() -> Dict[str, str]:
+    # 1) Platt 対応表の再現: p_raw 0.60 -> p_platt 0.5844（2026-12-03 検証値）
+    p = float(apply_platt_place_calibration(pd.Series([0.60])).iloc[0])
+    assert abs(p - 0.5844) < 1e-3, f"Platt(0.60)={p}"
+    # 境界: 0.584 ちょうど付近は C_platt_equiv に入る / 入らないが分かれる
+    assert float(apply_platt_place_calibration(pd.Series([0.601])).iloc[0]) >= 0.584
+    assert float(apply_platt_place_calibration(pd.Series([0.599])).iloc[0]) < 0.5844
+
+    # 2) 従来フィクスチャ: 9 行になり、G 判定は従来どおり
+    df = pd.DataFrame({
+        "race_id": ["R_FAV", "R_CHAOS", "R_LONGSHOT", "R_VALUE"],
+        "prob_win_rank": [0.35, 0.12, 0.04, 0.20],
+        "prob_place_bin": [0.70, 0.30, 0.20, 0.58],
+        "pre_win_odds": [2.2, 12.0, 40.0, 6.5],
+        "pre_place_odds_min": [1.1, 2.5, 5.0, 1.9],
+        "buy_flag_A": [1, 1, 1, 1],
+        "buy_flag_B_win": [0, 1, 1, 1],
+        "actual_jyuni": [1, 5, 8, 1],
+        "actual_tan_pay": [220, 0, 0, 650],
+        "actual_fuku_pay": [110, 0, 0, 190],
+        "fav1_tan_pay": [220, 0, 0, 0],
+        "fav1_fuku_pay": [110, 130, 0, 120],
+    })
+    out = apply_strategy_g(df)
+    assert out.loc[0, "buy_flag_G_place"] == 0
+    assert out.loc[1, "buy_flag_G_win"] == 0
+    assert out.loc[2, "buy_flag_G_win"] == 0
+    assert out.loc[3, "buy_flag_G_win"] == 1 and out.loc[3, "buy_flag_G_place"] == 1
+    table = compare_strategies(out)
+    assert len(table) == 9, table
+    # R_FAV: p_place 0.70 -> platt 約 0.66 (>=0.584) で C_platt 的中
+    # R_VALUE: p_place 0.58 -> platt 約 0.564 (<0.584) で C_platt は見送り
+    c_platt = table[table["strategy"] == "C_platt_equiv (>=0.584)"].iloc[0]
+    assert int(c_platt["bets"]) == 1 and int(c_platt["hits"]) == 1, c_platt
+    g_platt = table[table["strategy"] == "G_place_platt (platt>=0.55 & EV>=1.05)"].iloc[0]
+    # R_FAV: platt 0.66 x 1.1 = 0.73 < 1.05 で見送り / R_VALUE: platt 0.564 x 1.9 = 1.07 >= 1.05 で的中
+    assert int(g_platt["bets"]) == 1 and int(g_platt["hits"]) == 1, g_platt
+
+    # 3) ベンチ重複排除: 同一 race_id を 2 行にしてもベンチはレース数単位
+    dup = pd.concat([df, df.iloc[[0]]], ignore_index=True)
+    table_dup = compare_strategies(dup)
+    bw = table_dup[table_dup["strategy"] == "Bench_fav1_win"].iloc[0]
+    bp = table_dup[table_dup["strategy"] == "Bench_fav1_place"].iloc[0]
+    assert int(bw["bets"]) == 4 and int(bw["hits"]) == 1, bw
+    assert int(bp["bets"]) == 4 and int(bp["hits"]) == 3, bp
+    # 旧版（重複排除なし）なら bets=5 になることを確認＝ガードが効いている証拠
+    assert int(bw["bets"]) != 5
+
+    # 4) prob_place_calib 列が既にある場合はそれを優先（再計算しない）
+    df2 = df.copy()
+    df2["prob_place_calib"] = [0.90, 0.10, 0.10, 0.10]
+    table2 = compare_strategies(df2)
+    c2 = table2[table2["strategy"] == "C_platt_equiv (>=0.584)"].iloc[0]
+    assert int(c2["bets"]) == 1 and int(c2["hits"]) == 1, c2
+    return {"status": "ALL_STRATEGY_G_TESTS_PASSED"}
+
+
+if __name__ == "__main__":
+    print(run_self_tests())
