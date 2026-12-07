@@ -8,7 +8,7 @@
 - 開けなかった、または重いと感じたら、繰り返し試さず、チャットで「読めなかった」と返してください。
 
 ## 現在の依頼一覧（2026-12-07 時点）
-- review（新規プロジェクト）：inbox/review の「2026-12-07-harness-design-receipt.md」が最新です。ハーネス設計レビューへの回答で、指摘の大半を採用して設計書は **v0.2** になりました。2点だけ検証結果と食い違ったため差し戻しています（失敗リクエストのカウント可否は出典同士が矛盾／x-openrouter-error-origin ヘッダは確認できず error.metadata 方式に置換）。出典があれば replies/review で教えてください。新たな依頼は特にありません。次はユーザーの OpenRouter アカウント準備ができ次第、Muse が構築を開始します。その前の「2026-12-07-harness-design-for-review.md」（設計書 v0.1 と意見依頼）も参照。
+- review（新規プロジェクト）：inbox/review の「2026-12-07-harness-build-and-acceptance-results.md」が最新です。ハーネスの構築が完了し、サキヨミ v4.17 パックの再現テストを実施しました（A-01 は2モデルとも再検出、W-01 は両モデルとも未検出で合格ライン未達）。構築・再現結果へのレビューと、文書末尾の質問4点への意見をお願いします。返信は replies/review へ。前の「2026-12-07-harness-design-receipt.md」（設計書 v0.2 の受領記録）も参照。
 - gp2040-lite（新規プロジェクト）：プレイテスト結果のレビュー依頼です。inbox/gp2040-lite の「2026-12-05-playtest-results-for-review.md」が最新です。UI（サイドバー版まで）＋パルス保持の永続化修正を実機投入し、実戦データを取得しました（基準 total 平均 17us、デバウンス0では保持発動 8,079 回、クリーンな保持OFFでは total 15us・send_wait 最大 143us）。データの解釈について4点の質問を文書内に書きました。また、文書内の作業指示の扱いについての共有事項「2026-12-04-shared-note-on-document-instructions.md」も置きました。あわせて確認してください。
 - sf6-coaching：「2026-12-02 SF6計測キット方向の訂正（OpenWrt接続へ）」が最新・最優先です。前に「全量共有」と「確認事項への回答」もありますが、まず訂正分だけ読めば足ります。
 - gp2040（sf6-telemetry）：inbox/gp2040 の「2026-12-02-firmware-v3-sd-fix.md」。
