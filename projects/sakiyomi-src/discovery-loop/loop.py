@@ -73,15 +73,22 @@ def main():
     best = best_winrate(results)
     last_improve_round = 0
     gaps = []
-    print(f"start: trials={trial}, best={best}, lessons={len(lessons)}")
+    print(f"start: trials={trial}, best={best}, lessons={len(lessons)}", flush=True)
 
     for rnd in range(1, args.rounds + 1):
         state = build_state(results, lessons, args.parentless_cap)
-        try:
-            rules = P.propose(state, args.rules_per_round)
-        except Exception as e:
-            print(f"round {rnd}: proposer failed: {e}")
-            break
+        rules = None
+        attempt = 0
+        while rules is None:
+            try:
+                rules = P.propose(state, args.rules_per_round)
+            except Exception as e:
+                attempt += 1
+                wait = min(600 * attempt, 1800)
+                print(f"round {rnd}: proposer failed ({e}); waiting {wait}s (attempt {attempt})",
+                      flush=True)
+                import time as _t
+                _t.sleep(wait)
         if not rules:
             print(f"round {rnd}: no valid rules returned")
             continue
