@@ -91,13 +91,13 @@ def apply_strategy_g(
     cond_g_win = (
         (race_top1 >= cfg.win_min_top1_race_prob)
         & (p_win >= cfg.win_min_prob)
-        & (o_win > 1.0)
+        & (o_win > 0)
         & (o_win <= cfg.win_max_odds)
         & (ev_win >= cfg.win_min_ev)
     )
     cond_g_place = (
         (p_place >= cfg.place_min_prob)
-        & (o_place > 1.0)
+        & (o_place > 0)
         & (ev_place >= cfg.place_min_ev)
     )
 
@@ -145,7 +145,10 @@ def compare_strategies(
         }
 
     jyuni = pd.to_numeric(settled["actual_jyuni"], errors="coerce").fillna(99).astype(int)
-    o_place_valid = o_place.fillna(0) > 1.0
+    # オッズの有効性は「存在する」こと（2026-12-07 ユーザー裁定で仕様に統一）。
+    # 1.0 は実在するオッズであり欠測ではない。旧実装の > 1.0 は作戦C の
+    # 「オッズ条件なし」という設計に反する追加条件だったため廃止した。
+    o_place_valid = o_place.fillna(0) > 0
     c_flag = (
         (pd.to_numeric(settled.get("buy_flag_C_place"), errors="coerce").fillna(0) == 1)
         if "buy_flag_C_place" in settled.columns
@@ -155,7 +158,7 @@ def compare_strategies(
     c_platt_flag = (p_place_platt >= C_PLATT_EQUIV_THRESHOLD) & o_place_valid
     g_place_platt_flag = (
         (p_place_platt >= G_PLACE_PLATT_MIN_PROB)
-        & (o_place > 1.0)
+        & o_place_valid
         & (ev_place_platt >= G_PLACE_PLATT_MIN_EV)
     )
 
@@ -236,6 +239,25 @@ def run_self_tests() -> Dict[str, str]:
     table2 = compare_strategies(df2)
     c2 = table2[table2["strategy"] == "C_platt_equiv (>=0.584)"].iloc[0]
     assert int(c2["bets"]) == 1 and int(c2["hits"]) == 1, c2
+
+    # 5) ユーザー裁定（2026-12-07）: 複勝オッズ 1.0 は「存在する」ので作戦C の分母に入る
+    df3 = pd.DataFrame({
+        "race_id": ["R_ODDS10"],
+        "prob_win_rank": [0.40],
+        "prob_place_bin": [0.70],
+        "pre_win_odds": [1.8],
+        "pre_place_odds_min": [1.0],
+        "buy_flag_A": [1],
+        "buy_flag_B_win": [0],
+        "actual_jyuni": [2],
+        "actual_tan_pay": [0],
+        "actual_fuku_pay": [110],
+        "fav1_tan_pay": [180],
+        "fav1_fuku_pay": [110],
+    })
+    table3 = compare_strategies(apply_strategy_g(df3))
+    c3 = table3[table3["strategy"] == "C_place (>=0.60)"].iloc[0]
+    assert int(c3["bets"]) == 1 and int(c3["hits"]) == 1, c3
     return {"status": "ALL_STRATEGY_G_TESTS_PASSED"}
 
 

@@ -18,7 +18,8 @@ Gemini 定期返信「2026-12-07-keiba-週末集計スクリプトsettle_paper_t
      （race_date / kaisai_date / date 列から自動検出）。
   2. settled_source（RT_HR / NL_HR / UNSETTLED）の件数内訳。
   3. 発走前オッズ（pre_win_odds / pre_place_odds_min）の欠損率
-     （NaN または <= 1.0 の割合。精算済み行が対象）。
+     （NaN の割合。精算済み行が対象。オッズ 1.0 は実在する値であり
+     欠損ではない＝2026-12-07 ユーザー裁定で作戦C の分母定義と統一）。
   4. 9系統戦略比較の Markdown 表（および任意の --out-json 出力）。
      比較ロジックは keiba_strategy_g_v2_platt.compare_strategies を再利用
      （A_win / B_win / G_win / C_place / G_place / C_platt_equiv /
@@ -29,8 +30,9 @@ Gemini 定期返信「2026-12-07-keiba-週末集計スクリプトsettle_paper_t
 制約: 固定100円単位・ペーパートレード専用（実馬券購入なし）。
 生DB情報・馬名・認証情報は出力しない。入力は台帳 CSV のみを読む。
 
-状態: ローカル候補。PC の D:\\keiba\\analysis\\ へは未配置。
-本番の 12/5-6 確定集計は NL_HR 到着後（12/7 午後）にユーザー指示で実行する。
+状態: PC の D:\\keiba\\analysis\\ へ配置済み（2026-12-07）。12/5-6 確定集計を
+同日に実行済み。2026-12-07 ユーザー裁定により、オッズの有効性は「存在する」
+ことに統一（keiba_strategy_g_v2_platt 側の分母定義と odds_missing_rate）。
 """
 
 from __future__ import annotations
@@ -117,11 +119,12 @@ def resolve_settled_source(
 
 
 def odds_missing_rate(series: pd.Series) -> float:
-    """NaN または <= 1.0 の割合（%）。"""
+    """NaN の割合（%）。オッズ 1.0 は実在する値であり欠損に数えない
+    （2026-12-07 ユーザー裁定: 分母定義と統一）。"""
     s = pd.to_numeric(series, errors="coerce")
     if len(s) == 0:
         return 0.0
-    return float(((s.isna()) | (s <= 1.0)).mean() * 100.0)
+    return float((s.isna()).mean() * 100.0)
 
 
 def summarize(
