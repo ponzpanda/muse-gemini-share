@@ -244,7 +244,9 @@ def main():
     if os.path.exists(RESULTS):
         for line in open(RESULTS):
             try:
-                seen.add(json.loads(line)["rule_hash"])
+                d = json.loads(line)
+                if d.get("verdict") != "rejected_precheck" and d.get("rule_hash"):
+                    seen.add(d["rule_hash"])
             except Exception:
                 pass
     trial = sum(1 for _ in open(RESULTS)) if os.path.exists(RESULTS) else 0
