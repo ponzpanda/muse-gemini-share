@@ -272,7 +272,7 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
         navRow.addView(settingsBtn);
 
         TextView titleTv = new TextView(this);
-        titleTv.setText("サキヨミ BTC v4.16");
+        titleTv.setText("サキヨミ BTC v4.17");
         titleTv.setTextSize(14);
         titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         titleTv.setTextColor(0xFFCBD5E1);
