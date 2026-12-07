@@ -64,8 +64,9 @@ def production_model(highs, lows, closes):
     csum = np.concatenate([[0.0], np.cumsum(c)])
     csum2 = np.concatenate([[0.0], np.cumsum(c * c)])
     idx = np.arange(n)
-    m20 = (csum[idx + 1] - csum[idx - 19]) / 20.0
-    v20 = (csum2[idx + 1] - csum2[idx - 19]) / 20.0 - m20 * m20
+    lo19 = np.maximum(idx - 19, 0)
+    m20 = (csum[idx + 1] - csum[lo19]) / 20.0
+    v20 = (csum2[idx + 1] - csum2[lo19]) / 20.0 - m20 * m20
     std20 = np.sqrt(np.maximum(v20, 0.0))
     p1 = np.full(n, np.nan)
     p5 = np.full(n, np.nan)

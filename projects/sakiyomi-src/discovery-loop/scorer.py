@@ -25,6 +25,15 @@ GOLDEN = {
     "coinbase": os.path.expanduser("~/workspace/sakiyomi-btc-alert/v416/verify/klines_coinbase_10500_20261205.json"),
 }
 CRITERIA = {"min_winrate": 0.65, "min_fires": 100, "perm_p95": True}
+# ルール条件に使える特徴量のホワイトリスト。t (時刻) と close (絶対価格) は
+# 時期狙い撃ち・レジーム逆引きの過学習を招くため遮断し、内部参照専用とする。
+# basis の生値も非定常のため遮断する (正規化した basis_z60 は可)。
+ALLOWED_FEATURES = {"w1", "w5", "dir1_up", "dir5_up", "clv", "ret1m", "exhausted",
+                    "dir_agree", "sustained", "taker_ratio", "taker_z300",
+                    "trades_ratio60", "ats_ratio300", "basis_z60"}
+# direction.source == "feature" に使えるのは符号に意味のあるゼロ中心系列のみ。
+# 正値域の系列 (taker_ratio, w1 等) を許可すると片方向固定ルールが量産される。
+ALLOWED_DIRECTION_FEATURES = {"taker_z300", "basis_z60", "clv", "ret1m"}
 OPS = {">=": lambda a, b: a >= b, "<=": lambda a, b: a <= b,
        ">": lambda a, b: a > b, "<": lambda a, b: a < b, "==": lambda a, b: a == b}
 HORIZON = {"1m": (1, 4), "5m": (5, 6)}  # (決済バー先, クールダウン間隔)
@@ -56,7 +65,7 @@ def canonical_hash(rule):
     return hashlib.sha256(json.dumps(core, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def precheck(rule, known_features, seen_hashes):
+def precheck(rule, seen_hashes):
     errs = []
     for k in ("id", "tf", "direction", "conditions"):
         if k not in rule:
@@ -68,11 +77,11 @@ def precheck(rule, known_features, seen_hashes):
     src = rule["direction"].get("source")
     if src not in ("model1m", "model5m", "feature"):
         errs.append("direction.source invalid")
-    if src == "feature" and rule["direction"].get("feature") not in known_features:
-        errs.append("direction.feature unknown")
+    if src == "feature" and rule["direction"].get("feature") not in ALLOWED_DIRECTION_FEATURES:
+        errs.append("direction.feature not allowed (zero-centered series only)")
     for c in rule["conditions"]:
-        if c.get("feature") not in known_features:
-            errs.append(f"unknown feature: {c.get('feature')}")
+        if c.get("feature") not in ALLOWED_FEATURES:
+            errs.append(f"feature not allowed: {c.get('feature')}")
         if c.get("op") not in OPS:
             errs.append(f"unknown op: {c.get('op')}")
         if not isinstance(c.get("value"), (int, float)):
@@ -130,20 +139,25 @@ def evaluate(feats, rule, strict_time=False):
 
 
 def permutation_p95(res, seed=42, iters=500):
-    """発火点はそのままに方向をランダム化し、勝率分布の95パーセンタイルを返す。"""
+    """発火点はそのままに方向をランダム化し、勝率分布の95パーセンタイルを返す。
+    帰無仮説は2通り計算し、厳しい方 (大きい方) を採用する:
+    (a) 50/50 のランダム方向、(b) 実測の方向比率を保ったまま時刻との対応をシャッフル。
+    (b) はトレンド期間の片方向バイアスによる見かけの優位を排除するため。"""
     if res["n"] == 0:
         return None
     rng = np.random.default_rng(seed)
     chg = res["_chg"]
-    rates = []
+    rates_a, rates_b = [], []
     for _ in range(iters):
         up = rng.random(len(chg)) < 0.5
-        rates.append(float(np.mean(np.where(up, chg > 0, chg < 0))))
-    return float(np.percentile(rates, 95))
+        rates_a.append(float(np.mean(np.where(up, chg > 0, chg < 0))))
+        up_b = rng.permutation(res["_up"])
+        rates_b.append(float(np.mean(np.where(up_b, chg > 0, chg < 0))))
+    return max(float(np.percentile(rates_a, 95)), float(np.percentile(rates_b, 95)))
 
 
 def score_rule(feats, rule, seen_hashes):
-    errs = precheck(rule, set(feats.keys()), seen_hashes)
+    errs = precheck(rule, seen_hashes)
     rec = {"rule_id": rule.get("id"), "parent": rule.get("parent"),
            "rule_hash": canonical_hash(rule) if "tf" in rule and "direction" in rule and "conditions" in rule else None,
            "tf": rule.get("tf")}
@@ -239,7 +253,7 @@ def main():
         trial += 1
         rec = score_rule(feats, rule, seen)
         rec["trial"] = trial
-        if rec.get("rule_hash"):
+        if rec.get("rule_hash") and rec.get("verdict") != "rejected_precheck":
             seen.add(rec["rule_hash"])
         with open(RESULTS, "a") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
