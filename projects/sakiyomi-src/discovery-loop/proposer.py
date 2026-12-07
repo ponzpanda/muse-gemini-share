@@ -6,7 +6,7 @@
 import json, re, subprocess, sys
 
 GEMINI = "/home/hatch/workspace/custom-connectors/custom.gemini/bin/gemini.py"
-MODELS = ["gemini-4-hydrogen", "gemini-3-flash-preview"]
+MODELS = ["gemini-4-hydrogen", "gemini-3.5-flash", "gemini-3-flash-preview", "gemma-4-31b-it"]  # 2026-12-08: hydrogen 503 / flash-preview 429 が同時発生したため、応答実績のある 3.5-flash と gemma を予備に追加
 
 FEATURE_GUIDE = """使える特徴量 (条件用ホワイトリスト):
 - w1, w5: 本番モデルの勝ち方向確率 % (50〜100)
