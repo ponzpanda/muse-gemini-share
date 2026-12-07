@@ -72,10 +72,10 @@ public class SlotEffectView extends View {
         this.direction = dir;
         this.probLabel = String.format(java.util.Locale.US, "%.1f%%", winProbPct);
         switch (tier) {
-            case 4: this.tierLabel = "★ 確変プレミアム (Tier 4) ★"; break;
+            case 4: this.tierLabel = "★ 金 (賭け推奨) ★"; break;
             case 3: this.tierLabel = "★ 大当たり (Tier 3) ★"; break;
             case 2: this.tierLabel = "当たり強め (Tier 2)"; break;
-            default: this.tierLabel = "通常当たり (Tier 1)"; break;
+            default: this.tierLabel = "★ 金 (賭け推奨) ★"; break;
         }
         initParticles(tier);
         startAnim(tier >= 3 ? 2400 : 1700);
@@ -95,9 +95,7 @@ public class SlotEffectView extends View {
     }
 
     private void initParticles(int tier) {
-        int[] palette = tier >= 4
-                ? new int[]{0xFFFFD700, 0xFF34D399, 0xFF38BDF8, 0xFFF472B6, 0xFFFFFFFF}
-                : new int[]{0xFFFFD700, 0xFFFBBF24, 0xFFFDE68A, 0xFF34D399};
+        int[] palette = new int[]{0xFFFFD700, 0xFFFACC15, 0xFFFDE047, 0xFFFBBF24, 0xFFFFFFFF};
         for (int i = 0; i < PARTICLE_COUNT; i++) {
             px[i] = 0.5f;
             py[i] = 0.45f;
@@ -176,7 +174,7 @@ public class SlotEffectView extends View {
         }
 
         // Hit animation
-        int accent = currentTier >= 3 ? 0xFFFFD700 : ("UP".equals(direction) ? 0xFF34D399 : 0xFFFB7185);
+        int accent = 0xFFFFD700;
         float flash = progress < 0.25f ? (float) Math.sin(progress / 0.25f * Math.PI) : 0f;
         bgPaint.setColor(Color.argb(alphaBg,
                 Math.round(10 + 40 * flash),

@@ -9,7 +9,7 @@
  * - Endpoints: /api (JSON), /view (HTML monitor), /heartbeat, /logs, /logs.csv, /test
  */
 
-const VERSION = "4.16.2";
+const VERSION = "4.17";
 
 const CONFIG = {
   NTFY_TOPIC: "YOUR_NTFY_TOPIC_HERE", // ★デプロイ前に実際のトピック名へ差し替え
@@ -23,7 +23,8 @@ const CONFIG = {
   HEARTBEAT_WRITE_MIN_INTERVAL_SEC: 280,
   SHADOW_MIN_INTERVAL_SEC: 300,
   COOLDOWN_SEC: 180,
-  QUIET_HOURS_JST: { START: 0, END: 7 }, // 0:00〜6:59 JSTは完全休止
+  ENABLE_NTFY: false, // v4.17: アプリ終了時のプッシュ通知を廃止（裏のデータ収集は24時間継続）
+  QUIET_HOURS_JST: { START: 0, END: 7 },
   LOG_RETENTION_DAYS: 30
 };
 
@@ -322,7 +323,7 @@ async function runCronCheck(env, forceTest) {
     }
   }
 
-  if (!quietHours) {
+  if (CONFIG.ENABLE_NTFY && !quietHours) {
     await sendNtfy(target.label, target.tier, target.p, evalRes.source, forceTest);
   }
   if (!forceTest && getKV(env)) {
@@ -344,8 +345,8 @@ async function runCronCheck(env, forceTest) {
   }
   return {
     ...evalRes,
-    notified: !quietHours,
-    reason: quietHours ? "quiet_hours_logged" : "notified",
+    notified: CONFIG.ENABLE_NTFY && !quietHours,
+    reason: !CONFIG.ENABLE_NTFY ? "ntfy_disabled_logged" : (quietHours ? "quiet_hours_logged" : "notified"),
     alerted: target.label,
     tier: target.tier
   };
@@ -716,6 +717,7 @@ function renderHtml(data) {
   const p1 = data.pred1m;
   const p5 = data.pred5m;
   const c1 = (p1.winProbPct >= CONFIG.THRESHOLD_PCT || data.mtfBoostHit) ? "#34d399" : "#fb7185";
-  const c5 = p5.winProbPct >= CONFIG.THRESHOLD_PCT ? "#34d399" : "#fb7185";
+  const is5mGold = p5.winProbPct >= 58.0 && data.pred1m.direction === p5.direction && data.pred1m.winProbPct >= 55.0;
+  const c5 = is5mGold ? "#facc15" : "#fb7185";
   return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="20"><title>Sakiyomi BTC Monitor v4.13</title></head><body style="background:#0b0f19;color:#f1f5f9;font-family:sans-serif;padding:20px;max-width:520px;margin:auto;"><h2>Sakiyomi BTC Worker v4.13 (${data.source})</h2><p>Price: $${p1.price.toLocaleString("en-US")} | AppAlive: ${data.appAlive} | QuietHours: ${data.quietHoursActive ? "ON(休止中)" : "OFF"}</p><div style="padding:16px;border-radius:14px;border:1px solid ${c1};margin-bottom:12px;"><div>1m Main ${data.mtfBoostHit ? "(MTF拡張ヒット)" : ""}</div><strong style="font-size:28px;color:${c1};">${p1.direction} ${p1.winProbPct}%</strong></div><div style="padding:16px;border-radius:14px;border:1px solid ${c5};"><div>5m Sub</div><strong style="font-size:24px;color:${c5};">${p5.direction} ${p5.winProbPct}%</strong></div><p style="margin-top:14px;"><a href="/logs.csv?days=7" style="color:#60a5fa;">直近7日間の実戦ログCSVをダウンロード</a></p></body></html>`;
 }

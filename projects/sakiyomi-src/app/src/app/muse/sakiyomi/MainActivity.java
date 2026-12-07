@@ -8,8 +8,6 @@ import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.media.AudioManager;
-import android.media.ToneGenerator;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -55,7 +53,6 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
     private SharedPreferences prefs;
     private BinanceClient client;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
-    private ToneGenerator toneGen;
 
     // Normal UI
     private ScrollView normalScroll;
@@ -96,6 +93,8 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
     private boolean latchActive = false;
     private String latchDir = "UP";
     private double latchProbPct = 0.0;
+    private double latchProb5mPct = 0.0;
+    private long lastEvaluatedClosedOpenMs = 0L;
     private double latchAnchorPrice = 0.0;
     private long latchStartMs = 0L;
     private long latchTargetMs = 0L;
@@ -285,7 +284,7 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
         pipBtn.setText("小窓(PiP)");
         pipBtn.setTextSize(12);
         pipBtn.setTextColor(0xFFFFFFFF);
-        pipBtn.setBackground(roundedBg(0xFF059669, 10, 0xFF34D399));
+        pipBtn.setBackground(roundedBg(0xFF059669, 10, 0xFFFACC15));
         pipBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
         pipBtn.setOnClickListener(v -> enterPip());
         navRow.addView(pipBtn);
@@ -658,7 +657,7 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
                 conn.setConnectTimeout(4000);
                 conn.setReadTimeout(4000);
                 String payload = String.format(Locale.US,
-                        "{\"kind\":\"%s\",\"reason\":\"%s\",\"dir\":\"%s\",\"prob1m\":%.1f,\"prob5m\":%.1f,\"price\":%.2f,\"exitPrice\":%.2f,\"won\":%s,\"source\":\"android_v4.16\"}",
+                        "{\"kind\":\"%s\",\"reason\":\"%s\",\"dir\":\"%s\",\"prob1m\":%.1f,\"prob5m\":%.1f,\"price\":%.2f,\"exitPrice\":%.2f,\"won\":%s,\"source\":\"android_v4.17\"}",
                         kind, reason, dir, prob1m, prob5m, price, exitPrice, won ? "true" : "false");
                 conn.getOutputStream().write(payload.getBytes("UTF-8"));
                 conn.getResponseCode();
@@ -721,17 +720,22 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
                 ? String.format(Locale.US, "%d勝%d敗 (%.0f%%)", wins, losses, wr)
                 : "0勝0敗");
 
-        if (latestCandles == null || latestCandles.size() < 65) return;
+        if (latestCandles == null || latestCandles.size() < 66) return;
         ModelEngine.Candle newestCandle = latestCandles.get(latestCandles.size() - 1);
         if ((now - newestCandle.openTimeMs) > 180000L) {
             if (statusConnView != null) statusConnView.setText("最新データ再同期中...");
             return;
         }
+        double livePrice = newestCandle.close;
+        List<ModelEngine.Candle> closedCandles = latestCandles.subList(0, latestCandles.size() - 1);
+        ModelEngine.Candle lastClosedCandle = closedCandles.get(closedCandles.size() - 1);
+        boolean isFresh00sBoundary = (lastClosedCandle.openTimeMs != lastEvaluatedClosedOpenMs)
+                && ((now - (lastClosedCandle.openTimeMs + 60000L)) <= 12000L);
 
-        ModelEngine.Prediction p1 = ModelEngine.analyze1m(latestCandles, latestSource, now);
-        ModelEngine.Prediction prevP1 = ModelEngine.analyze1m(latestCandles.subList(0, latestCandles.size() - 1), latestSource, now - 60000L);
+        ModelEngine.Prediction p1 = ModelEngine.analyze1m(closedCandles, latestSource, now);
+        ModelEngine.Prediction prevP1 = ModelEngine.analyze1m(closedCandles.subList(0, closedCandles.size() - 1), latestSource, now - 60000L);
         boolean sustained2m = prevP1.direction.equals(p1.direction) && prevP1.winProbPct >= 55.0;
-        ModelEngine.Prediction p5 = ModelEngine.analyze5m(latestCandles, latestSource, now);
+        ModelEngine.Prediction p5 = ModelEngine.analyze5m(closedCandles, latestSource, now);
 
         // Track consecutive minutes for exhaustion check
         String minuteKey = String.valueOf(now / 60000L);
@@ -758,16 +762,16 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
         // Lock Sakiyomi entry anchor price after entry delay (default +7s)
         if (latchActive && !latchAnchorLocked) {
             if ((now - latchStartMs) >= latchDelaySec * 1000L) {
-                latchAnchorPrice = p1.price;
+                latchAnchorPrice = livePrice;
                 latchAnchorLocked = true;
             } else {
-                latchAnchorPrice = p1.price;
+                latchAnchorPrice = livePrice;
             }
         }
 
         // Settle active rolling 1m latch if target time reached
         if (latchActive && now >= latchTargetMs) {
-            boolean isUpActual = p1.price >= latchAnchorPrice;
+            boolean isUpActual = livePrice >= latchAnchorPrice;
             boolean won = ("UP".equals(latchDir) && isUpActual) || ("DOWN".equals(latchDir) && !isUpActual);
             if (won) wins++; else losses++;
             SimpleDateFormat jstFmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
@@ -804,10 +808,11 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
                         .putString(SettingsActivity.KEY_HISTORY_CSV, updatedCsv)
                         .putLong("last_latch_settled_ms", now)
                         .apply();
-                postIngestLog("log", "grade_" + latchGrade, latchDir, latchProbPct, p5.winProbPct, latchAnchorPrice, p1.price, won);
+                lastLatchSettledMs = now;
+                postIngestLog("log", "GOLD_SUSTAINED", latchDir, latchProbPct, latchProb5mPct, latchAnchorPrice, livePrice, won);
             }
             lastResultBanner = String.format(Locale.US, "前回結果: %s (%s $%,.2f → $%,.2f)",
-                    won ? "○ 的中" : "× 不的中", latchDir, latchAnchorPrice, p1.price);
+                    won ? "○ 的中" : "× 不的中", latchDir, latchAnchorPrice, livePrice);
             latchActive = false;
             pinchAlertedThisLatch = false;
         }
@@ -815,7 +820,7 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
         boolean mtfBoostOn = prefs.getBoolean(SettingsActivity.KEY_MTF_BOOST, true);
         boolean mtfAgreeLive = p5.direction.equals(p1.direction) && p5.winProbPct >= 54.0;
         int liveGrade = computeGrade(p1.winProbPct, p5.winProbPct, p5.direction.equals(p1.direction), !isExhausted);
-        boolean boostedHit1m = mtfBoostOn && liveGrade >= 4 && sustained2m; // v4.16: 金(1m>=57.5%+5m>=54.0%+非出尽くし)+2本持続確認
+        boolean boostedHit1m = mtfBoostOn && liveGrade >= 4 && sustained2m; // Muse fix: >=1 would fire at green level, not GOLD_SUSTAINED // v4.16: 金(1m>=57.5%+5m>=54.0%+非出尽くし)+2本持続確認
         double effectiveThreshold = Math.max(57.5, thresholdPct);
         boolean strictNonExhHit = (p1.winProbPct >= effectiveThreshold) && !isExhausted && mtfAgreeLive && sustained2m;
         boolean liveHit1m = strictNonExhHit || boostedHit1m;
@@ -827,17 +832,17 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
             while (it.hasNext()) {
                 ShadowPending sp = it.next();
                 if (!sp.anchorLocked) {
-                    sp.anchorPrice = p1.price;
+                    sp.anchorPrice = livePrice;
                     if (now >= sp.lockMs) sp.anchorLocked = true;
                 }
                 if (now >= sp.targetMs) {
-                    boolean upAct = p1.price >= sp.anchorPrice;
+                    boolean upAct = livePrice >= sp.anchorPrice;
                     boolean sWon = ("UP".equals(sp.dir) && upAct) || ("DOWN".equals(sp.dir) && !upAct);
                     SimpleDateFormat jstFmtS = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
                     jstFmtS.setTimeZone(TimeZone.getTimeZone("Asia/Tokyo"));
                     String row = String.format(Locale.US, "%s,%s,%s,%.1f,%.1f,%.2f,%.2f,%s",
                             jstFmtS.format(new Date(now)), sp.reason, sp.dir, sp.prob1m, sp.prob5m,
-                            sp.anchorPrice, p1.price, sWon ? "WIN" : "LOSS");
+                            sp.anchorPrice, livePrice, sWon ? "WIN" : "LOSS");
                     String ex = prefs.getString(SettingsActivity.KEY_SHADOW_CSV, "");
                     String sMinKey = jstFmtS.format(new Date(now)).substring(0, 16);
                     String sAnchorStr = String.format(Locale.US, "%.2f", sp.anchorPrice);
@@ -863,54 +868,57 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
                         upd = sb.toString();
                     }
                         prefs.edit().putString(SettingsActivity.KEY_SHADOW_CSV, upd).apply();
-                        postIngestLog("shadow", sp.reason, sp.dir, sp.prob1m, sp.prob5m, sp.anchorPrice, p1.price, sWon);
+                        postIngestLog("shadow", sp.reason, sp.dir, sp.prob1m, sp.prob5m, sp.anchorPrice, livePrice, sWon);
                     }
                     it.remove();
                 }
             }
         }
 
-        // Record shadow entry when 1m>=56.0% is skipped by filter/cooldown (max 1 per 60s)
-        boolean willFireReal = !latchActive && liveHit1m && cooldownPassed && (targetMode == 0 || targetMode == 1);
-        if (!willFireReal && p1.winProbPct >= 56.0 && (now - lastShadowMs) >= 60000L && shadowPendings.size() < 10) {
-            String reason = null;
-            if (latchActive || !cooldownPassed) reason = "cooldown";
-            else if (!mtfAgreeLive) reason = "no_mtf_agree";
-            else if (isExhausted) reason = "exhausted";
-            else if (liveGrade < 4) reason = "below_gold";
-            else if (!sustained2m) reason = "not_sustained";
-            if (reason != null) {
-                lastShadowMs = now;
-                prefs.edit().putLong("last_shadow_ms", now).apply();
-                int dSec = prefs.getInt(SettingsActivity.KEY_ENTRY_DELAY_SEC, 7);
-                ShadowPending sp = new ShadowPending();
-                sp.reason = reason;
-                sp.dir = p1.direction;
-                sp.prob1m = p1.winProbPct;
-                sp.prob5m = p5.winProbPct;
-                sp.anchorPrice = p1.price;
-                sp.lockMs = now + dSec * 1000L;
-                sp.targetMs = sp.lockMs + 60000L;
-                sp.anchorLocked = (dSec <= 0);
-                shadowPendings.add(sp);
+        // v4.17: Evaluate & trigger on 00s closed-bar boundary only (matching Worker baseline)
+        if (isFresh00sBoundary) {
+            lastEvaluatedClosedOpenMs = lastClosedCandle.openTimeMs;
+            boolean willFireReal = !latchActive && liveHit1m && cooldownPassed && (targetMode == 0 || targetMode == 1);
+            if (!willFireReal && p1.winProbPct >= 56.0 && (now - lastShadowMs) >= 60000L && shadowPendings.size() < 10) {
+                String reason = null;
+                if (latchActive || !cooldownPassed) reason = "cooldown";
+                else if (!mtfAgreeLive) reason = "no_mtf_agree";
+                else if (isExhausted) reason = "exhausted";
+                else if (liveGrade < 4) reason = "below_gold";
+                else if (!sustained2m) reason = "not_sustained";
+                if (reason != null) {
+                    lastShadowMs = now;
+                    prefs.edit().putLong("last_shadow_ms", now).apply();
+                    int dSec = prefs.getInt(SettingsActivity.KEY_ENTRY_DELAY_SEC, 7);
+                    ShadowPending sp = new ShadowPending();
+                    sp.reason = reason;
+                    sp.dir = p1.direction;
+                    sp.prob1m = p1.winProbPct;
+                    sp.prob5m = p5.winProbPct;
+                    sp.anchorPrice = livePrice;
+                    sp.lockMs = now + dSec * 1000L;
+                    sp.targetMs = sp.lockMs + 60000L;
+                    sp.anchorLocked = (dSec <= 0);
+                    shadowPendings.add(sp);
+                }
             }
-        }
 
-        // Trigger new rolling 1m latch when unified MTF+nonExhausted pattern crossed & cooldown elapsed
-        if (!latchActive && liveHit1m && cooldownPassed && (targetMode == 0 || targetMode == 1)) {
-            latchDelaySec = prefs.getInt(SettingsActivity.KEY_ENTRY_DELAY_SEC, 7);
-            latchActive = true;
-            latchDir = p1.direction;
-            latchProbPct = p1.winProbPct;
-            latchGrade = Math.max(2, liveGrade);
-            latchAnchorPrice = p1.price;
-            latchAnchorLocked = (latchDelaySec <= 0);
-            latchStartMs = now;
-            latchTargetMs = now + (latchDelaySec + 60L) * 1000L;
-            pinchAlertedThisLatch = false;
-            triggerHapticsAndSound(Math.max(1, p1.tier));
-            if (!isInPictureInPictureMode()) {
-                slotEffectView.playHit(Math.max(1, p1.tier), p1.direction, p1.winProbPct);
+            if (!latchActive && liveHit1m && cooldownPassed && (targetMode == 0 || targetMode == 1)) {
+                latchDelaySec = prefs.getInt(SettingsActivity.KEY_ENTRY_DELAY_SEC, 7);
+                latchActive = true;
+                latchDir = p1.direction;
+                latchProbPct = p1.winProbPct;
+                latchProb5mPct = p5.winProbPct;
+                latchGrade = 1;
+                latchAnchorPrice = livePrice;
+                latchAnchorLocked = (latchDelaySec <= 0);
+                latchStartMs = now;
+                latchTargetMs = now + (latchDelaySec + 60L) * 1000L;
+                pinchAlertedThisLatch = false;
+                triggerHapticsAndSound(4);
+                if (!isInPictureInPictureMode()) {
+                    slotEffectView.playHit(4, p1.direction, p1.winProbPct);
+                }
             }
         }
 
@@ -939,13 +947,13 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
                 }
             } else if (mtfAgree && liveSameProb >= 55.0) {
                 lagLabel = elapsedSec <= 10 ? "★ 即チャンス" : "◎ まだ間に合う(5m合意)";
-                lagBg = elapsedSec <= 10 ? 0xFF065F46 : 0xFF0E7490;
-                lagStroke = elapsedSec <= 10 ? 0xFF34D399 : 0xFF22D3EE;
+                lagBg = elapsedSec <= 10 ? 0xFF2D2204 : 0xFF2B0B14;
+                lagStroke = elapsedSec <= 10 ? 0xFFFACC15 : 0xFFFB7185;
                 lagTextColor = 0xFFFFFFFF;
             } else if (elapsedSec <= 10 && !isExhausted) {
                 lagLabel = "★ 一瞬チャンス(即打ち)";
-                lagBg = 0xFF065F46;
-                lagStroke = 0xFF34D399;
+                lagBg = 0xFF2D2204;
+                lagStroke = 0xFFFACC15;
                 lagTextColor = 0xFFFFFFFF;
             } else {
                 lagLabel = "△ 遅れ注意(一瞬型)";
@@ -956,18 +964,18 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
         } else {
             if (liveHit1m && mtfAgree && !isExhausted) {
                 lagLabel = "◎ 安定チャンス";
-                lagBg = 0xFF065F46;
-                lagStroke = 0xFF34D399;
+                lagBg = 0xFF2D2204;
+                lagStroke = 0xFFFACC15;
                 lagTextColor = 0xFFFFFFFF;
             } else if (liveHit1m) {
                 lagLabel = "★ 一瞬チャンス";
-                lagBg = 0xFF065F46;
-                lagStroke = 0xFF34D399;
+                lagBg = 0xFF2D2204;
+                lagStroke = 0xFFFACC15;
                 lagTextColor = 0xFFFFFFFF;
             } else if (p1.winProbPct >= 55.0 && mtfAgree && !isExhausted) {
                 lagLabel = "○ 5m合意(準チャンス)";
-                lagBg = 0xFF0E7490;
-                lagStroke = 0xFF22D3EE;
+                lagBg = 0xFF2B0B14;
+                lagStroke = 0xFFFB7185;
                 lagTextColor = 0xFFE0F2FE;
             } else {
                 lagLabel = "待機中";
@@ -977,22 +985,22 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
             }
         }
 
-        int greenBg = 0xFF052E22;
-        int greenStroke = 0xFF34D399;
-        int greenText = 0xFF34D399;
+        int goldBg = 0xFF2D2204;
+        int goldStroke = 0xFFFACC15;
+        int goldText = 0xFFFDE047;
         int redBg = 0xFF2B0B14;
         int redStroke = 0xFFFB7185;
         int redText = 0xFFFB7185;
 
-        int[] gBg     = {redBg,     greenBg,     0xFF2A180B, 0xFF1E293B, 0xFF2D2204};
-        int[] gStroke = {redStroke, greenStroke, 0xFFFB923C, 0xFFE2E8F0, 0xFFFACC15};
-        int[] gText   = {redText,   greenText,   0xFFFDBA74, 0xFFF8FAFC, 0xFFFDE047};
-        String[] gNames = {"赤：見送り", "△ 緑：少なめ", "○ 銅：通常ベット", "◎ 銀：強気ベット", "★ 金：大勝負"};
+        int[] gBg     = {redBg, goldBg};
+        int[] gStroke = {redStroke, goldStroke};
+        int[] gText   = {redText, goldText};
+        String[] gNames = {"赤：見送り・待機", "★ 金：賭け推奨"};
 
         String showDir = latchActive ? latchDir : p1.direction;
         double showProb = latchActive ? latchProbPct : p1.winProbPct;
         boolean isPinchNow = latchActive && (!liveSameDir || liveSameProb < 54.0);
-        int activeGrade = isPinchNow ? 0 : (latchActive ? latchGrade : liveGrade);
+        int activeGrade = isPinchNow ? 0 : (latchActive ? 1 : ((liveHit1m && cooldownPassed) ? 1 : 0));
 
         heroCard1m.setBackground(roundedBg(gBg[activeGrade], 22, gStroke[activeGrade]));
         dirView1m.setText("UP".equals(showDir) ? "↑ UP 上がる" : "↓ DOWN 下がる");
@@ -1005,7 +1013,7 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
             lagStroke = gStroke[activeGrade];
             lagTextColor = gText[activeGrade];
         }
-        priceView.setText(String.format(Locale.US, "$%,.2f", p1.price));
+        priceView.setText(String.format(Locale.US, "$%,.2f", livePrice));
 
         lagStatusBadge.setText(lagLabel);
         lagStatusBadge.setBackground(roundedBg(lagBg, 16, lagStroke));
@@ -1013,7 +1021,7 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
 
         if (latchActive) {
             int remSec = (int) Math.max(0L, (latchTargetMs - now + 999L) / 1000L);
-            double diff = p1.price - latchAnchorPrice;
+            double diff = livePrice - latchAnchorPrice;
             boolean winningNow = ("UP".equals(latchDir) && diff >= 0) || ("DOWN".equals(latchDir) && diff < 0);
 
             if (!latchAnchorLocked) {
@@ -1024,11 +1032,11 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
                 latchInfoView.setText(String.format(Locale.US,
                         "サキヨミ受付中 (あと%dsで基準確定) → 判定 %s\n現在ライブ: %s %.1f%% ($%,.2f)",
                         lockRem, hmsFmt.format(new Date(latchTargetMs)),
-                        p1.direction, p1.winProbPct, p1.price));
+                        p1.direction, p1.winProbPct, livePrice));
             } else {
                 tierBadge1m.setText(String.format(Locale.US, "★ サキヨミ同期 残 %ds", remSec));
-                tierBadge1m.setTextColor(0xFF052E22);
-                tierBadge1m.setBackground(roundedBg(0xFF34D399, 16, 0));
+                tierBadge1m.setTextColor(0xFF2D2204);
+                tierBadge1m.setBackground(roundedBg(0xFFFACC15, 16, 0));
                 latchInfoView.setText(String.format(Locale.US,
                         "確定基準 $%,.2f (+%ds) → 判定 %s\n現在ライブ: %s %.1f%% | 差 %+.2f (%s)",
                         latchAnchorPrice, latchDelaySec,
@@ -1038,7 +1046,7 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
             latchInfoView.setTextColor((!liveSameDir || liveSameProb < 54.0) ? 0xFFFCA5A5 : 0xFFFDE68A);
             unlockBtn.setVisibility(View.VISIBLE);
         } else {
-            tierBadge1m.setText(activeGrade >= 2 ? (gNames[activeGrade] + " (金57.5%未満待機)") : (liveGrade == 1 ? "△ 緑 (少なめ推奨)" : "赤 (見送り・金57.5%未満)"));
+            tierBadge1m.setText(activeGrade == 1 ? "★ 金 (賭け推奨)" : "赤 (見送り・待機)");
             tierBadge1m.setTextColor(gText[activeGrade]);
             tierBadge1m.setBackground(roundedBg(gBg[activeGrade], 16, gStroke[activeGrade]));
             String prefix = lastResultBanner.isEmpty() ? "" : (lastResultBanner + "\n");
@@ -1048,34 +1056,36 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
         }
         detailView1m.setText(p1.summary + "\nソース: " + p1.source);
 
-        // Render 5m Sub Card
-        boolean hit5m = p5.winProbPct >= thresholdPct;
+        // Render 5m Sub Card (Gold only when 5m>=58.0% & 1m same dir >=55.0% & non-exhausted, else Red)
+        int dirSign5m = "UP".equals(p5.direction) ? 1 : -1;
+        boolean exhausted5m = (p5.clv * dirSign5m > 0.85) || (Math.abs(p5.ret1m) > 0.0022);
+        boolean hit5m = p5.winProbPct >= 58.0 && p1.direction.equals(p5.direction) && p1.winProbPct >= 55.0 && !exhausted5m;
         subHeader5m.setText(String.format(Locale.US, "サブ：5分枠（%s締切 / 残 %02d:%02d）",
                 rd5m.deadlineStr, rd5m.secondsToDeadline / 60, rd5m.secondsToDeadline % 60));
-        subCard5m.setBackground(roundedBg(hit5m ? greenBg : redBg, 18, hit5m ? greenStroke : redStroke));
+        subCard5m.setBackground(roundedBg(hit5m ? goldBg : redBg, 18, hit5m ? goldStroke : redStroke));
         subDirProb5m.setText(String.format(Locale.US, "%s  %.1f%%",
                 "UP".equals(p5.direction) ? "↑ UP" : "↓ DOWN", p5.winProbPct));
-        subDirProb5m.setTextColor(hit5m ? greenText : redText);
+        subDirProb5m.setTextColor(hit5m ? goldText : redText);
         subDetail5m.setText(p5.summary);
 
         if ((targetMode == 0 || targetMode == 2) && hit5m && !alerted5mThisRound && rd5m.secondsToDeadline <= 15) {
             alerted5mThisRound = true;
-            triggerHapticsAndSound(Math.max(1, p5.tier));
+            triggerHapticsAndSound(4);
         }
 
-        // Render PiP Compact UI (Both Rolling 1m + Lag Badge & 5m)
-        pipHeaderPrice.setText(String.format(Locale.US, "BTC $%,.0f  |  %d勝%d敗", p1.price, wins, losses));
+        // Render PiP Compact UI (00s Closed-Bar 1m & 5m, Gold/Red 2-color)
+        pipHeaderPrice.setText(String.format(Locale.US, "BTC $%,.0f  |  %d勝%d敗", livePrice, wins, losses));
         pipLag1m.setText(lagLabel);
         pipLag1m.setTextColor(lagTextColor);
         if (latchActive) {
             int remSec = (int) Math.max(0L, (latchTargetMs - now + 999L) / 1000L);
-            double diff = p1.price - latchAnchorPrice;
+            double diff = livePrice - latchAnchorPrice;
             pipTitle1m.setText(String.format(Locale.US, "1分LOCK 残%ds (%+.0f)", remSec, diff));
             pipVal1m.setText(String.format(Locale.US, "%s %.1f%%", "UP".equals(latchDir) ? "↑" : "↓", latchProbPct));
             pipVal1m.setTextColor(gText[activeGrade]);
             pipBox1m.setBackground(roundedBg(gBg[activeGrade], 10, gStroke[activeGrade]));
         } else {
-            pipTitle1m.setText("1分ローリング");
+            pipTitle1m.setText("1分足(00秒基点)");
             pipVal1m.setText(String.format(Locale.US, "%s %.1f%%", "UP".equals(p1.direction) ? "↑" : "↓", p1.winProbPct));
             pipVal1m.setTextColor(gText[activeGrade]);
             pipBox1m.setBackground(roundedBg(gBg[activeGrade], 10, gStroke[activeGrade]));
@@ -1083,24 +1093,17 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
 
         pipTitle5m.setText(String.format(Locale.US, "5分枠 残%02d:%02d", rd5m.secondsToDeadline / 60, rd5m.secondsToDeadline % 60));
         pipVal5m.setText(String.format(Locale.US, "%s %.1f%%", "UP".equals(p5.direction) ? "↑" : "↓", p5.winProbPct));
-        pipVal5m.setTextColor(hit5m ? 0xFF6EE7B7 : 0xFFFDA4AF);
-        pipBox5m.setBackground(roundedBg(hit5m ? greenBg : redBg, 10, hit5m ? greenStroke : redStroke));
+        pipVal5m.setTextColor(hit5m ? goldText : redText);
+        pipBox5m.setBackground(roundedBg(hit5m ? goldBg : redBg, 10, hit5m ? goldStroke : redStroke));
     }
 
     private void triggerHapticsAndSound(int tier) {
         if (prefs.getBoolean(SettingsActivity.KEY_VIB, true)) {
             Vibrator vib = getVibrator();
             if (vib != null && vib.hasVibrator()) {
-                long[] pat = tier >= 3 ? new long[]{0, 80, 60, 120, 60, 200} : new long[]{0, 100, 60, 100};
+                long[] pat = new long[]{0, 80, 60, 120, 60, 200};
                 vib.vibrate(VibrationEffect.createWaveform(pat, -1));
             }
-        }
-        if (prefs.getBoolean(SettingsActivity.KEY_SOUND, true)) {
-            try {
-                releaseTone();
-                toneGen = new ToneGenerator(AudioManager.STREAM_NOTIFICATION, 85);
-                toneGen.startTone(tier >= 3 ? ToneGenerator.TONE_PROP_BEEP2 : ToneGenerator.TONE_PROP_ACK, 260);
-            } catch (Exception ignored) {}
         }
     }
 
@@ -1111,20 +1114,10 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
                 vib.vibrate(VibrationEffect.createOneShot(280, VibrationEffect.DEFAULT_AMPLITUDE));
             }
         }
-        if (prefs.getBoolean(SettingsActivity.KEY_SOUND, true)) {
-            try {
-                releaseTone();
-                toneGen = new ToneGenerator(AudioManager.STREAM_NOTIFICATION, 85);
-                toneGen.startTone(ToneGenerator.TONE_PROP_NACK, 240);
-            } catch (Exception ignored) {}
-        }
     }
 
     private void releaseTone() {
-        if (toneGen != null) {
-            try { toneGen.release(); } catch (Exception ignored) {}
-            toneGen = null;
-        }
+        // v4.17: バイブ専用のため音声再生なし
     }
 
     private Vibrator getVibrator() {
