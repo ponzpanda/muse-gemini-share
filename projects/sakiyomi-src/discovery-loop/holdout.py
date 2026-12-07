@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""ホールドアウト照会モジュール (封印データへの唯一の入口)。
+- 照会できるのは results.jsonl で verdict == "discovery_pass" のルールだけ。
+- 照会回数には上限がある (全体 TOTAL_CAP 回、系統ごと LINEAGE_CAP 回)。消費は holdout_log.jsonl に記録。
+- 最終合格: 両レジーム (レンジ 2026-09..10 / 高ボラ 2026-11..12) で各 n>=30 かつ 勝率>=65%。
+- 最終合格候補には +7秒遅延ゲート (1秒足で再判定) を別途かける (--gate)。
+使い方:
+  python3 holdout.py --check rule.json   資格と残予算の確認のみ (データを採点しない)
+  python3 holdout.py rule.json           照会を実行し記録する
+  python3 holdout.py --gate rule.json    最終合格済みルールに +7秒ゲートをかける
+"""
+import json, os, sys, zipfile
+from datetime import datetime, timezone
+import numpy as np
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import features as F
+import scorer as S
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+HOLDOUT = os.path.join(BASE, "holdout-data", "holdout_202609_12.json")
+LOG = os.path.join(BASE, "holdout_log.jsonl")
+TOTAL_CAP = 20
+LINEAGE_CAP = 5
+RANGE = (1756684800000, 1761955200000)   # 2026-09-01 .. 2026-11-01 UTC (ms)
+MIN_N = 30
+MIN_WR = 0.65
+GATE_MIN_WR = 0.60
+GATE_MAX_DROP = 0.05
+
+
+def load_log():
+    if not os.path.exists(LOG):
+        return []
+    return [json.loads(l) for l in open(LOG) if l.strip()]
+
+
+def lineage_root(rule):
+    """results.jsonl の parent チェーンを辿って系統の根 (rule_id) を返す。"""
+    by_id = {}
+    if os.path.exists(S.RESULTS):
+        for line in open(S.RESULTS):
+            try:
+                d = json.loads(line)
+                if d.get("rule_id"):
+                    by_id[d["rule_id"]] = d.get("parent")
+            except Exception:
+                pass
+    cur, seen = rule.get("id"), set()
+    while by_id.get(cur) and cur not in seen:
+        seen.add(cur)
+        cur = by_id[cur]
+    return cur
+
+
+def discovery_verdict(rule):
+    h = S.canonical_hash(rule)
+    verdict = None
+    if os.path.exists(S.RESULTS):
+        for line in open(S.RESULTS):
+            try:
+                d = json.loads(line)
+                if d.get("rule_hash") == h and d.get("verdict") not in S.SEEN_EXCLUDE_VERDICTS:
+                    verdict = d.get("verdict")
+            except Exception:
+                pass
+    return verdict
+
+
+def check_eligible(rule):
+    v = discovery_verdict(rule)
+    if v != "discovery_pass":
+        return False, f"not discovery_pass (verdict={v})"
+    log = load_log()
+    root = lineage_root(rule)
+    if len(log) >= TOTAL_CAP:
+        return False, "total budget exhausted"
+    used = sum(1 for d in log if d.get("lineage_root") == root and d.get("kind") == "query")
+    if used >= LINEAGE_CAP:
+        return False, f"lineage budget exhausted ({used}/{LINEAGE_CAP})"
+    return True, f"eligible (total {len(log)}/{TOTAL_CAP}, lineage {used}/{LINEAGE_CAP})"
+
+
+def run_query(rule):
+    ok, msg = check_eligible(rule)
+    if not ok:
+        raise SystemExit(f"REFUSED: {msg}")
+    rows = json.load(open(HOLDOUT))
+    feats = F.build_features(rows)
+    res = S.evaluate(feats, rule, strict_time=True)
+    out = {"ts": datetime.now(timezone.utc).isoformat(), "kind": "query",
+           "rule_id": rule.get("id"), "rule_hash": S.canonical_hash(rule),
+           "lineage_root": lineage_root(rule), "regimes": {}}
+    ft, won = res["_fire_t"], res["_won"]
+    for name, (a, b) in (("range_202609_10", RANGE), ("highvol_202611_12", (RANGE[1], 1 << 62))):
+        m = (ft >= a) & (ft < b)
+        n = int(np.sum(m)); w = int(np.sum(won[m])) if n else 0
+        out["regimes"][name] = {"n": n, "wins": w, "losses": n - w,
+                                "winrate": (w / n) if n else None}
+    r1, r2 = out["regimes"]["range_202609_10"], out["regimes"]["highvol_202611_12"]
+    passed = all(r["n"] >= MIN_N and (r["winrate"] or 0) >= MIN_WR for r in (r1, r2))
+    out["verdict"] = "holdout_pass" if passed else "holdout_fail"
+    with open(LOG, "a") as f:
+        f.write(json.dumps(out, ensure_ascii=False) + "\n")
+    return out
+
+
+def run_gate(rule):
+    """+7秒遅延ゲート: 最終合格ルールの発火について、エントリーを +7秒ずらして再判定する。
+    1秒足は data.binance.vision の日別zip (spot) を使う。決済は 1m は +67秒時点から +60秒後、
+    5m は +307秒時点から +300秒後ではなく、エントリー +7秒・決済も +7秒ずらしで統一する。"""
+    log = load_log()
+    h = S.canonical_hash(rule)
+    if not any(d.get("rule_hash") == h and d.get("verdict") == "holdout_pass" for d in log):
+        raise SystemExit("REFUSED: rule has not passed holdout")
+    rows = json.load(open(HOLDOUT))
+    feats = F.build_features(rows)
+    res = S.evaluate(feats, rule, strict_time=True)
+    horizon_sec = 60 if rule["tf"] == "1m" else 300
+    # 発火日 (UTC) ごとに1秒足を取得
+    fires = res["fires"]; ft = res["_fire_t"]; up = res["_up"]
+    days = sorted({datetime.fromtimestamp(int(t) / 1000, timezone.utc).strftime("%Y-%m-%d") for t in ft})
+    sec_close = {}
+    cache_dir = os.path.join(BASE, "holdout-data", "raw-1s")
+    os.makedirs(cache_dir, exist_ok=True)
+    import urllib.request
+    for day in days:
+        path = os.path.join(cache_dir, f"BTCUSDT-1s-{day}.zip")
+        if not os.path.exists(path):
+            url = f"https://data.binance.vision/data/spot/daily/klines/BTCUSDT/1s/BTCUSDT-1s-{day}.zip"
+            urllib.request.urlretrieve(url, path)
+        z = zipfile.ZipFile(path)
+        for line in z.read(z.namelist()[0]).decode().splitlines():
+            if not line or line.startswith("open_time"):
+                continue
+            p = line.split(",")
+            t = int(p[0]); t = t // 1000 if t > 10**15 else t
+            sec_close[t] = float(p[4])
+    wins = losses = skipped = 0
+    for e, t0, u in zip(fires, ft, up):
+        entry_t = int(t0) + 60000 + 7000       # 足の確定 (t0+60s) から +7秒
+        exit_t = entry_t + horizon_sec * 1000
+        if entry_t not in sec_close or exit_t not in sec_close:
+            skipped += 1
+            continue
+        chg = sec_close[exit_t] - sec_close[entry_t]
+        if (u and chg > 0) or (not u and chg < 0):
+            wins += 1
+        else:
+            losses += 1
+    n = wins + losses
+    wr = wins / n if n else None
+    base_wr = res["winrate"]
+    passed = bool(n and wr >= GATE_MIN_WR and (base_wr - wr) <= GATE_MAX_DROP)
+    out = {"ts": datetime.now(timezone.utc).isoformat(), "kind": "gate7s",
+           "rule_id": rule.get("id"), "rule_hash": h,
+           "n": n, "wins": wins, "losses": losses, "skipped": skipped,
+           "winrate_7s": wr, "winrate_base": base_wr,
+           "verdict": "gate_pass" if passed else "gate_fail"}
+    with open(LOG, "a") as f:
+        f.write(json.dumps(out, ensure_ascii=False) + "\n")
+    return out
+
+
+def main():
+    args = sys.argv[1:]
+    if not args:
+        raise SystemExit("usage: holdout.py [--check|--gate] rule.json")
+    mode = "query"
+    if args[0] == "--check":
+        mode, args = "check", args[1:]
+    elif args[0] == "--gate":
+        mode, args = "gate", args[1:]
+    rule = json.load(open(args[0]))
+    errs = S.precheck(rule, set())
+    if errs:
+        raise SystemExit(f"rule precheck failed: {errs}")
+    if mode == "check":
+        ok, msg = check_eligible(rule)
+        print(("ELIGIBLE: " if ok else "NOT ELIGIBLE: ") + msg)
+    elif mode == "gate":
+        print(json.dumps(run_gate(rule), ensure_ascii=False, indent=1))
+    else:
+        print(json.dumps(run_query(rule), ensure_ascii=False, indent=1))
+
+
+if __name__ == "__main__":
+    main()

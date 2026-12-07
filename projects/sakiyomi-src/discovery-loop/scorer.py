@@ -59,6 +59,34 @@ def verify_manifest():
     return man
 
 
+SEEN_EXCLUDE_VERDICTS = {"rejected_precheck", "rejected_loop_cap"}
+
+
+def load_seen():
+    """results.jsonl から重複判定用のハッシュ集合を読み直す (棄却分は含めない)。"""
+    seen = set()
+    if os.path.exists(RESULTS):
+        for line in open(RESULTS):
+            try:
+                d = json.loads(line)
+                if d.get("verdict") not in SEEN_EXCLUDE_VERDICTS and d.get("rule_hash"):
+                    seen.add(d["rule_hash"])
+            except Exception:
+                pass
+    return seen
+
+
+def count_trials():
+    if not os.path.exists(RESULTS):
+        return 0
+    return sum(1 for _ in open(RESULTS))
+
+
+def append_result(rec):
+    with open(RESULTS, "a") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
 def canonical_hash(rule):
     core = {"tf": rule["tf"], "direction": rule["direction"],
             "conditions": sorted([json.dumps(c, sort_keys=True) for c in rule["conditions"]])}
@@ -132,10 +160,11 @@ def evaluate(feats, rule, strict_time=False):
     fi = np.array(fires)
     up = dir_up[fi]
     chg = close[fi + h] - close[fi]
-    wins = int(np.sum(np.where(up, chg > 0, chg < 0)))
+    won = np.where(up, chg > 0, chg < 0)
+    wins = int(np.sum(won))
     return {"n": len(fires), "wins": wins, "losses": len(fires) - wins,
             "winrate": wins / len(fires), "fires": fires,
-            "_up": up, "_chg": chg}
+            "_up": up, "_chg": chg, "_fire_t": t[fi], "_won": won}
 
 
 def permutation_p95(res, seed=42, iters=500):
@@ -240,25 +269,16 @@ def main():
     if not args:
         raise SystemExit("usage: scorer.py [--golden|--verify|rule.json ...]")
     feats = load_discovery_feats()
-    seen = set()
-    if os.path.exists(RESULTS):
-        for line in open(RESULTS):
-            try:
-                d = json.loads(line)
-                if d.get("verdict") != "rejected_precheck" and d.get("rule_hash"):
-                    seen.add(d["rule_hash"])
-            except Exception:
-                pass
-    trial = sum(1 for _ in open(RESULTS)) if os.path.exists(RESULTS) else 0
+    seen = load_seen()
+    trial = count_trials()
     for path in args:
         rule = json.load(open(path))
         trial += 1
         rec = score_rule(feats, rule, seen)
         rec["trial"] = trial
-        if rec.get("rule_hash") and rec.get("verdict") != "rejected_precheck":
+        if rec.get("rule_hash") and rec.get("verdict") not in SEEN_EXCLUDE_VERDICTS:
             seen.add(rec["rule_hash"])
-        with open(RESULTS, "a") as f:
-            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        append_result(rec)
         print(json.dumps(rec, ensure_ascii=False))
 
 

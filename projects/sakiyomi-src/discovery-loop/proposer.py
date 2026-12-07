@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""考える AI の接続: Gemini コネクタ経由でルール JSON を生成させる。
+出力は JSON 配列のみを許可し、コードは書かせない。プロンプトには発見窓の成績だけを載せ、
+ホールドアウトの結果は合否を含めて一切載せない。
+"""
+import json, re, subprocess, sys
+
+GEMINI = "/home/hatch/workspace/custom-connectors/custom.gemini/bin/gemini.py"
+MODELS = ["gemini-4-hydrogen", "gemini-3-flash-preview"]
+
+FEATURE_GUIDE = """使える特徴量 (条件用ホワイトリスト):
+- w1, w5: 本番モデルの勝ち方向確率 % (50〜100)
+- dir1_up, dir5_up: 予測方向 (1=UP, 0=DOWN)
+- clv: 終値の位置 (-1〜1、ゼロ中心)
+- ret1m: 直近1分のリターン (ゼロ中心)
+- exhausted: 出尽くしフラグ (1=出尽くし)
+- dir_agree: 1mと5mの方向一致 (1/0)
+- sustained: 前分も同方向で w1>=55 だったか (1/0)
+- taker_ratio: Taker買い比率 (0〜1)
+- taker_z300: Taker買い比率の直近300本 zスコア (ゼロ中心)
+- trades_ratio60: 取引回数 / 直近60本平均
+- ats_ratio300: 平均約定サイズ / 直近300本平均
+- basis_z60: 先物-現物乖離の直近60本 zスコア (ゼロ中心)
+方向 (direction.source):
+- model1m / model5m: 本番モデルの方向に従う
+- feature: 特徴量の符号で方向を決める。使えるのは taker_z300, basis_z60, clv, ret1m のみ。invert=true で反転 (フェード)
+合格基準: 発見窓 (2026年1〜8月) で 勝率>=65%・発火 n>=100・permutation 通過。
+発火が少なすぎるルール (n<10) は評価不能になる。絞り込みすぎに注意。"""
+
+
+def build_prompt(state, n_rules):
+    lessons = state.get("lessons", [])[-3:]
+    lesson_text = "\n".join(f"- {l}" for l in lessons) if lessons else "(まだない)"
+    top = state.get("top_rules", [])
+    top_text = "\n".join(
+        f"- id={r['rule_id']} parent候補, tf={r['tf']}, 勝率={r['winrate']:.3f}, n={r['n']}, 条件={r['conditions']}, 方向={r['direction']}"
+        for r in top) if top else "(まだない)"
+    recent = state.get("recent", [])
+    recent_text = "\n".join(
+        f"- {r.get('rule_id')}: {r.get('verdict')}, 勝率={r.get('winrate')}, n={r.get('n')}"
+        for r in recent) if recent else "(まだない)"
+    return f"""あなたは BTC 1分足の方向予測ルールを設計する担当です。コードは書かず、決められた JSON 書式でルールだけを出してください。
+
+{FEATURE_GUIDE}
+
+これまでの教訓 (直近3件):
+{lesson_text}
+
+成績上位の既存ルール (改良する場合は parent にその id を入れる):
+{top_text}
+
+直近の採点結果:
+{recent_text}
+
+新しいルールを {n_rules} 件、JSON 配列だけを出力してください (説明文やコードブロックは不要)。
+各要素の形式:
+{{"id": "R-連番", "parent": null または親ルールの id, "tf": "1m" または "5m",
+  "direction": {{"source": "model1m"}} の形 (feature の場合は {{"source": "feature", "feature": "taker_z300", "invert": false}}),
+  "conditions": [{{"feature": "w1", "op": ">=", "value": 57.5}}] (op は >=, <=, >, <, == のみ、条件は最大4つまで),
+  "why": "なぜ効くはずかの仮説を1文で"}}
+親なしの新案は最大 {state.get('parentless_cap', 3)} 件まで。残りは上位ルールの改良にすること。
+各ルールには必ず why (仮説) を書くこと。"""
+
+
+def call_llm(prompt, timeout=240):
+    last_err = None
+    for model in MODELS:
+        try:
+            proc = subprocess.run(
+                [sys.executable, GEMINI, "ask", "--model", model, prompt],
+                capture_output=True, text=True, timeout=timeout)
+            if proc.returncode == 0 and proc.stdout.strip():
+                return proc.stdout
+            last_err = proc.stderr.strip()[:200]
+        except subprocess.TimeoutExpired:
+            last_err = f"timeout ({model})"
+    raise RuntimeError(f"proposer LLM failed: {last_err}")
+
+
+def parse_rules(text):
+    m = re.search(r"\[.*\]", text, re.DOTALL)
+    if not m:
+        return []
+    try:
+        arr = json.loads(m.group(0))
+    except Exception:
+        return []
+    out = []
+    for r in arr if isinstance(arr, list) else []:
+        if isinstance(r, dict) and "tf" in r and "direction" in r and "conditions" in r:
+            r.setdefault("id", None)
+            r.setdefault("parent", None)
+            out.append(r)
+    return out
+
+
+def propose(state, n_rules):
+    return parse_rules(call_llm(build_prompt(state, n_rules)))
+
+
+def reflect(recent_results):
+    lines = "\n".join(
+        f"- {r.get('rule_id')}: {r.get('verdict')}, 勝率={r.get('winrate')}, n={r.get('n')}, 条件={r.get('conditions')}"
+        for r in recent_results)
+    prompt = f"""以下は BTC 予測ルールの採点結果です。次に活かす教訓を1行 (80字以内、日本語) でだけ返してください。説明は不要です。
+
+{lines}"""
+    text = call_llm(prompt, timeout=120).strip()
+    return text.splitlines()[0][:120] if text else ""
