@@ -21,7 +21,7 @@ HOLDOUT = os.path.join(BASE, "holdout-data", "holdout_202609_12.json")
 LOG = os.path.join(BASE, "holdout_log.jsonl")
 TOTAL_CAP = 20
 LINEAGE_CAP = 5
-RANGE = (1756684800000, 1761955200000)   # 2026-09-01 .. 2026-11-01 UTC (ms)
+RANGE = (1788220800000, 1793491200000)   # 2026-09-01 .. 2026-11-01 UTC (ms)
 MIN_N = 30
 MIN_WR = 0.65
 GATE_MIN_WR = 0.60
@@ -85,6 +85,9 @@ def run_query(rule):
     if not ok:
         raise SystemExit(f"REFUSED: {msg}")
     rows = json.load(open(HOLDOUT))
+    t_min, t_max = rows[0][0], rows[-1][0]
+    assert t_min <= RANGE[0] < RANGE[1] <= t_max + 60000, \
+        f"regime boundaries outside data span: data {t_min}..{t_max}, range {RANGE}"
     feats = F.build_features(rows)
     res = S.evaluate(feats, rule, strict_time=True)
     out = {"ts": datetime.now(timezone.utc).isoformat(), "kind": "query",

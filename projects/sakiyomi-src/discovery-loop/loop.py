@@ -33,7 +33,29 @@ def rule_detail(rule_id):
     return None
 
 
-def build_state(results, lessons, parentless_cap):
+def monthly_breakdown(feats, rule_def):
+    """発見窓データの月別 (発火数, 勝率) を返す。すべて発見窓内の情報だけで計算する。"""
+    import numpy as np
+    from datetime import datetime, timezone
+    if not rule_def or not rule_def.get("conditions"):
+        return "-"
+    rule = {"id": "-", "parent": None, "tf": rule_def["tf"],
+            "direction": rule_def["direction"], "conditions": rule_def["conditions"]}
+    try:
+        res = S.evaluate(feats, rule, strict_time=True)
+    except Exception:
+        return "-"
+    if res["n"] == 0:
+        return "発火なし"
+    parts = {}
+    for t, w in zip(res["_fire_t"], res["_won"]):
+        m = datetime.fromtimestamp(int(t) / 1000, timezone.utc).strftime("%m")
+        a, b = parts.get(m, (0, 0))
+        parts[m] = (a + 1, b + int(w))
+    return ", ".join(f"{m}月:{n}件/{(w / n):.0%}" for m, (n, w) in sorted(parts.items()))
+
+
+def build_state(results, lessons, parentless_cap, feats=None):
     scored = [r for r in results if r.get("winrate") is not None and (r.get("n") or 0) >= 30]
     scored.sort(key=lambda r: r["winrate"], reverse=True)
     top = []
@@ -41,7 +63,8 @@ def build_state(results, lessons, parentless_cap):
         rd = r.get("rule") or {}
         top.append({"rule_id": r["rule_id"], "tf": r["tf"], "winrate": r["winrate"],
                     "n": r["n"], "conditions": rd.get("conditions", "(初期記録のため欠落)"),
-                    "direction": rd.get("direction", "-")})
+                    "direction": rd.get("direction", "-"),
+                    "monthly": monthly_breakdown(feats, rd) if feats is not None else "-"})
     recent = results[-10:]
     return {"lessons": lessons, "top_rules": top, "recent": recent,
             "parentless_cap": parentless_cap}
@@ -76,7 +99,7 @@ def main():
     print(f"start: trials={trial}, best={best}, lessons={len(lessons)}", flush=True)
 
     for rnd in range(1, args.rounds + 1):
-        state = build_state(results, lessons, args.parentless_cap)
+        state = build_state(results, lessons, args.parentless_cap, feats)
         rules = None
         attempt = 0
         while rules is None:

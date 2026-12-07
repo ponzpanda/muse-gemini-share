@@ -33,7 +33,7 @@ def build_prompt(state, n_rules):
     lesson_text = "\n".join(f"- {l}" for l in lessons) if lessons else "(まだない)"
     top = state.get("top_rules", [])
     top_text = "\n".join(
-        f"- id={r['rule_id']} parent候補, tf={r['tf']}, 勝率={r['winrate']:.3f}, n={r['n']}, 条件={r['conditions']}, 方向={r['direction']}"
+        f"- id={r['rule_id']} parent候補, tf={r['tf']}, 勝率={r['winrate']:.3f}, n={r['n']}, 条件={r['conditions']}, 方向={r['direction']}, 月別={r.get('monthly', '-')}"
         for r in top) if top else "(まだない)"
     recent = state.get("recent", [])
     recent_text = "\n".join(
@@ -59,6 +59,7 @@ def build_prompt(state, n_rules):
   "conditions": [{{"feature": "w1", "op": ">=", "value": 57.5}}] (op は >=, <=, >, <, == のみ、条件は最大4つまで),
   "why": "なぜ効くはずかの仮説を1文で"}}
 親なしの新案は最大 {state.get('parentless_cap', 3)} 件まで。残りは上位ルールの改良にすること。
+注意: 最終評価は性質の異なる2つの期間で行われ、両方で十分な発火数 (各30件以上) と勝率65%以上が必要。特定の月にだけ発火が集中するルールは最終評価で発火不足になる。月別内訳を見て、複数の月にわたって発火するルールを優先すること。
 各ルールには必ず why (仮説) を書くこと。"""
 
 
