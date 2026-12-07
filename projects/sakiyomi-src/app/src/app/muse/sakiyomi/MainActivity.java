@@ -272,7 +272,7 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
         navRow.addView(settingsBtn);
 
         TextView titleTv = new TextView(this);
-        titleTv.setText("サキヨミ BTC v4.17");
+        titleTv.setText("サキヨミ BTC v4.17.1");
         titleTv.setTextSize(14);
         titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         titleTv.setTextColor(0xFFCBD5E1);
@@ -657,7 +657,7 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
                 conn.setConnectTimeout(4000);
                 conn.setReadTimeout(4000);
                 String payload = String.format(Locale.US,
-                        "{\"kind\":\"%s\",\"reason\":\"%s\",\"dir\":\"%s\",\"prob1m\":%.1f,\"prob5m\":%.1f,\"price\":%.2f,\"exitPrice\":%.2f,\"won\":%s,\"source\":\"android_v4.17\"}",
+                        "{\"kind\":\"%s\",\"reason\":\"%s\",\"dir\":\"%s\",\"prob1m\":%.1f,\"prob5m\":%.1f,\"price\":%.2f,\"exitPrice\":%.2f,\"won\":%s,\"source\":\"android_v4.17.1\"}",
                         kind, reason, dir, prob1m, prob5m, price, exitPrice, won ? "true" : "false");
                 conn.getOutputStream().write(payload.getBytes("UTF-8"));
                 conn.getResponseCode();
@@ -771,8 +771,7 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
 
         // Settle active rolling 1m latch if target time reached
         if (latchActive && now >= latchTargetMs) {
-            boolean isUpActual = livePrice >= latchAnchorPrice;
-            boolean won = ("UP".equals(latchDir) && isUpActual) || ("DOWN".equals(latchDir) && !isUpActual);
+            boolean won = "UP".equals(latchDir) ? (livePrice > latchAnchorPrice) : (livePrice < latchAnchorPrice); // v4.17.1 (A-01 fix): tie = loss
             if (won) wins++; else losses++;
             SimpleDateFormat jstFmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
             jstFmt.setTimeZone(TimeZone.getTimeZone("Asia/Tokyo"));
@@ -820,8 +819,8 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
         boolean mtfBoostOn = prefs.getBoolean(SettingsActivity.KEY_MTF_BOOST, true);
         boolean mtfAgreeLive = p5.direction.equals(p1.direction) && p5.winProbPct >= 54.0;
         int liveGrade = computeGrade(p1.winProbPct, p5.winProbPct, p5.direction.equals(p1.direction), !isExhausted);
-        boolean boostedHit1m = mtfBoostOn && liveGrade >= 4 && sustained2m; // Muse fix: >=1 would fire at green level, not GOLD_SUSTAINED // v4.16: 金(1m>=57.5%+5m>=54.0%+非出尽くし)+2本持続確認
         double effectiveThreshold = Math.max(57.5, thresholdPct);
+        boolean boostedHit1m = mtfBoostOn && liveGrade >= 4 && p1.winProbPct >= effectiveThreshold && sustained2m; // v4.17.1: boost path also respects the user threshold setting
         boolean strictNonExhHit = (p1.winProbPct >= effectiveThreshold) && !isExhausted && mtfAgreeLive && sustained2m;
         boolean liveHit1m = strictNonExhHit || boostedHit1m;
         boolean cooldownPassed = (now - lastLatchSettledMs) >= 180000L;
@@ -836,8 +835,7 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
                     if (now >= sp.lockMs) sp.anchorLocked = true;
                 }
                 if (now >= sp.targetMs) {
-                    boolean upAct = livePrice >= sp.anchorPrice;
-                    boolean sWon = ("UP".equals(sp.dir) && upAct) || ("DOWN".equals(sp.dir) && !upAct);
+                    boolean sWon = "UP".equals(sp.dir) ? (livePrice > sp.anchorPrice) : (livePrice < sp.anchorPrice); // v4.17.1 (A-01 fix): tie = loss
                     SimpleDateFormat jstFmtS = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
                     jstFmtS.setTimeZone(TimeZone.getTimeZone("Asia/Tokyo"));
                     String row = String.format(Locale.US, "%s,%s,%s,%.1f,%.1f,%.2f,%.2f,%s",

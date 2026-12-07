@@ -9,7 +9,7 @@
  * - Endpoints: /api (JSON), /view (HTML monitor), /heartbeat, /logs, /logs.csv, /test
  */
 
-const VERSION = "4.17";
+const VERSION = "4.17.1";
 
 const CONFIG = {
   NTFY_TOPIC: "YOUR_NTFY_TOPIC_HERE", // ★デプロイ前に実際のトピック名へ差し替え
@@ -272,11 +272,13 @@ async function runCronCheck(env, forceTest) {
   if (!evalRes.ok) return evalRes;
 
   if (!forceTest && getKV(env)) {
-    await resolvePendingLogs(env, evalRes.pred1m.price, "log_");
-    await resolvePendingLogs(env, evalRes.pred1m.price, "shadow_");
-    await resolvePendingLogs(env, evalRes.pred1m.price, "baseline_");
+    let settleCandles = null;
+    try { settleCandles = (await fetchCandles300()).candles; } catch (_) {}
+    await resolvePendingLogs(env, settleCandles, "log_");
+    await resolvePendingLogs(env, settleCandles, "shadow_");
+    await resolvePendingLogs(env, settleCandles, "baseline_");
     await recordBaseline00sShadow(env, evalRes);
-    await resolvePendingLogs(env, evalRes.pred1m.price, "exp_");
+    await resolvePendingLogs(env, settleCandles, "exp_");
     await recordExperimentalShadow(env, evalRes);
   }
 
@@ -402,7 +404,7 @@ async function appendDailyKV(env, prefix, entry) {
   });
 }
 
-async function resolvePendingLogs(env, currentPrice, prefix = "log_") {
+async function resolvePendingLogs(env, candles, prefix = "log_") {
   const kv = getKV(env);
   if (!kv) return;
   const now = Date.now();
@@ -417,14 +419,21 @@ async function resolvePendingLogs(env, currentPrice, prefix = "log_") {
     } catch (_) {
       continue;
     }
+    // v4.17.1 (W-01 fix): settle with the close of the settlement bar itself
+    // (entry bar + waitMs), not the price at scan time; scan ALL pending items.
+    const closeByOpen = new Map();
+    if (Array.isArray(candles)) for (const cd of candles) closeByOpen.set(cd.t, cd.c);
     let changed = false;
-    for (let i = Math.max(0, arr.length - 10); i < arr.length; i++) {
+    for (let i = 0; i < arr.length; i++) {
       const item = arr[i];
       if (item.won !== null && item.won !== undefined) continue;
       const waitMs = item.tf === "5m" ? 300000 : 60000;
       if (item.epochMs && (now - item.epochMs) >= waitMs && (now - item.epochMs) <= waitMs + 600000) {
-        item.exitPrice = currentPrice;
-        item.won = item.dir === "UP" ? (currentPrice > item.price) : (currentPrice < item.price);
+        const targetOpen = Math.floor((item.epochMs + waitMs - 60000) / 60000) * 60000;
+        const exitPrice = closeByOpen.get(targetOpen);
+        if (exitPrice === undefined) continue; // settlement candle not available yet; retry next run
+        item.exitPrice = exitPrice;
+        item.won = item.dir === "UP" ? (exitPrice > item.price) : (exitPrice < item.price);
         changed = true;
       }
     }
