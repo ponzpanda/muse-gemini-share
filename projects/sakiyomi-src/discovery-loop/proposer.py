@@ -63,8 +63,8 @@ def build_prompt(state, n_rules):
 各ルールには必ず why (仮説) を書くこと。"""
 
 
-def call_llm(prompt, timeout=240):
-    last_err = None
+def call_llm(prompt, timeout=660):
+    errs = []
     for model in MODELS:
         try:
             proc = subprocess.run(
@@ -72,10 +72,11 @@ def call_llm(prompt, timeout=240):
                 capture_output=True, text=True, timeout=timeout)
             if proc.returncode == 0 and proc.stdout.strip():
                 return proc.stdout
-            last_err = proc.stderr.strip()[:200]
+            tail = proc.stderr.strip().splitlines()
+            errs.append(f"{model}: {(tail[-1] if tail else proc.stderr.strip())[:160]}")
         except subprocess.TimeoutExpired:
-            last_err = f"timeout ({model})"
-    raise RuntimeError(f"proposer LLM failed: {last_err}")
+            errs.append(f"{model}: timeout")
+    raise RuntimeError("proposer LLM failed: " + " | ".join(errs))
 
 
 def parse_rules(text):
@@ -96,7 +97,15 @@ def parse_rules(text):
 
 
 def propose(state, n_rules):
-    return parse_rules(call_llm(build_prompt(state, n_rules)))
+    raw = call_llm(build_prompt(state, n_rules))
+    # 診断用: 生の応答を保存 (parse 失敗時の原因特定用。採点には使わない)
+    try:
+        with open("raw_proposer_responses.log", "a") as f:
+            f.write(f"\n=== {__import__('datetime').datetime.now().isoformat()} chars={len(raw)} ===\n")
+            f.write(raw[:4000])
+    except Exception:
+        pass
+    return parse_rules(raw)
 
 
 def reflect(recent_results):
