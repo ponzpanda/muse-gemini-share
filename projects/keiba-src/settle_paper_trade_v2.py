@@ -203,7 +203,7 @@ def to_markdown_table(table_records: list[dict]) -> str:
         lines.append(
             "| "
             + " | ".join(
-                "—" if r.get(h) is None else str(r.get(h, "")) for h in headers
+                "-" if r.get(h) is None else str(r.get(h, "")) for h in headers
             )
             + " |"
         )
@@ -360,6 +360,13 @@ def run_self_tests() -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # The report is UTF-8 text; the Windows console defaults to cp932 and
+    # would crash on non-Japanese characters (this bit the refunds "-"
+    # placeholder on 2026-12-08). Force UTF-8 stdout when available.
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
     parser = argparse.ArgumentParser(
         description="paper_trade_log.csv の週末集計（9系統比較・固定100円）"
     )

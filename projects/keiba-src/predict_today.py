@@ -172,7 +172,7 @@ def run_prediction(target_date, backup=True, suffix="", force_overwrite=False):
     # fill_log_ts.py reads into the ledger. Once it exists, a plain
     # re-run is refused before any work happens, so an afternoon re-run
     # can never silently replace it. Afternoon re-runs must be recorded
-    # separately with --suffix (pred_<date><suffix>.csv). Only an
+    # separately with --suffix (pred_<date>_<suffix>.csv). Only an
     # explicit --force-overwrite replaces the official record, and even
     # then the old file is kept as a timestamped .bak (unless --no-backup).
     _out_dir = Path(r"D:\keiba\analysis")
@@ -250,8 +250,9 @@ def run_prediction(target_date, backup=True, suffix="", force_overwrite=False):
     ]
     res = top1[out_cols].sort_values(["HassoTime", "JyoCD", "RaceNum"])
 
-    out_csv = Path(r"D:\keiba\analysis") / f"pred_{target_date}{suffix}.csv"
-    out_all_csv = Path(r"D:\keiba\analysis") / f"pred_{target_date}{suffix}_all.csv"
+    _sfx = f"_{suffix.lstrip('_')}" if suffix else ""
+    out_csv = Path(r"D:\keiba\analysis") / f"pred_{target_date}{_sfx}.csv"
+    out_all_csv = Path(r"D:\keiba\analysis") / f"pred_{target_date}{_sfx}_all.csv"
     # Backup guard: an existing output at the target name (a suffixed
     # re-run, or the official record under --force-overwrite) is moved to
     # a timestamped backup first. --no-backup skips this and overwrites
@@ -291,7 +292,7 @@ if __name__ == "__main__":
     _ap.add_argument("--no-backup", action="store_true",
                      help="overwrite existing pred CSVs without timestamped backup")
     _ap.add_argument("--suffix", default="",
-                     help="record this run separately as pred_<date><suffix>.csv "
+                     help="record this run separately as pred_<date>_<suffix>.csv "
                           "(e.g. --suffix pm for an afternoon re-run). The "
                           "unsuffixed pred_<date>.csv is the official morning "
                           "record and is never overwritten without it.")
