@@ -33,6 +33,10 @@ Gemini 定期返信「2026-12-07-keiba-週末集計スクリプトsettle_paper_t
 状態: PC の D:\\keiba\\analysis\\ へ配置済み（2026-12-07）。12/5-6 確定集計を
 同日に実行済み。2026-12-07 ユーザー裁定により、オッズの有効性は「存在する」
 ことに統一（keiba_strategy_g_v2_platt 側の分母定義と odds_missing_rate）。
+2026-12-08 追加：返還行（着順 0）の分離表示。compare_strategies の各行に
+refunds 列を追加（bets・払戻合計には含め、hits には数えない。ベンチ行は
+台帳に 1番人気の着順が無いため None）。検証プロトコル §5/§6 の改訂に伴う。
+PC への配置は次回接続時（2026-12-08 12:45 時点で PC へ SSH 到達不能）。
 """
 
 from __future__ import annotations
@@ -190,14 +194,18 @@ def summarize(
 
 
 def to_markdown_table(table_records: list[dict]) -> str:
-    headers = ["strategy", "bets", "hits", "hit_rate_pct", "roi_pct", "profit_jpy"]
+    headers = ["strategy", "bets", "hits", "refunds", "hit_rate_pct", "roi_pct", "profit_jpy"]
     lines = [
         "| " + " | ".join(headers) + " |",
         "| " + " | ".join(["---"] * len(headers)) + " |",
     ]
     for r in table_records:
         lines.append(
-            "| " + " | ".join(str(r.get(h, "")) for h in headers) + " |"
+            "| "
+            + " | ".join(
+                "—" if r.get(h) is None else str(r.get(h, "")) for h in headers
+            )
+            + " |"
         )
     return "\n".join(lines)
 
@@ -321,6 +329,32 @@ def run_self_tests() -> dict:
         md = to_markdown_table(s["strategies"])
         assert md.count("\n") == 10, md
         assert "Bench_fav1_place" in md
+
+        # 9) 返還行（2026-12-08 採用）：着順 0・払戻 100 は bets と ROI には
+        # 入るが hits には数えず、refunds 列に分離表示される
+        df_r = pd.DataFrame(
+            {
+                "race_date": ["20261205", "20261205"],
+                "race_id": ["R_REFUND", "R_HIT"],
+                "prob_win_rank": [0.40, 0.30],
+                "prob_place_bin": [0.70, 0.65],
+                "pre_win_odds": [1.8, 2.5],
+                "pre_place_odds_min": [1.5, 1.4],
+                "buy_flag_A": [1, 1],
+                "buy_flag_B_win": [0, 0],
+                "actual_jyuni": [0, 2],
+                "actual_tan_pay": [100, 0],
+                "actual_fuku_pay": [100, 130],
+                "fav1_tan_pay": [0, 0],
+                "fav1_fuku_pay": [100, 130],
+            }
+        )
+        s_r = summarize(df_r, None)
+        rows_r = {r["strategy"]: r for r in s_r["strategies"]}
+        c_r = rows_r["C_place (>=0.60)"]
+        assert (c_r["bets"], c_r["hits"], c_r["refunds"]) == (2, 1, 1), c_r
+        assert c_r["roi_pct"] == 115.0, c_r  # (100+130)/200
+        assert "refunds" in to_markdown_table(s_r["strategies"]), s_r
 
     return {"status": "ALL_SETTLE_PAPER_TRADE_TESTS_PASSED"}
 
