@@ -3,7 +3,7 @@
 出力は JSON 配列のみを許可し、コードは書かせない。プロンプトには発見窓の成績だけを載せ、
 ホールドアウトの結果は合否を含めて一切載せない。
 """
-import json, re, subprocess, sys
+import json, os, re, subprocess, sys, tempfile
 
 GEMINI = "/home/hatch/workspace/custom-connectors/custom.gemini/bin/gemini.py"
 MODELS = ["gemini-4-hydrogen", "gemini-3.5-flash", "gemini-3-flash-preview", "gemma-4-31b-it"]  # 2026-12-08: hydrogen 503 / flash-preview 429 が同時発生したため、応答実績のある 3.5-flash と gemma を予備に追加
@@ -63,6 +63,50 @@ def build_prompt(state, n_rules):
 各ルールには必ず why (仮説) を書くこと。"""
 
 
+OPENROUTER_CLIENT = "/home/hatch/workspace/custom-connectors/custom.openrouter/bin/client.py"
+HARNESS_DIR = "/home/hatch/workspace/reviewer-protocol/harness"
+
+
+def call_openrouter(prompt, timeout=420):
+    """Gemini 全滅時の予備 (2026-12-08 ユーザー決定): OpenRouter の :free モデルのみ。
+    選定はレビュー役ハーネスの models.fetch_candidates を再利用する (:free 以外は
+    assert で弾く。キーは $0 ハードキャップで有料モデルには物理的に流れない)。
+    無料枠 (50回/日) が尽きていたら呼ばない。"""
+    sys.path.insert(0, HARNESS_DIR)
+    import models as or_models
+    remaining, _limit = or_models.free_quota_remaining()
+    if remaining is not None and remaining <= 0:
+        raise RuntimeError("openrouter free quota exhausted")
+    errs = []
+    for cand in or_models.fetch_candidates(limit=3):
+        mid = cand["id"]
+        assert mid.endswith(":free") or mid == "openrouter/free", mid
+        body = {"model": mid, "messages": [{"role": "user", "content": prompt}]}
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
+            json.dump(body, tf)
+            body_path = tf.name
+        try:
+            proc = subprocess.run(
+                [sys.executable, OPENROUTER_CLIENT, "chat",
+                 "--body-file", body_path, "--timeout", str(timeout)],
+                capture_output=True, text=True, timeout=timeout + 60)
+            if proc.returncode == 0 and proc.stdout.strip():
+                env = json.loads(proc.stdout)
+                choice = (env["body"].get("choices") or [{}])[0]
+                content = ((choice.get("message") or {}).get("content")) or ""
+                if content.strip():
+                    return content
+                errs.append(f"{mid}: empty content")
+            else:
+                tail = proc.stderr.strip().splitlines()
+                errs.append(f"{mid}: rc={proc.returncode} {(tail[-1] if tail else '')[:120]}")
+        except subprocess.TimeoutExpired:
+            errs.append(f"{mid}: timeout")
+        finally:
+            os.unlink(body_path)
+    raise RuntimeError("openrouter fallback failed: " + " | ".join(errs))
+
+
 def call_llm(prompt, timeout=660):
     errs = []
     for model in MODELS:
@@ -76,6 +120,10 @@ def call_llm(prompt, timeout=660):
             errs.append(f"{model}: {(tail[-1] if tail else proc.stderr.strip())[:160]}")
         except subprocess.TimeoutExpired:
             errs.append(f"{model}: timeout")
+    try:
+        return call_openrouter(prompt)
+    except Exception as e:
+        errs.append(f"openrouter: {e}")
     raise RuntimeError("proposer LLM failed: " + " | ".join(errs))
 
 
