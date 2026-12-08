@@ -9,10 +9,10 @@
  * - Endpoints: /api (JSON), /view (HTML monitor), /heartbeat, /logs, /logs.csv, /test
  */
 
-const VERSION = "4.17.1";
+const VERSION = "4.17.2";
 
 const CONFIG = {
-  NTFY_TOPIC: "YOUR_NTFY_TOPIC_HERE", // ★デプロイ前に実際のトピック名へ差し替え
+  NTFY_TOPIC: "sakiyomi-btc-o9419mztruyao8hw", // ★デプロイ前に実際のトピック名へ差し替え
   THRESHOLD_PCT: 57.5,
   GOLD_1M_MIN_PCT: 57.5,
   GOLD_5M_MIN_PCT: 54.0,
@@ -282,10 +282,11 @@ async function runCronCheck(env, forceTest) {
     await recordExperimentalShadow(env, evalRes);
   }
 
+  // v4.17.2 (案C, Gemini 境界相談回答 2026-12-09): app_alive でも本命の判定・
+  // クールダウン・本命ログ記録は常時実行する。通知は ENABLE_NTFY=false で
+  // 送信されないため二重通知にはならない。旧仕様の早期リターンは、アプリ生存時に
+  // サーバー側の条件成立がどこにも記録されない盲点を作っていた。
   const appAlive = !forceTest && await isAppAlive(env);
-  if (appAlive) {
-    return { ...evalRes, notified: false, reason: "app_alive" };
-  }
 
   const p1 = evalRes.pred1m;
   const p5 = evalRes.pred5m;
