@@ -32,7 +32,11 @@ ALLOWED_FEATURES = {"w1", "w5", "dir1_up", "dir5_up", "clv", "ret1m", "exhausted
                     "dir_agree", "sustained", "taker_ratio", "taker_z300",
                     "trades_ratio60", "ats_ratio300", "basis_z60",
                     "oi_chg60", "oi_z300", "tt_ls_z300", "taker_ls_z300",
-                    "acct_ls_z300", "funding_bps", "funding_z300"}
+                    "acct_ls_z300", "funding_bps", "funding_z300",
+                    # 2026-12-09 追加 (Gemini 頻度相談への回答): 本番モデル内部量。
+                    # いずれも定常な比率・Zスコアで、features.py の production_model
+                    # と完全同一の値。direction には使わない (条件専用)。
+                    "bb_z20", "vol_ratio", "ret_3m", "ret_5m"}
 # direction.source == "feature" に使えるのは符号に意味のあるゼロ中心系列のみ。
 # 正値域の系列 (taker_ratio, w1 等) を許可すると片方向固定ルールが量産される。
 ALLOWED_DIRECTION_FEATURES = {"taker_z300", "basis_z60", "clv", "ret1m",

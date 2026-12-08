@@ -28,6 +28,10 @@ FEATURE_GUIDE = """使える特徴量 (条件用ホワイトリスト):
 - acct_ls_z300: 全口座数 ロング/ショート比率の直近300本 zスコア (ゼロ中心)
 - funding_bps: 直近の資金調達率 (bps 表示、プラスはロング過熱)
 - funding_z300: 資金調達率の直近300本 zスコア (ゼロ中心)
+- bb_z20: 終値の20本移動平均からの乖離 (母集団標準偏差単位、ゼロ中心。±2で行き過ぎ)
+- vol_ratio: 直近15本のリターン標準偏差 / 直近60本の同値 (1超でボラ膨張中)
+- ret_3m: 直近3分のリターン (ゼロ中心)
+- ret_5m: 直近5分のリターン (ゼロ中心)
 方向 (direction.source):
 - model1m / model5m: 本番モデルの方向に従う
 - feature: 特徴量の符号で方向を決める。使えるのは taker_z300, basis_z60, clv, ret1m, oi_chg60, oi_z300, tt_ls_z300, taker_ls_z300, acct_ls_z300, funding_z300。invert=true で反転 (フェード)

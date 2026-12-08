@@ -70,6 +70,13 @@ def production_model(highs, lows, closes):
     std20 = np.sqrt(np.maximum(v20, 0.0))
     p1 = np.full(n, np.nan)
     p5 = np.full(n, np.nan)
+    # 2026-12-09 追加 (Gemini 頻度相談への回答を受けた開放):
+    # 本番モデル内部で既に計算済みの4量をそのまま返す (モデルと完全同一の値)。
+    # いずれもバー e 時点の [e-299..e] / [e-19..e] 内のみで計算され、未来情報は使わない。
+    bbz_arr = np.full(n, np.nan)
+    volr_arr = np.full(n, np.nan)
+    ret3_arr = np.full(n, np.nan)
+    ret5_arr = np.full(n, np.nan)
     for e in range(299, n):
         c0 = c[e]
         ret1 = (c0 - c[e - 1]) / c[e - 1]
@@ -96,7 +103,11 @@ def production_model(highs, lows, closes):
         raw5 = np.array([ret1, ret3, ret15, ret30, bbz, clv, vol_ratio])
         z5 = B5 + float(np.dot(W5, np.clip((raw5 - MU5) / SD5, -4, 4)))
         p5[e] = 1.0 / (1.0 + math.exp(-(z5 / temp)))
-    return p1, p5
+        bbz_arr[e] = bbz
+        volr_arr[e] = vol_ratio
+        ret3_arr[e] = ret3
+        ret5_arr[e] = ret5m_
+    return p1, p5, bbz_arr, volr_arr, ret3_arr, ret5_arr
 
 
 def build_features(rows):
@@ -108,7 +119,7 @@ def build_features(rows):
     t = arr[:, 0].astype(np.int64)
     h, l, c = arr[:, 2], arr[:, 3], arr[:, 4]
     n = len(c)
-    p1, p5 = production_model(h, l, c)
+    p1, p5, bb_z20, vol_ratio, ret_3m, ret_5m = production_model(h, l, c)
     w1 = np.maximum(p1, 1 - p1) * 100.0
     w5 = np.maximum(p5, 1 - p5) * 100.0
     dir1 = p1 >= 0.5
@@ -128,6 +139,11 @@ def build_features(rows):
         "dir1_up": dir1.astype(float), "dir5_up": dir5.astype(float),
         "clv": clv, "ret1m": ret1, "exhausted": exhausted,
         "dir_agree": dir_agree, "sustained": sustained,
+        # 2026-12-09 追加: 本番モデル内部量の開放 (平均回帰系の絞り込み用)。
+        # bb_z20 = (終値 - 20本平均) / 20本母集団標準偏差、vol_ratio = 直近15本の
+        # リターン標準偏差 / 直近60本の同値、ret_3m/ret_5m = 3分/5分リターン。
+        "bb_z20": bb_z20, "vol_ratio": vol_ratio,
+        "ret_3m": ret_3m, "ret_5m": ret_5m,
     }
     if arr.shape[1] >= 11:
         vol = arr[:, 5]; trades = arr[:, 7]; taker_base = arr[:, 8]; fut_c = arr[:, 10]
