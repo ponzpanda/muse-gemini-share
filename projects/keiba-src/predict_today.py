@@ -166,7 +166,26 @@ def load_data_for_prediction(db_path, target_date):
     return df_all, df_dm, df_hc, df_wc
 
 
-def run_prediction(target_date, backup=True):
+def run_prediction(target_date, backup=True, suffix="", force_overwrite=False):
+    # Morning-record protection (2026-12-08, independent-review fix):
+    # the canonical pred_<date>.csv is the official morning record that
+    # fill_log_ts.py reads into the ledger. Once it exists, a plain
+    # re-run is refused before any work happens, so an afternoon re-run
+    # can never silently replace it. Afternoon re-runs must be recorded
+    # separately with --suffix (pred_<date><suffix>.csv). Only an
+    # explicit --force-overwrite replaces the official record, and even
+    # then the old file is kept as a timestamped .bak (unless --no-backup).
+    _out_dir = Path(r"D:\keiba\analysis")
+    _official = _out_dir / f"pred_{target_date}.csv"
+    _official_all = _out_dir / f"pred_{target_date}_all.csv"
+    if not suffix and not force_overwrite and (_official.exists() or _official_all.exists()):
+        raise SystemExit(
+            f"[refused] official prediction for {target_date} already exists "
+            f"({_official.name}). The morning run is the official record and "
+            "is never overwritten. Record an afternoon re-run separately "
+            "with --suffix (e.g. --suffix pm). Use --force-overwrite only "
+            "to deliberately replace the official record."
+        )
     with open(MODEL_PATH, "rb") as f:
         art = pickle.load(f)
 
@@ -231,12 +250,13 @@ def run_prediction(target_date, backup=True):
     ]
     res = top1[out_cols].sort_values(["HassoTime", "JyoCD", "RaceNum"])
 
-    out_csv = Path(r"D:\keiba\analysis") / f"pred_{target_date}.csv"
-    out_all_csv = Path(r"D:\keiba\analysis") / f"pred_{target_date}_all.csv"
-    # Overwrite guard (2026-12-02, Gemini review): never silently destroy a
-    # previous prediction. Re-runs (e.g. the 09:00 weight refresh) move the
-    # existing outputs to timestamped backups first. --no-backup skips this
-    # and overwrites directly.
+    out_csv = Path(r"D:\keiba\analysis") / f"pred_{target_date}{suffix}.csv"
+    out_all_csv = Path(r"D:\keiba\analysis") / f"pred_{target_date}{suffix}_all.csv"
+    # Backup guard: an existing output at the target name (a suffixed
+    # re-run, or the official record under --force-overwrite) is moved to
+    # a timestamped backup first. --no-backup skips this and overwrites
+    # directly. Plain re-runs of the official record never reach this
+    # point: they are refused at the top of run_prediction.
     if backup:
         _ts = datetime.now().strftime("%Y%m%d-%H%M%S")
         for _p in (out_csv, out_all_csv):
@@ -270,9 +290,20 @@ if __name__ == "__main__":
                      help="target date YYYYMMDD (default: %(default)s)")
     _ap.add_argument("--no-backup", action="store_true",
                      help="overwrite existing pred CSVs without timestamped backup")
+    _ap.add_argument("--suffix", default="",
+                     help="record this run separately as pred_<date><suffix>.csv "
+                          "(e.g. --suffix pm for an afternoon re-run). The "
+                          "unsuffixed pred_<date>.csv is the official morning "
+                          "record and is never overwritten without it.")
+    _ap.add_argument("--force-overwrite", action="store_true",
+                     help="deliberately replace the official pred_<date>.csv "
+                          "(keeps a timestamped .bak unless --no-backup)")
     _args = _ap.parse_args()
     try:
         datetime.strptime(_args.date, "%Y%m%d")
     except ValueError:
         _ap.error(f"--date must be YYYYMMDD, got {_args.date!r}")
-    run_prediction(_args.date, backup=not _args.no_backup)
+    if _args.suffix and not all(c.isalnum() or c in "-_" for c in _args.suffix):
+        _ap.error(f"--suffix must be filename-safe, got {_args.suffix!r}")
+    run_prediction(_args.date, backup=not _args.no_backup,
+                   suffix=_args.suffix, force_overwrite=_args.force_overwrite)

@@ -24,7 +24,10 @@ replies/keiba、2026-12-05 08:57 JST）の仕様を Muse が再構成したも�
 2026-12-08 追加：返還行（着順 0）の分離表示。compare_strategies の各行に
 refunds 列を追加（bets・払戻合計には含め、hits には数えない。ベンチ行は
 台帳に 1番人気の着順が無いため None）。検証プロトコル §5/§6 の改訂に伴う。
-PC への配置は次回接続時（2026-12-08 12:45 時点で PC へ SSH 到達不能）。
+2026-12-08 ユーザー裁定（同日午後）：的中は「払戻 > 0（返還を除く）」に
+統一。返還行の識別は着順 0 かつ払戻 100（競走中止・失格は払戻 0 のため
+refunds にも hits にも入らない）。監査レビューの「着順ベース維持」は
+本裁定で置き換えた。PC への配置は次回接続時。
 """
 
 from __future__ import annotations
@@ -139,8 +142,8 @@ def compare_strategies(
         stake = bets * 100
         ret = float(pd.to_numeric(sub[pay_col], errors="coerce").fillna(0).sum())
         hits = int(hit_cond[mask].sum())
-        # 返還行（着順 0）は hits に数えず refunds 列に分離表示する
-        # （2026-12-08 採用：Gemini 検証プロトコル監査レビュー）。
+        # 返還行（着順 0・払戻 100）は hits に数えず refunds 列に分離
+        # 表示する（2026-12-08 採用・同日ユーザー裁定で識別を厳密化）。
         # bets・払戻合計には含める（払戻 100 円が入る）。
         # ベンチ行は台帳に 1番人気の着順が無いため分離不可（None）。
         refunds = (
@@ -183,16 +186,25 @@ def compare_strategies(
     bench_hit_win = pd.to_numeric(bench["fav1_tan_pay"], errors="coerce").fillna(0) > 0
     bench_hit_place = pd.to_numeric(bench["fav1_fuku_pay"], errors="coerce").fillna(0) > 0
 
-    refunds_cond = jyuni == 0  # 返還行（IJyoCD '1'/'3' → 着順 0）
+    tan_pay = pd.to_numeric(settled["actual_tan_pay"], errors="coerce").fillna(0)
+    fuku_pay = pd.to_numeric(settled["actual_fuku_pay"], errors="coerce").fillna(0)
+    # 的中は払戻 > 0（2026-12-08 ユーザー裁定）。返還行（着順 0・払戻 100）は
+    # hits に数えず refunds 列に分離する。着順 1〜3 でも払戻 0（少頭数で
+    # 複勝対象外など）は的中に数えない。競走中止・失格（着順 0・払戻 0）は
+    # refunds でも hits でもない不的中。
+    refund_win = (jyuni == 0) & (tan_pay == 100)
+    refund_place = (jyuni == 0) & (fuku_pay == 100)
+    hit_win = (tan_pay > 0) & ~refund_win
+    hit_place = (fuku_pay > 0) & ~refund_place
 
     rows = [
-        _row("A_win", pd.to_numeric(settled["buy_flag_A"], errors="coerce") == 1, "actual_tan_pay", jyuni == 1, refunds_cond=refunds_cond),
-        _row("B_win (EV>=1.05)", pd.to_numeric(settled["buy_flag_B_win"], errors="coerce") == 1, "actual_tan_pay", jyuni == 1, refunds_cond=refunds_cond),
-        _row("G_win (厳選EV>=1.20)", settled["buy_flag_G_win"] == 1, "actual_tan_pay", jyuni == 1, refunds_cond=refunds_cond),
-        _row("C_place (>=0.60)", c_flag, "actual_fuku_pay", (jyuni >= 1) & (jyuni <= 3), refunds_cond=refunds_cond),
-        _row("C_platt_equiv (>=0.584)", c_platt_flag, "actual_fuku_pay", (jyuni >= 1) & (jyuni <= 3), refunds_cond=refunds_cond),
-        _row("G_place (prob>=0.55 & EV>=1.05)", settled["buy_flag_G_place"] == 1, "actual_fuku_pay", (jyuni >= 1) & (jyuni <= 3), refunds_cond=refunds_cond),
-        _row("G_place_platt (platt>=0.55 & EV>=1.05)", g_place_platt_flag, "actual_fuku_pay", (jyuni >= 1) & (jyuni <= 3), refunds_cond=refunds_cond),
+        _row("A_win", pd.to_numeric(settled["buy_flag_A"], errors="coerce") == 1, "actual_tan_pay", hit_win, refunds_cond=refund_win),
+        _row("B_win (EV>=1.05)", pd.to_numeric(settled["buy_flag_B_win"], errors="coerce") == 1, "actual_tan_pay", hit_win, refunds_cond=refund_win),
+        _row("G_win (厳選EV>=1.20)", settled["buy_flag_G_win"] == 1, "actual_tan_pay", hit_win, refunds_cond=refund_win),
+        _row("C_place (>=0.60)", c_flag, "actual_fuku_pay", hit_place, refunds_cond=refund_place),
+        _row("C_platt_equiv (>=0.584)", c_platt_flag, "actual_fuku_pay", hit_place, refunds_cond=refund_place),
+        _row("G_place (prob>=0.55 & EV>=1.05)", settled["buy_flag_G_place"] == 1, "actual_fuku_pay", hit_place, refunds_cond=refund_place),
+        _row("G_place_platt (platt>=0.55 & EV>=1.05)", g_place_platt_flag, "actual_fuku_pay", hit_place, refunds_cond=refund_place),
         _row("Bench_fav1_win", bench_mask, "fav1_tan_pay", bench_hit_win, frame=bench),
         _row("Bench_fav1_place", bench_mask, "fav1_fuku_pay", bench_hit_place, frame=bench),
     ]
@@ -305,6 +317,31 @@ def run_self_tests() -> Dict[str, str]:
     assert a4["roi_pct"] == 50.0, a4  # 返還は単勝も 100（fill_results_nl.py: IJyoCD 1/2/3 -> tan/fuku 共に 100）
     bp4 = table4[table4["strategy"] == "Bench_fav1_place"].iloc[0]
     assert bp4["refunds"] is None, bp4  # ベンチは分離不可
+
+    # 7) ユーザー裁定（2026-12-08）: 的中は払戻 > 0（返還を除く）
+    # - 3着でも複勝払戻 0（少頭数で複勝対象外）→ 的中に数えない
+    #   （202612050908 の実例：ダッシュボードの着順基準 56 件 vs 払戻基準 55 件）
+    # - 競走中止（着順 0・払戻 0）→ 的中でも返還でもない
+    df5 = pd.DataFrame({
+        "race_id": ["R_PAY0_3RD", "R_ABORT"],
+        "prob_win_rank": [0.30, 0.20],
+        "prob_place_bin": [0.70, 0.30],
+        "pre_win_odds": [3.0, 5.0],
+        "pre_place_odds_min": [1.6, 2.2],
+        "buy_flag_A": [1, 1],
+        "buy_flag_B_win": [0, 0],
+        "actual_jyuni": [3, 0],
+        "actual_tan_pay": [0, 0],
+        "actual_fuku_pay": [0, 0],
+        "fav1_tan_pay": [0, 0],
+        "fav1_fuku_pay": [110, 0],
+    })
+    table5 = compare_strategies(apply_strategy_g(df5))
+    a5 = table5[table5["strategy"] == "A_win"].iloc[0]
+    assert int(a5["bets"]) == 2 and int(a5["hits"]) == 0 and int(a5["refunds"]) == 0, a5
+    c5 = table5[table5["strategy"] == "C_place (>=0.60)"].iloc[0]
+    assert int(c5["bets"]) == 1 and int(c5["hits"]) == 0 and int(c5["refunds"]) == 0, c5
+    assert c5["roi_pct"] == 0.0, c5
     return {"status": "ALL_STRATEGY_G_TESTS_PASSED"}
 
 
