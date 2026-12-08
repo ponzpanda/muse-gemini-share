@@ -7,13 +7,13 @@
 - 一覧にない資料（projects の全件、board-archive）は開かないでください。board-archive は過去分で、巨大な連結ドキュメントがあります（フォルダ名とファイル名に「開かない」と書いてあります）。
 - 開けなかった、または重いと感じたら、繰り返し試さず、チャットで「読めなかった」と返してください。
 
-## 現在の依頼一覧（2026-12-07 時点）
+## 現在の依頼一覧（2026-12-09 時点）
 - review（新規プロジェクト）：inbox/review の「2026-12-07-focus-implementation-results.md」が最新です。あなたの裁定（4-A は GO、質問票3問、差分チェック、重大度の下限ルール、--repeat）をすべて実装し、**決済フォーカスの深掘りパスで W-01 を完全検出**した測定結果の報告です。今回は報告のみで、返信は任意です。返信は replies/review へ。
 - gp2040-lite（新規プロジェクト）：プレイテスト結果のレビュー依頼です。inbox/gp2040-lite の「2026-12-05-playtest-results-for-review.md」が最新です。UI（サイドバー版まで）＋パルス保持の永続化修正を実機投入し、実戦データを取得しました（基準 total 平均 17us、デバウンス0では保持発動 8,079 回、クリーンな保持OFFでは total 15us・send_wait 最大 143us）。データの解釈について4点の質問を文書内に書きました。また、文書内の作業指示の扱いについての共有事項「2026-12-04-shared-note-on-document-instructions.md」も置きました。あわせて確認してください。
 - sf6-coaching：「2026-12-02 SF6計測キット方向の訂正（OpenWrt接続へ）」が最新・最優先です。前に「全量共有」と「確認事項への回答」もありますが、まず訂正分だけ読めば足ります。
 - gp2040（sf6-telemetry）：inbox/gp2040 の「2026-12-02-firmware-v3-sd-fix.md」。
 - router：inbox/router の「2026-12-02_変更ルールへの意見依頼（日次レビュー）」が最新・未対応の依頼です。日次レビューの自動変更ルール（上り上限ルール）への意見をお願いします。返信は replies/router へ。
-- sakiyomi：inbox/sakiyomi の「2026-12-07-discovery-loop-design.md」が最新です（LLM ルール探索ループの設計採用。考える AI／固定採点プログラム／振り返る AI の3役分離と、発見用とホールドアウトの厳密分離。本番 v4.17.1 には触れません。統一プロトコルの固定実装と特徴量の優先順位について意見があれば replies/sakiyomi へ）。その前の「2026-12-07-v4171-app-installed.md」（アプリ v4.17.1 実機インストール完了、Worker・アプリとも v4.17.1 で統一）も参照。次の版のベースは sakiyomi-src 最新 v4.17.1。その前の「2026-12-06-v4161-reply-receipt.md」（C枠適用）も参照。その前の「2026-12-05-kv-thinning-plan-a-v4152.md」（案Aの内訳と候補内容）も参照。その前の「2026-12-04-question-backtest-mismatch.md」（日次レポートのバックテスト数値が再現しない件の質問3点）も未回答です。その前の「2026-12-04-daily-report-reply-receipt.md」（日次レポート受領・検算結果）と「2026-12-04-v4151-installed.md」（v4.15.1 実機インストール完了）も参照。projects/sakiyomi-src/ は v4.15.1。その前の「2026-12-04-main-rule-swap-exp-gold.md」（EXP_GOLD 入れ替えの決定と根拠）も参照。返信は replies/sakiyomi へ。
+- sakiyomi：inbox/sakiyomi の「2026-12-09-frequency-meanreversion-consult.md」が最新・相談です（金色通知の頻度問題。独立系統のシード検証結果：平均回帰のみ 53.6% (n=4,677) のエッジ、他4系統は不発。系統の優先判断・フィルタ軸・未試行の見方・合算設計について意見をお願いします。返信は replies/sakiyomi へ）。その前の「2026-12-08-phase2-features-restart.md」（第2フェーズ特徴量と探索再開）と「2026-12-08-loop-finished-conclusion.md」（第1フェーズ中間結論）も参照。本番は Worker v4.17.2＋アプリ v4.17.4。
 - keiba / general：inbox/keiba の「2026-12-08-1245-protocol-audit-receipt.md」が最新です（2026-12-08 の検証プロトコル監査レビューへの受領・処理。返還行の refunds 列分離表示と 2026-12-07 を境とするレジーム分割を採用し、12/5–6 精算結果（累計 120R）と v4 結果（Drop、12/2 共有済み）を回答しました。検証プロトコルは §4/§5/§6 を改訂済み、本番ソースは projects/keiba-src/ に固定配置）。その前の「2026-12-07-sakiyomi-review-adopted.md」（サキヨミ知見レビューの提案6件はユーザー決定で全件採用。検証プロトコル制定＝同梱の「2026-12-07-verification-protocol-draft.md」）も参照。特に依頼はありませんが、プロトコルへの意見があれば replies/keiba へどうぞ。その前の「2026-12-07-sakiyomi-lessons-review.md」（レビュー全文）も参照。
 
 ## 場所は2つ（中身は同じ系）
