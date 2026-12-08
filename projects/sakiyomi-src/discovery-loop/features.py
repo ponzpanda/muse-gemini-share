@@ -145,4 +145,32 @@ def build_features(rows):
             "trades_ratio60": trades_ratio60, "ats_ratio300": ats_ratio300,
             "basis": basis, "basis_z60": basis_z60,
         })
+    if arr.shape[1] >= 16:
+        # 第2フェーズ (2026-12-08 追加): 先物 metrics の as-of 系列 (列 11..15)。
+        # 欠損は因果的 ffill で埋める。先頭の未観測区間は最初の観測値で埋めるが、
+        # そこは 300 本ウォームアップ内でのみ影響し、採点対象バーには入らない。
+        def _fill_causal(x):
+            valid = ~np.isnan(x)
+            if not valid.any():
+                return np.zeros(len(x))
+            idx = np.where(valid, np.arange(len(x)), 0)
+            np.maximum.accumulate(idx, out=idx)
+            y = x[idx]
+            return np.where(np.cumsum(valid) > 0, y, x[valid][0])
+
+        def _z300(x):
+            m = _rolling_mean(x, 300); s = _rolling_std_pop(x, 300)
+            return np.where(s > 1e-12, (x - m) / np.where(s > 1e-12, s, 1.0), 0.0)
+
+        oi = _fill_causal(arr[:, 11]); tt = _fill_causal(arr[:, 12])
+        tk = _fill_causal(arr[:, 13]); ac = _fill_causal(arr[:, 14])
+        fund = _fill_causal(arr[:, 15])
+        oi_prev60 = np.full(n, np.nan); oi_prev60[60:] = oi[:-60]
+        oi_chg60 = np.where(oi_prev60 > 0, (oi - oi_prev60) / np.where(oi_prev60 > 0, oi_prev60, 1.0), 0.0)
+        feats.update({
+            "oi_chg60": oi_chg60, "oi_z300": _z300(oi),
+            "tt_ls_z300": _z300(tt), "taker_ls_z300": _z300(tk),
+            "acct_ls_z300": _z300(ac),
+            "funding_bps": fund * 10000.0, "funding_z300": _z300(fund),
+        })
     return feats

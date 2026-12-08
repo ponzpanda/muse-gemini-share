@@ -30,10 +30,14 @@ CRITERIA = {"min_winrate": 0.65, "min_fires": 100, "perm_p95": True}
 # basis の生値も非定常のため遮断する (正規化した basis_z60 は可)。
 ALLOWED_FEATURES = {"w1", "w5", "dir1_up", "dir5_up", "clv", "ret1m", "exhausted",
                     "dir_agree", "sustained", "taker_ratio", "taker_z300",
-                    "trades_ratio60", "ats_ratio300", "basis_z60"}
+                    "trades_ratio60", "ats_ratio300", "basis_z60",
+                    "oi_chg60", "oi_z300", "tt_ls_z300", "taker_ls_z300",
+                    "acct_ls_z300", "funding_bps", "funding_z300"}
 # direction.source == "feature" に使えるのは符号に意味のあるゼロ中心系列のみ。
 # 正値域の系列 (taker_ratio, w1 等) を許可すると片方向固定ルールが量産される。
-ALLOWED_DIRECTION_FEATURES = {"taker_z300", "basis_z60", "clv", "ret1m"}
+ALLOWED_DIRECTION_FEATURES = {"taker_z300", "basis_z60", "clv", "ret1m",
+                              "oi_chg60", "oi_z300", "tt_ls_z300", "taker_ls_z300",
+                              "acct_ls_z300", "funding_z300"}
 OPS = {">=": lambda a, b: a >= b, "<=": lambda a, b: a <= b,
        ">": lambda a, b: a > b, "<": lambda a, b: a < b, "==": lambda a, b: a == b}
 HORIZON = {"1m": (1, 4), "5m": (5, 6)}  # (決済バー先, クールダウン間隔)

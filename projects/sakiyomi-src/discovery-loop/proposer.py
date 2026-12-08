@@ -21,9 +21,16 @@ FEATURE_GUIDE = """使える特徴量 (条件用ホワイトリスト):
 - trades_ratio60: 取引回数 / 直近60本平均
 - ats_ratio300: 平均約定サイズ / 直近300本平均
 - basis_z60: 先物-現物乖離の直近60本 zスコア (ゼロ中心)
+- oi_chg60: 建玉 (OI 金額) の直近60分変化率 (ゼロ中心)
+- oi_z300: 建玉 (OI 金額) 水準の直近300本 zスコア (ゼロ中心)
+- tt_ls_z300: 大口トレーダーのポジション ロング/ショート比率の直近300本 zスコア (ゼロ中心)
+- taker_ls_z300: テイカー売買量 ロング/ショート比率の直近300本 zスコア (ゼロ中心)
+- acct_ls_z300: 全口座数 ロング/ショート比率の直近300本 zスコア (ゼロ中心)
+- funding_bps: 直近の資金調達率 (bps 表示、プラスはロング過熱)
+- funding_z300: 資金調達率の直近300本 zスコア (ゼロ中心)
 方向 (direction.source):
 - model1m / model5m: 本番モデルの方向に従う
-- feature: 特徴量の符号で方向を決める。使えるのは taker_z300, basis_z60, clv, ret1m のみ。invert=true で反転 (フェード)
+- feature: 特徴量の符号で方向を決める。使えるのは taker_z300, basis_z60, clv, ret1m, oi_chg60, oi_z300, tt_ls_z300, taker_ls_z300, acct_ls_z300, funding_z300。invert=true で反転 (フェード)
 合格基準: 発見窓 (2026年1〜8月) で 勝率>=65%・発火 n>=100・permutation 通過。
 発火が少なすぎるルール (n<10) は評価不能になる。絞り込みすぎに注意。"""
 
