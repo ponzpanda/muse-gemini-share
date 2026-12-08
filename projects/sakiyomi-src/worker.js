@@ -12,7 +12,7 @@
 const VERSION = "4.17.2";
 
 const CONFIG = {
-  NTFY_TOPIC: "sakiyomi-btc-o9419mztruyao8hw", // ★デプロイ前に実際のトピック名へ差し替え
+  NTFY_TOPIC: "YOUR_NTFY_TOPIC_HERE", // ★デプロイ前に実際のトピック名へ差し替え
   THRESHOLD_PCT: 57.5,
   GOLD_1M_MIN_PCT: 57.5,
   GOLD_5M_MIN_PCT: 54.0,
