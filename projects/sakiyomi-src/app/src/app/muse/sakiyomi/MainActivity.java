@@ -756,7 +756,7 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
         int dirSign1m = "UP".equals(p1.direction) ? 1 : -1;
         boolean isExhausted = (p1.clv * dirSign1m > 0.85) || (Math.abs(p1.ret1m) > 0.0022);
 
-        double thresholdPct = prefs.getFloat(SettingsActivity.KEY_THRESHOLD, 58.0f);
+        double thresholdPct = prefs.getFloat(SettingsActivity.KEY_THRESHOLD, 57.5f);
         int targetMode = prefs.getInt(SettingsActivity.KEY_TARGET_MODE, 0);
 
         // Lock Sakiyomi entry anchor price after entry delay (default +7s)

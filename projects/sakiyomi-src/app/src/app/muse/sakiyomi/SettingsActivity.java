@@ -3,11 +3,14 @@ package app.muse.sakiyomi;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.Window;
+import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -55,6 +58,18 @@ public class SettingsActivity extends Activity {
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(0xFF0B0F19);
+        // Edge-to-edge (targetSdk 35): keep content clear of status/nav bars,
+        // same handling as MainActivity.setupEdgeToEdge.
+        if (Build.VERSION.SDK_INT >= 30) {
+            scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+                Insets bars = insets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        } else {
+            scroll.setFitsSystemWindows(true);
+        }
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -99,8 +114,8 @@ public class SettingsActivity extends Activity {
         root.addView(buildSectionLabel("単独発動しきい値（チャンス拡張ON時は55.5%+5m合意も発動）"));
         LinearLayout tRow = new LinearLayout(this);
         tRow.setOrientation(LinearLayout.HORIZONTAL);
-        float[] tVals = {58.0f, 56.0f, 55.0f};
-        String[] tLabels = {"58.0% (推奨)", "56.0% (中間)", "55.0% (頻度)"};
+        float[] tVals = {57.5f, 56.0f, 55.0f};
+        String[] tLabels = {"57.5% (推奨)", "56.0% (中間)", "55.0% (頻度)"};
         threshBtns = new Button[3];
         for (int i = 0; i < 3; i++) {
             final float tv = tVals[i];
@@ -272,8 +287,8 @@ public class SettingsActivity extends Activity {
     }
 
     private void refreshChips() {
-        float curThresh = prefs.getFloat(KEY_THRESHOLD, 58.0f);
-        float[] tVals = {58.0f, 56.0f, 55.0f};
+        float curThresh = prefs.getFloat(KEY_THRESHOLD, 57.5f);
+        float[] tVals = {57.5f, 56.0f, 55.0f};
         for (int i = 0; i < 3; i++) {
             styleChip(threshBtns[i], Math.abs(curThresh - tVals[i]) < 0.1f);
         }
