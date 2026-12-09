@@ -9,7 +9,7 @@
  * - Endpoints: /api (JSON), /view (HTML monitor), /heartbeat, /logs, /logs.csv, /test
  */
 
-const VERSION = "4.17.3";
+const VERSION = "4.17.4";
 
 const CONFIG = {
   NTFY_TOPIC: "YOUR_NTFY_TOPIC_HERE", // ★デプロイ前に実際のトピック名へ差し替え
@@ -386,6 +386,7 @@ async function appendDailyKV(env, prefix, entry) {
     (x.jst || "").slice(0, 16) === minKey &&
     x.dir === entry.dir &&
     (x.tf || "1m") === (entry.tf || "1m") &&
+    (x.reason || "") === (entry.reason || "") &&
     String(x.price) === String(entry.price)
   );
   if (isDup) return;
@@ -566,6 +567,30 @@ async function recordExperimentalShadow(env, evalRes) {
         jst: getJstTimestampStr(),
         tf: "5m",
         reason: "EXP_C5",
+        dir: p1.direction,
+        prob1m: p1.winProbPct,
+        prob5m: p5.winProbPct,
+        price: p1.price,
+        exitPrice: null,
+        won: null,
+        source: `${evalRes.source}_exp`
+      });
+    }
+  }
+
+  // v4.17.4 EXP_5M_GOLD (Gemini proposal 2026-12-09, adopted by Muse): the current
+  // 5m Gold display criteria themselves (5m>=58.0% & 1m same-dir >=55.0% & non-exhausted;
+  // agree/nonExh are already guaranteed above) recorded as their own tf="5m" entry with
+  // an e+6 (360s) cooldown, as the control group for EXP_C5.
+  if (p5.winProbPct >= 58.0 && p1.winProbPct >= 55.0) {
+    const last5g = await lastRuleEpochMs(env, "exp_", "EXP_5M_GOLD", p1.direction);
+    if (!last5g || (Date.now() - last5g) >= 360000) {
+      await appendDailyKV(env, "exp_", {
+        ts: new Date().toISOString(),
+        epochMs: Date.now(),
+        jst: getJstTimestampStr(),
+        tf: "5m",
+        reason: "EXP_5M_GOLD",
         dir: p1.direction,
         prob1m: p1.winProbPct,
         prob5m: p5.winProbPct,

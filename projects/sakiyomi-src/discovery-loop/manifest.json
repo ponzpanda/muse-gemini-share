@@ -1,6 +1,6 @@
 {
- "version": 7,
- "note": "results.jsonl / holdout_log.jsonl / lessons.jsonl は追加型ログのため対象外。v7: Gemini レジームレビュー反映 (2026-12-09) — proposer.py ガイドに LOW 発火密度の目安と無次元指標・5m 優先の指針を追記、設計文書に本番スイッチの設計メモ (KV キャッシュ・ヒステリシス) を追加。",
+ "version": 8,
+ "note": "results.jsonl / holdout_log.jsonl / lessons.jsonl は追加型ログのため対象外。v8: 設計文書に Gemini ボラ指標拡張提案への回答メモ (競合・切替ルールの事前方針、ボラ3軸は次期特徴量フェーズへ) を追記。コード変更なし。",
  "files": {
   "scorer.py": "e3568edc7a5ef80890452cd48cf572e960cecd3fccea1aedf09cd71105f5d70e",
   "features.py": "f603ff62579b808fc7bac326daac067295c3f39a0156e670ec4ac78b4684f57a",
@@ -14,7 +14,7 @@
   "run-loop.sh": "4ac4e842975ae3388bc517d89cafef50938e7cb05dea13e8bb287b6ce0eefd56",
   "data/discovery_202601_08.json": "9c0a548f31946eda692ef3eef7281af3491bed90cf4d8fc5ec94bfdf7ed419c7",
   "holdout-data/holdout_202609_12.json": "3890b1a67c7ef078d32007980626648974ea861cdc5d96b16f6c7c8431a1cf1e",
-  "../discovery-loop-design.md": "c22db5d05e6098c794998ac9629ab2ca4ecbe00b92d168c44dbcf49ff2f638f8",
+  "../discovery-loop-design.md": "9c2bc0bf710b8e9aea937d0126dd833e29f7f8d35ba3a3b6efafa73e0eb889a3",
   "data/raw/spot/BTCUSDT-1m-2026-01.zip": "d28b369da32a6ea84ba0af517b1847ab67b2fcc1e0e111c1b24d56ae07240cb9",
   "data/raw/spot/BTCUSDT-1m-2026-02.zip": "cee2e913ed07e02834e2387c65ca430fe3576f620588bad8a02229238f385407",
   "data/raw/spot/BTCUSDT-1m-2026-03.zip": "a2c1e689d39aa7877e218f436f15162e9a4436778a377d32e9d9b81b081381cd",
