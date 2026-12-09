@@ -2,7 +2,9 @@
 """ホールドアウト照会モジュール (封印データへの唯一の入口)。
 - 照会できるのは results.jsonl で verdict == "discovery_pass" のルールだけ。
 - 照会回数には上限がある (全体 TOTAL_CAP 回、系統ごと LINEAGE_CAP 回)。消費は holdout_log.jsonl に記録。
-- 最終合格: 両レジーム (レンジ 2026-09..10 / 高ボラ 2026-11..12) で各 n>=30 かつ 勝率>=65%。
+- 最終合格: 全天候ルールは両レジーム (レンジ 2026-09..10 / 高ボラ 2026-11..12) で各 n>=30 かつ 勝率>=65%。
+  レジーム専用ルール (regime_id == 条件つき、2026-12-09 ユーザー決定) は、そのレジーム内合算で
+  n>=30 かつ 勝率>=65%、加えて各期間側で n>=15 のとき勝率>=60% (崩壊ガード) かつ両期間とも n>=5。
 - 最終合格候補には +7秒遅延ゲート (1秒足で再判定) を別途かける (--gate)。
 使い方:
   python3 holdout.py --check rule.json   資格と残予算の確認のみ (データを採点しない)
@@ -100,7 +102,25 @@ def run_query(rule):
         out["regimes"][name] = {"n": n, "wins": w, "losses": n - w,
                                 "winrate": (w / n) if n else None}
     r1, r2 = out["regimes"]["range_202609_10"], out["regimes"]["highvol_202611_12"]
-    passed = all(r["n"] >= MIN_N and (r["winrate"] or 0) >= MIN_WR for r in (r1, r2))
+    # レジーム専用ルール (regime_id == k の条件を含む) は、そのレジーム内だけで判定する
+    # (発火は定義上すべて対象レジーム内)。2026-12-09 ユーザー決定による基準変更。
+    regime_cond = [c for c in rule.get("conditions", [])
+                   if c.get("feature") == "regime_id" and c.get("op") == "=="]
+    if regime_cond:
+        out["mode"] = "regime"
+        out["target_regime"] = regime_cond[0].get("value")
+        tot_n = r1["n"] + r2["n"]
+        tot_w = r1["wins"] + r2["wins"]
+        tot_wr = (tot_w / tot_n) if tot_n else None
+        out["within_regime_total"] = {"n": tot_n, "wins": tot_w,
+                                      "losses": tot_n - tot_w, "winrate": tot_wr}
+        guard = all((r["n"] < 15) or ((r["winrate"] or 0) >= 0.60) for r in (r1, r2))
+        both_sides = all(r["n"] >= 5 for r in (r1, r2))
+        passed = (tot_n >= MIN_N and (tot_wr or 0) >= MIN_WR
+                  and guard and both_sides)
+    else:
+        out["mode"] = "allweather"
+        passed = all(r["n"] >= MIN_N and (r["winrate"] or 0) >= MIN_WR for r in (r1, r2))
     out["verdict"] = "holdout_pass" if passed else "holdout_fail"
     with open(LOG, "a") as f:
         f.write(json.dumps(out, ensure_ascii=False) + "\n")

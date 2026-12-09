@@ -36,7 +36,11 @@ ALLOWED_FEATURES = {"w1", "w5", "dir1_up", "dir5_up", "clv", "ret1m", "exhausted
                     # 2026-12-09 追加 (Gemini 頻度相談への回答): 本番モデル内部量。
                     # いずれも定常な比率・Zスコアで、features.py の production_model
                     # と完全同一の値。direction には使わない (条件専用)。
-                    "bb_z20", "vol_ratio", "ret_3m", "ret_5m"}
+                    "bb_z20", "vol_ratio", "ret_3m", "ret_5m",
+                    # 2026-12-09 追加 (レジーム別探索、ユーザー決定): ボラ読み。
+                    # 過去1440本の実現ボラの 3 分位 ID (0/1/2)。因果的で定常。
+                    # direction には使わない (条件専用)。
+                    "regime_id"}
 # direction.source == "feature" に使えるのは符号に意味のあるゼロ中心系列のみ。
 # 正値域の系列 (taker_ratio, w1 等) を許可すると片方向固定ルールが量産される。
 ALLOWED_DIRECTION_FEATURES = {"taker_z300", "basis_z60", "clv", "ret1m",

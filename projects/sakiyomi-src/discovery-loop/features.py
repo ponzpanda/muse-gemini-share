@@ -110,6 +110,13 @@ def production_model(highs, lows, closes):
     return p1, p5, bbz_arr, volr_arr, ret3_arr, ret5_arr
 
 
+# レジームしきい値 (2026-12-09 ユーザー決定で固定): 過去1440本 (24h) の
+# 1m log リターン標準偏差 (トレーリング実現ボラ) を発見窓 (2026-01〜08) の
+# 分布で 3 分位に割った境界。以後変更しない (結果を見て動かさない)。
+REGIME_Q1 = 0.0004510270671641552
+REGIME_Q2 = 0.000635727243283984
+
+
 def build_features(rows):
     """rows: discovery JSON 形式 [t,o,h,l,c,vol,quoteVol,trades,takerBase,takerQuote,futClose]
     OHLC のみの場合は末尾5列が無くてもよい (その場合 第1フェーズ特徴量は NaN)。
@@ -130,6 +137,17 @@ def build_features(rows):
     dir_sign = np.where(dir1, 1.0, -1.0)
     exhausted = ((clv * dir_sign > 0.85) | (np.abs(ret1) > 0.0022)).astype(float)
     dir_agree = (dir1 == dir5).astype(float)
+    # レジーム ID (2026-12-09 追加): 0=LOW / 1=MID / 2=HIGH。
+    # 過去1440本の実現ボラのみから因果的に決まる (バー e の未来は使わない)。
+    logret = np.zeros(n); logret[1:] = np.log(c[1:] / c[:-1])
+    _cs = np.concatenate([[0.0], np.cumsum(logret)])
+    _cs2 = np.concatenate([[0.0], np.cumsum(logret * logret)])
+    _idx = np.arange(n); _lo = np.maximum(_idx - 1440, 0); _cnt = _idx + 1 - _lo
+    _m = (_cs[_idx + 1] - _cs[_lo]) / _cnt
+    _v = (_cs2[_idx + 1] - _cs2[_lo]) / _cnt - _m * _m
+    _rvol = np.sqrt(np.maximum(_v, 0.0))
+    regime_id = np.where(_rvol <= REGIME_Q1, 0.0,
+                         np.where(_rvol <= REGIME_Q2, 1.0, 2.0))
     sustained = np.zeros(n)
     prev_w1 = np.full(n, np.nan); prev_w1[1:] = w1[:-1]
     prev_dir1 = np.zeros(n, dtype=bool); prev_dir1[1:] = dir1[:-1]
@@ -144,6 +162,8 @@ def build_features(rows):
         # リターン標準偏差 / 直近60本の同値、ret_3m/ret_5m = 3分/5分リターン。
         "bb_z20": bb_z20, "vol_ratio": vol_ratio,
         "ret_3m": ret_3m, "ret_5m": ret_5m,
+        # 2026-12-09 追加: ボラティリティ・レジーム (条件専用)。
+        "regime_id": regime_id,
     }
     if arr.shape[1] >= 11:
         vol = arr[:, 5]; trades = arr[:, 7]; taker_base = arr[:, 8]; fut_c = arr[:, 10]
