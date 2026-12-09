@@ -9,7 +9,7 @@
  * - Endpoints: /api (JSON), /view (HTML monitor), /heartbeat, /logs, /logs.csv, /test
  */
 
-const VERSION = "4.17.2";
+const VERSION = "4.17.3";
 
 const CONFIG = {
   NTFY_TOPIC: "YOUR_NTFY_TOPIC_HERE", // ★デプロイ前に実際のトピック名へ差し替え
@@ -385,6 +385,7 @@ async function appendDailyKV(env, prefix, entry) {
   const isDup = arr.slice(-10).some(x =>
     (x.jst || "").slice(0, 16) === minKey &&
     x.dir === entry.dir &&
+    (x.tf || "1m") === (entry.tf || "1m") &&
     String(x.price) === String(entry.price)
   );
   if (isDup) return;
@@ -482,6 +483,29 @@ async function lastEntryEpochMs(env, prefix, dir) {
   return 0;
 }
 
+// v4.17.3: last entry epoch for one specific exp rule tag + direction (own cooldown).
+async function lastRuleEpochMs(env, prefix, ruleTag, dir) {
+  const kv = getKV(env);
+  if (!kv) return 0;
+  const now = Date.now();
+  let last = 0;
+  for (let d = 0; d <= 1; d++) {
+    try {
+      const raw = await kv.get(`${prefix}${getJstDateStr(new Date(now - d * 86400000))}`);
+      if (!raw) continue;
+      const arr = JSON.parse(raw);
+      if (!Array.isArray(arr)) continue;
+      for (const x of arr) {
+        if (x && x.dir === dir && typeof x.reason === "string" &&
+            x.reason.split("+").includes(ruleTag) && x.epochMs) {
+          if (x.epochMs > last) last = x.epochMs;
+        }
+      }
+    } catch (_) {}
+  }
+  return last;
+}
+
 async function recordBaseline00sShadow(env, evalRes) {
   const kv = getKV(env);
   if (!kv || !evalRes || !evalRes.ok) return;
@@ -528,6 +552,30 @@ async function recordExperimentalShadow(env, evalRes) {
   if (sustained2m && p1.winProbPct >= 58.0 && p5.winProbPct >= 54.0 && Math.abs(p1.ret1m) <= 0.0015) matchedRules.push("EXP_C4");
   if (sustained2m && p1.winProbPct >= 58.5 && p5.winProbPct >= 54.0 && Math.abs(p1.ret1m) <= 0.0015) matchedRules.push("EXP_C1");
   if (sustained2m && p1.winProbPct >= 58.5 && p5.winProbPct >= 54.0 && (p1.volRatio ?? 9) <= 1.15) matchedRules.push("EXP_C2");
+
+  // v4.17.3 EXP_C5 (user instruction 2026-12-09): 5m Gold + 1m>=57.5% + |ret1m|<=0.0015.
+  // Candidate from the Gemini daily report, verified by Muse on both exchanges
+  // (BN 69.2% n=65 / CB 63.4% n=41, recent window). Recorded as its own tf="5m"
+  // entry with its own e+6 (360s) cooldown so the live forward test stays faithful.
+  if (p5.winProbPct >= 58.0 && p1.winProbPct >= 57.5 && Math.abs(p1.ret1m) <= 0.0015) {
+    const lastC5 = await lastRuleEpochMs(env, "exp_", "EXP_C5", p1.direction);
+    if (!lastC5 || (Date.now() - lastC5) >= 360000) {
+      await appendDailyKV(env, "exp_", {
+        ts: new Date().toISOString(),
+        epochMs: Date.now(),
+        jst: getJstTimestampStr(),
+        tf: "5m",
+        reason: "EXP_C5",
+        dir: p1.direction,
+        prob1m: p1.winProbPct,
+        prob5m: p5.winProbPct,
+        price: p1.price,
+        exitPrice: null,
+        won: null,
+        source: `${evalRes.source}_exp`
+      });
+    }
+  }
 
   if (matchedRules.length === 0) return;
 
