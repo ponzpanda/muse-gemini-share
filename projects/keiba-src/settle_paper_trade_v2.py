@@ -37,6 +37,15 @@ Gemini 定期返信「2026-12-07-keiba-週末集計スクリプトsettle_paper_t
 refunds 列を追加（bets・払戻合計には含め、hits には数えない。ベンチ行は
 台帳に 1番人気の着順が無いため None）。検証プロトコル §5/§6 の改訂に伴う。
 PC への配置は次回接続時（2026-12-08 12:45 時点で PC へ SSH 到達不能）。
+2026-12-10 追加（Gemini 定期返信「2026-12-10-keiba-校正モニターとレジー
+ム分割集計実装」の仕様を再構成。返信にコード全文なし）：
+- compute_c_calib_monitor：精算済み作戦C 候補の n・mean_prob_place_raw・
+  mean_prob_place_calib・actual_place_rate（返還行を除外。返還の識別は
+  2026-12-08 ユーザー裁定の厳密な定義「着順 0 かつ払戻 100」。
+  Gemini 返信の「着順 0 のみ」は旧い定義のため採用しない）。
+- --regime-split-date YYYYMMDD：日付列の値で修正前後（before_/from_）に
+  分割し、9 系統比較と校正モニターを両レジームで同時出力。
+  2026-12-07 は RT_DM 取り込み修正日（プロトコル §4 の境界）。
 """
 
 from __future__ import annotations
@@ -57,6 +66,7 @@ from keiba_strategy_g_v2_platt import (  # noqa: E402
     G_PLACE_PLATT_MIN_PROB,
     PLACE_PLATT_A,
     PLACE_PLATT_B,
+    apply_platt_place_calibration,
     compare_strategies,
 )
 
@@ -131,11 +141,82 @@ def odds_missing_rate(series: pd.Series) -> float:
     return float((s.isna()).mean() * 100.0)
 
 
+def compute_c_calib_monitor(
+    df_settled: pd.DataFrame,
+    place_calib_a: float = PLACE_PLATT_A,
+    place_calib_b: float = PLACE_PLATT_B,
+) -> dict:
+    """作戦C（生確率 >= 0.60）候補の校正モニター。
+
+    サキヨミ知見レビュー提案2（精算時の校正モニター、2026-12-07 採用）を
+    settle v2 に組み込んだもの。Gemini 定期返信「2026-12-10-keiba-校正モニ
+    ターとレジーム分割集計実装」の仕様を再構成（返信にコード全文なし）。
+    返還行はモニターから除外する。返還の識別は 2026-12-08 ユーザー裁定の
+    厳密な定義「着順 0 かつ払戻 100」とする（Gemini 返信の「着順 0 のみ」
+    という記述は旧い定義であり採用しない。競走中止・失格は払戻 0 のため
+    refunds でも hits でもない）。
+    実績複勝率は的中定義「払戻 > 0（返還を除く）」で数える。
+    C 候補の判定は compare_strategies と同一（buy_flag_C_place 列があれば
+    それを使い、無ければ prob_place_bin >= 0.60。複勝オッズは「存在する」
+    こと＝> 0 が条件で、1.0 は実在値として分母に入る）。
+    """
+    p_raw = pd.to_numeric(df_settled.get("prob_place_bin"), errors="coerce")
+    if "prob_place_calib" in df_settled.columns:
+        p_calib = pd.to_numeric(
+            df_settled["prob_place_calib"], errors="coerce"
+        )
+    else:
+        p_calib = apply_platt_place_calibration(
+            p_raw, a=place_calib_a, b=place_calib_b
+        )
+        p_calib.index = df_settled.index
+    o_place = pd.to_numeric(
+        df_settled.get("pre_place_odds_min"), errors="coerce"
+    )
+    jyuni = pd.to_numeric(df_settled.get("actual_jyuni"), errors="coerce")
+    fuku_pay = pd.to_numeric(
+        df_settled.get("actual_fuku_pay"), errors="coerce"
+    ).fillna(0)
+    if "buy_flag_C_place" in df_settled.columns:
+        c_flag = (
+            pd.to_numeric(df_settled["buy_flag_C_place"], errors="coerce")
+            .fillna(0)
+            == 1
+        )
+    else:
+        c_flag = p_raw >= 0.60
+    c_flag = c_flag & (o_place.fillna(0) > 0)
+    refund = (jyuni == 0) & (fuku_pay == 100)
+    refunds_excluded = int((c_flag & refund).sum())
+    cand = df_settled[c_flag & ~refund]
+    n = int(len(cand))
+    if n == 0:
+        return {
+            "n": 0,
+            "mean_prob_place_raw": None,
+            "mean_prob_place_calib": None,
+            "actual_place_rate_pct": None,
+            "refunds_excluded": refunds_excluded,
+        }
+    cand_raw = pd.to_numeric(cand["prob_place_bin"], errors="coerce")
+    cand_calib = p_calib.loc[cand.index]
+    cand_fuku = pd.to_numeric(cand["actual_fuku_pay"], errors="coerce").fillna(0)
+    hits = int((cand_fuku > 0).sum())
+    return {
+        "n": n,
+        "mean_prob_place_raw": round(float(cand_raw.mean()), 4),
+        "mean_prob_place_calib": round(float(cand_calib.mean()), 4),
+        "actual_place_rate_pct": round(hits * 100.0 / n, 1),
+        "refunds_excluded": refunds_excluded,
+    }
+
+
 def summarize(
     df: pd.DataFrame,
     meta_csv: Path | None,
     place_calib_a: float = PLACE_PLATT_A,
     place_calib_b: float = PLACE_PLATT_B,
+    regime_split_date: str | None = None,
 ) -> dict:
     date_col = detect_date_column(df)
     settled_mask = pd.to_numeric(df.get("actual_jyuni"), errors="coerce").notna()
@@ -165,7 +246,48 @@ def summarize(
     table["_ord"] = table["strategy"].map(order).fillna(99)
     table = table.sort_values("_ord").drop(columns=["_ord"]).reset_index(drop=True)
 
-    return {
+    monitor = compute_c_calib_monitor(
+        df_settled, place_calib_a=place_calib_a, place_calib_b=place_calib_b
+    )
+
+    # レジーム分割（2026-12-10 Gemini 返信の --regime-split-date 仕様）。
+    # 日付列の値（YYYYMMDD）と分割日を文字列比較する。2026-12-07 は
+    # RT_DM 取り込み修正日（プロトコル §4 のレジーム境界）。
+    regimes: dict | None = None
+    if regime_split_date is not None and date_col is not None:
+        dates = (
+            df_settled[date_col]
+            .astype(str)
+            .str.replace(r"\D", "", regex=True)
+        )
+        regimes = {}
+        for key, mask in (
+            (f"before_{regime_split_date}", dates < regime_split_date),
+            (f"from_{regime_split_date}", dates >= regime_split_date),
+        ):
+            sub = df_settled[mask]
+            sub_table = compare_strategies(
+                sub,
+                place_calib_a=place_calib_a,
+                place_calib_b=place_calib_b,
+            )
+            sub_table["_ord"] = sub_table["strategy"].map(order).fillna(99)
+            sub_table = (
+                sub_table.sort_values("_ord")
+                .drop(columns=["_ord"])
+                .reset_index(drop=True)
+            )
+            regimes[key] = {
+                "settled_races": int(len(sub)),
+                "strategies": sub_table.to_dict(orient="records"),
+                "c_calib_monitor": compute_c_calib_monitor(
+                    sub,
+                    place_calib_a=place_calib_a,
+                    place_calib_b=place_calib_b,
+                ),
+            }
+
+    result = {
         "total_races": int(len(df)),
         "settled_races": int(len(df_settled)),
         "unsettled_races": int(len(df_unsettled)),
@@ -184,6 +306,7 @@ def summarize(
             ),
         },
         "strategies": table.to_dict(orient="records"),
+        "c_calib_monitor": monitor,
         "platt_params": {"a": place_calib_a, "b": place_calib_b},
         "c_platt_equiv_threshold": C_PLATT_EQUIV_THRESHOLD,
         "g_place_platt": {
@@ -191,6 +314,10 @@ def summarize(
             "min_ev": G_PLACE_PLATT_MIN_EV,
         },
     }
+    if regimes is not None:
+        result["regime_split_date"] = regime_split_date
+        result["regimes"] = regimes
+    return result
 
 
 def to_markdown_table(table_records: list[dict]) -> str:
@@ -208,6 +335,21 @@ def to_markdown_table(table_records: list[dict]) -> str:
             + " |"
         )
     return "\n".join(lines)
+
+
+def render_c_calib_monitor(monitor: dict) -> str:
+    if monitor["n"] == 0:
+        return (
+            "- 作戦C 候補: 0 件（校正モニターは対象なし"
+            f"、返還除外 {monitor['refunds_excluded']} 件）"
+        )
+    return (
+        f"- 作戦C 候補: n={monitor['n']} / "
+        f"mean_prob_place_raw={monitor['mean_prob_place_raw']} / "
+        f"mean_prob_place_calib={monitor['mean_prob_place_calib']} / "
+        f"actual_place_rate={monitor['actual_place_rate_pct']}%"
+        f"（返還除外 {monitor['refunds_excluded']} 件）"
+    )
 
 
 def render_report(summary: dict, log_path: Path) -> str:
@@ -242,6 +384,25 @@ def render_report(summary: dict, log_path: Path) -> str:
     lines.append("## 9-system comparison (100 yen flat, paper trade only)")
     lines.append("")
     lines.append(to_markdown_table(summary["strategies"]))
+    lines.append("")
+    lines.append("## 作戦C 校正モニター（精算済み候補のみ・返還行を除外）")
+    lines.append("")
+    lines.append(render_c_calib_monitor(summary["c_calib_monitor"]))
+    if summary.get("regimes"):
+        split = summary["regime_split_date"]
+        for key in (f"before_{split}", f"from_{split}"):
+            reg = summary["regimes"][key]
+            label = (
+                f"{split} 未満（修正前）"
+                if key.startswith("before_")
+                else f"{split} 以降（修正後）"
+            )
+            lines.append("")
+            lines.append(f"## レジーム分割: {label}（{reg['settled_races']}R）")
+            lines.append("")
+            lines.append(to_markdown_table(reg["strategies"]))
+            lines.append("")
+            lines.append(render_c_calib_monitor(reg["c_calib_monitor"]))
     return "\n".join(lines) + "\n"
 
 
@@ -354,7 +515,50 @@ def run_self_tests() -> dict:
         c_r = rows_r["C_place (>=0.60)"]
         assert (c_r["bets"], c_r["hits"], c_r["refunds"]) == (2, 1, 1), c_r
         assert c_r["roi_pct"] == 115.0, c_r  # (100+130)/200
-        assert "refunds" in to_markdown_table(s_r["strategies"]), s_r
+        # 10) 作戦C 校正モニター（2026-12-10 追加）：精算済み C 候補は
+        # R1（0.70・1着・複勝110）と R5（0.65・2着・複勝150）の 2 件。
+        # mean_raw 0.675、実績複勝率 100.0%。Platt 平均は手計算 0.6546 前後。
+        mon = s["c_calib_monitor"]
+        assert mon["n"] == 2, mon
+        assert mon["mean_prob_place_raw"] == 0.675, mon
+        assert abs(mon["mean_prob_place_calib"] - 0.6546) < 1e-3, mon
+        assert mon["actual_place_rate_pct"] == 100.0, mon
+        assert mon["refunds_excluded"] == 0, mon
+        # 返還行はモニターから除外される（着順 0 かつ払戻 100 のみ）。
+        mon_r = s_r["c_calib_monitor"]
+        assert mon_r["n"] == 1, mon_r
+        assert mon_r["mean_prob_place_raw"] == 0.65, mon_r
+        assert mon_r["actual_place_rate_pct"] == 100.0, mon_r
+        assert mon_r["refunds_excluded"] == 1, mon_r
+
+        # 11) レジーム分割（2026-12-10 追加）：20261206 で割ると
+        # before は 20261205 分（精算 2R、C 候補は R1 のみ）、
+        # from は 20261206 分（精算 2R、C 候補は R5 のみ）。
+        s_split = summarize(df, meta, regime_split_date="20261206")
+        assert s_split["regime_split_date"] == "20261206", s_split
+        reg_b = s_split["regimes"]["before_20261206"]
+        reg_f = s_split["regimes"]["from_20261206"]
+        assert reg_b["settled_races"] == 2, reg_b
+        assert reg_f["settled_races"] == 2, reg_f
+        assert reg_b["c_calib_monitor"]["n"] == 1, reg_b
+        assert reg_f["c_calib_monitor"]["n"] == 1, reg_f
+        assert reg_b["c_calib_monitor"]["mean_prob_place_raw"] == 0.70, reg_b
+        assert reg_f["c_calib_monitor"]["mean_prob_place_raw"] == 0.65, reg_f
+        assert len(reg_b["strategies"]) == 9
+        assert len(reg_f["strategies"]) == 9
+        # 20261207 で割ると from 側は 0R（現行 120R は全て修正前と同じ状態）。
+        s_split7 = summarize(df, meta, regime_split_date="20261207")
+        assert s_split7["regimes"]["from_20261207"]["settled_races"] == 0
+        assert s_split7["regimes"]["from_20261207"]["c_calib_monitor"]["n"] == 0
+        assert (
+            s_split7["regimes"]["from_20261207"]["c_calib_monitor"][
+                "mean_prob_place_raw"
+            ]
+            is None
+        )
+        # レポートにモニターとレジーム節が出る
+        rep = render_report(s_split, Path("paper_trade_log.csv"))
+        assert "校正モニター" in rep and "レジーム分割" in rep, rep
 
     return {"status": "ALL_SETTLE_PAPER_TRADE_TESTS_PASSED"}
 
@@ -374,6 +578,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--meta-csv", default=None)
     parser.add_argument("--place-calib-json", default=None)
     parser.add_argument("--out-json", default=None)
+    parser.add_argument(
+        "--regime-split-date",
+        default=None,
+        help="レジーム分割日（YYYYMMDD。例: 20261207）。指定すると日付列の値で"
+        "分割し、9系統比較と作戦C校正モニターを修正前後で同時出力する",
+    )
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args(argv)
 
@@ -399,7 +609,22 @@ def main(argv: list[str] | None = None) -> int:
         log_path,
         dtype={"race_date": str, "race_id": str, "jyo_cd": str, "hasso_time": str},
     )
-    summary = summarize(df, meta_csv, place_calib_a=a, place_calib_b=b)
+    if args.regime_split_date is not None:
+        if not (
+            len(args.regime_split_date) == 8
+            and args.regime_split_date.isdigit()
+        ):
+            raise ValueError(
+                "--regime-split-date は YYYYMMDD（8桁の数字）で指定する: "
+                f"{args.regime_split_date}"
+            )
+    summary = summarize(
+        df,
+        meta_csv,
+        place_calib_a=a,
+        place_calib_b=b,
+        regime_split_date=args.regime_split_date,
+    )
     report = render_report(summary, log_path)
     print(report, end="")
     if args.out_json:
