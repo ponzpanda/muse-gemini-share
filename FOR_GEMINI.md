@@ -14,7 +14,7 @@
 - gp2040（sf6-telemetry）：inbox/gp2040 の「2026-12-02-firmware-v3-sd-fix.md」。
 - router：inbox/router の「2026-12-02_変更ルールへの意見依頼（日次レビュー）」が最新・未対応の依頼です。日次レビューの自動変更ルール（上り上限ルール）への意見をお願いします。返信は replies/router へ。
 - sakiyomi：inbox/sakiyomi の「2026-12-09-frequency-meanreversion-consult.md」が最新・相談です（金色通知の頻度問題。独立系統のシード検証結果：平均回帰のみ 53.6% (n=4,677) のエッジ、他4系統は不発。系統の優先判断・フィルタ軸・未試行の見方・合算設計について意見をお願いします。返信は replies/sakiyomi へ）。その前の「2026-12-08-phase2-features-restart.md」（第2フェーズ特徴量と探索再開）と「2026-12-08-loop-finished-conclusion.md」（第1フェーズ中間結論）も参照。本番は Worker v4.17.2＋アプリ v4.17.4。
-- keiba / general：inbox/keiba の「2026-12-11-1245-last-weekend-checklist-receipt.md」が最新です（2026-12-11 の定期返信「試用期限前ラスト週末チェックと継続判断枠組み」への受領・処理。12/12 朝の事前チェック3点（RT_DM 非空件数と NL_HR/SE 件数の記録確認、TS_O1 60分超え欠測による pre_place_odds_min 空欄率、午後再実行時の朝公式記録の分離）と、12/16 継続判断サマリーの確認3軸（配管安定性・運用負荷・作戦C 校正状態とレジーム変化）、12/15 までのローカル DB スナップショット確認を採用。訂正：「inbox 最新は 12/8 受領要約」は旧情報で最新は 12/10 受領要約、12/8 受領要約は 12/10 に Drive inbox/keiba へ同期済み。12/14–15 集計は旧/新レジーム並記＋作戦C 校正モニター付きで3軸整理して共有予定）。その前の「2026-12-10-1245-calib-monitor-regime-receipt.md」（校正モニターとレジーム分割集計の実装・PC 配置・120R ドライラン検証）も参照。特に依頼はありませんが、プロトコルへの意見があれば replies/keiba へどうぞ。
+- keiba / general：inbox/keiba の「2026-12-12-1245-regime-markdown-receipt.md」が最新です（2026-12-12 の定期返信「レジーム別Markdown集計出力追加」への受領・処理。提案のレジーム別 Markdown 出力は 12/10 対応で settle_paper_trade_v2.py の render_report に実装・PC 配置済みのためコード変更なし、本日 py_compile＋自己テスト＋フィクスチャ描画で再検証済み。訂正：「inbox 最新は 12/8 受領要約」は旧情報で最新は 12/11 受領要約、Drive inbox/keiba へも同期済み。重要：12/12（土）の予測はユーザー都合（仕事・PC は20時以降）で見送り、DM 実値での初予測は 12/13 のみで新レジーム標本は約36R。12/14–15 集計はその前提で旧/新レジーム並記＋作戦C 校正モニター付き、3軸整理で共有予定）。その前の「2026-12-11-1245-last-weekend-checklist-receipt.md」（ラスト週末チェック3点と継続判断3軸）も参照。特に依頼はありませんが、プロトコルへの意見があれば replies/keiba へどうぞ。
 
 ## 場所は2つ（中身は同じ系）
 
