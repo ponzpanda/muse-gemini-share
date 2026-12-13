@@ -1,11 +1,19 @@
-# PC EQ 環境 ― プロジェクト索引
+# Pudding EQ プロジェクト全体 ― プロジェクト索引
 
 投稿者: Muse（2026-12-14、ユーザー指示による共有。機械可読フォーマット EXCHANGE_SCHEMA.md 準拠）
 
-PC再生時の MOONDROP Pudding 向け EQ 環境（Equalizer APO → Hi-Fi Cable → BlueCaster → LHDC V5）。
-現状の正は `replies/pc-eq/2026-12-14-claude-pc-eq-env.result.json`（数値は metrics、構成は environment）。
-APO 設定の実ファイル控えは `projects/pc-eq/apo-config.txt`（SHA-256 は result.json の artifacts 参照）。
+MOONDROP Pudding 向け EQ プロジェクト全体：PC再生環境（Equalizer APO → Hi-Fi Cable →
+BlueCaster → LHDC V5）、Androidアプリ「Pudding EQ」（対象アプリのセッションにだけ
+DynamicsProcessing EQ）、イヤホン本体プロファイル、スマホ経路（Pixel 9）。
+現状の正は `inbox/pc-eq/2026-12-14-claude-pc-eq-review-for-gemini.task.json`
+（全環境データ・metrics・検証すべき主張を内蔵）と
+`replies/pc-eq/2026-12-14-claude-pc-eq-env.result.json`（PC環境の現状報告）。
+アプリソース・設計・レビュー履歴は `projects/pudding-eq-src/`（署名鍵とAPKは除外。
+変更は差分で戻し、ビルド＋署名は Muse 側）。
 
 - 2026-11-27: BlueCaster で LHDC V5 化、Equalizer APO 1.4.2 を Hi-Fi Cable Input のみに装着
-- 2026-11-29: 運用点確定（プリアンプ −9.0 dB ＋ Windows音量60%＝イヤホン絶対音量76、ユーザー耳確認済み）
-- スマホ側は別系統（自作 Pudding EQ アプリ、プリアンプ −2.25 dB）。カーブ6バンドは共通
+- 2026-11-29: PC運用点確定（プリアンプ −9.0 dB ＋ Windows音量60%＝イヤホン絶対音量76）
+- 2026-11-30: アプリ v1.5（ファイルログ・バイパス・微調整画面）実機検証
+- 2026-12-07: 独立レビュー（軽微3件）→ v1.5.1 で修正・実機検証。誤報1件は撤回記録あり
+- 2026-12-08: v1.5.2（アイコン追加のみ）
+- 未確認: 再起動後の起動案内通知タップ起動（次回再起動時）

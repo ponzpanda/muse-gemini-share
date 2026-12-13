@@ -1,0 +1,45 @@
+# 実機ファイルログ（debug.log）の実績抜粋
+# 端末：Pixel 9 / Android 17。取得方法：adb shell cat /sdcard/Android/data/app.muse.puddingeq/files/debug.log
+# 期間：2026-11-30 22:13〜22:48（v1.5 初回インストール→検証操作→フィードバック修正版の再インストール）
+# 行はすべて実ログの原文。途中で同一版（versionCode 15）の修正版を再インストールしており、
+# 最後の行は修正版の起動バナーである。
+
+2026-11-30 22:13:44.020 [v1.5] service onCreate (v1.5 file-log rotation, effective config log, status snapshot, latency stats, dumpsys line-filter, limiter safety net -1.0dB/1ms/60ms/10:1, preamp -2.25, fixed EQ +4.75 bass); DUMP granted=true
+2026-11-30 22:15:04.761 [v1.5] engine computed: hires=true bands=128 sr=48000 block=2048
+2026-11-30 22:15:04.909 [v1.5] effect created sid=22345 engine=hires enabled=true
+2026-11-30 22:15:04.909 [v1.5] effective config sid=22345 engine=hires sr=48000 bands=128 block=2048 preamp=-2.25dB limiter=(on,thr=-1.0dB,atk=1.0ms,rel=60.0ms,ratio=10.0,post=0.0dB,link=0)
+2026-11-30 22:15:04.910 [v1.5] attach latency sid=22345 engine=hires pollToAttach=296.7ms pokeToAttach=296.8ms | stats count=1 avg=296.7ms max=296.7ms
+2026-11-30 22:15:04.914 [v1.5] status snapshot: state=active sids={22345=com.spotify.music} global=none engine=hires
+2026-11-30 22:16:10.929 [v1.5] eq bypass toggled active=false
+2026-11-30 22:16:10.934 [v1.5] status snapshot: state=bypass sids={22345=com.spotify.music} global=none engine=hires
+2026-11-30 22:16:12.757 [v1.5] eq bypass toggled active=true
+2026-11-30 22:16:12.763 [v1.5] status snapshot: state=active sids={22345=com.spotify.music} global=none engine=hires
+2026-11-30 22:16:15.259 [v1.5] ACTION_RECREATE: releasing 1 effect(s) gen=2
+2026-11-30 22:16:15.263 [v1.5] effect released sid=22345 reason=action_recreate
+2026-11-30 22:16:15.379 [v1.5] engine computed: hires=false bands=48 sr=48000 block=512
+2026-11-30 22:16:15.490 [v1.5] effect created sid=22345 engine=standard enabled=true
+2026-11-30 22:16:15.493 [v1.5] effective config sid=22345 engine=standard sr=48000 bands=48 block=512 preamp=-2.25dB limiter=(on,thr=-1.0dB,atk=1.0ms,rel=60.0ms,ratio=10.0,post=0.0dB,link=0)
+2026-11-30 22:16:15.494 [v1.5] attach latency sid=22345 engine=standard pollToAttach=223.6ms | stats count=2 avg=260.1ms max=296.7ms
+2026-11-30 22:16:15.496 [v1.5] status snapshot: state=active sids={22345=com.spotify.music} global=none engine=standard
+2026-11-30 22:16:16.427 [v1.5] ACTION_RECREATE: releasing 1 effect(s) gen=3
+2026-11-30 22:16:16.432 [v1.5] effect released sid=22345 reason=action_recreate
+2026-11-30 22:16:16.471 [v1.5] engine computed: hires=true bands=128 sr=48000 block=2048
+2026-11-30 22:16:16.683 [v1.5] effect created sid=22345 engine=hires enabled=true
+2026-11-30 22:16:16.685 [v1.5] effective config sid=22345 engine=hires sr=48000 bands=128 block=2048 preamp=-2.25dB limiter=(on,thr=-1.0dB,atk=1.0ms,rel=60.0ms,ratio=10.0,post=0.0dB,link=0)
+2026-11-30 22:16:16.686 [v1.5] attach latency sid=22345 engine=hires pollToAttach=331.0ms | stats count=3 avg=283.7ms max=331.0ms
+2026-11-30 22:16:16.687 [v1.5] status snapshot: state=active sids={22345=com.spotify.music} global=none engine=hires
+2026-11-30 22:16:17.848 [v1.5] eq bypass toggled active=false
+2026-11-30 22:16:17.852 [v1.5] status snapshot: state=bypass sids={22345=com.spotify.music} global=none engine=hires
+2026-11-30 22:16:23.943 [v1.5] eq bypass toggled active=true
+2026-11-30 22:16:23.948 [v1.5] status snapshot: state=active sids={22345=com.spotify.music} global=none engine=hires
+2026-11-30 22:43:44.435 [v1.5] engine computed: hires=true bands=128 sr=48000 block=2048
+2026-11-30 22:43:44.440 [v1.5] engine computed: hires=false bands=48 sr=48000 block=512
+2026-11-30 22:43:44.443 [v1.5] live curve updated preamp=-2.25dB
+2026-11-30 22:43:46.122 [v1.5] engine computed: hires=true bands=128 sr=48000 block=2048
+2026-11-30 22:43:46.126 [v1.5] engine computed: hires=false bands=48 sr=48000 block=512
+2026-11-30 22:43:46.130 [v1.5] live curve updated preamp=-2.25dB
+2026-11-30 22:43:48.793 [v1.5] eq bypass toggled active=false
+2026-11-30 22:43:48.798 [v1.5] status snapshot: state=idle_bypass engine=hires
+2026-11-30 22:43:49.330 [v1.5] eq bypass toggled active=true
+2026-11-30 22:43:49.336 [v1.5] status snapshot: state=idle engine=hires
+2026-11-30 22:48:16.860 [v1.5] service onCreate (tunable EQ default -2.25dB/+4.75dB bass, bypass toggle, limiter -1dB/1ms/60ms/10:1, file-log rotation, audio-route/screen-off power opt); DUMP granted=true
