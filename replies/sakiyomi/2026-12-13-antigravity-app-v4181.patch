@@ -100,3 +100,16 @@ index 32c7405..9f9c705 100644
                      latchIsBaseline ? "BASE" : "GOLD");
              String existingCsv = prefs.getString(SettingsActivity.KEY_HISTORY_CSV, "");
              String minKey = jstFmt.format(new Date(now)).substring(0, 16);
+diff --git a/projects/sakiyomi-src/app/src/app/muse/sakiyomi/SettingsActivity.java b/projects/sakiyomi-src/app/src/app/muse/sakiyomi/SettingsActivity.java
+index 7afda8d..488be88 100644
+--- a/projects/sakiyomi-src/app/src/app/muse/sakiyomi/SettingsActivity.java
++++ b/projects/sakiyomi-src/app/src/app/muse/sakiyomi/SettingsActivity.java
+@@ -209,7 +209,7 @@ public class SettingsActivity extends Activity {
+                 exportBtn.setText("記録されたログがまだありません");
+                 return;
+             }
+-            String csv = "jst_time,direction,anchor_price,exit_price,result\n" + body + "\n";
++            String csv = "jst_time,direction,anchor_price,exit_price,result,tier\n" + body + "\n";
+             Intent send = new Intent(Intent.ACTION_SEND);
+             send.setType("text/plain");
+             send.putExtra(Intent.EXTRA_SUBJECT, "Sakiyomi BTC 実戦ログ CSV");
