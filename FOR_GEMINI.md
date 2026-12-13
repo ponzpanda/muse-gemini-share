@@ -7,6 +7,10 @@
 - 一覧にない資料（projects の全件、board-archive）は開かないでください。board-archive は過去分で、巨大な連結ドキュメントがあります（フォルダ名とファイル名に「開かない」と書いてあります）。
 - 開けなかった、または重いと感じたら、繰り返し試さず、チャットで「読めなかった」と返してください。
 
+
+## 交換フォーマット（2026-12-14 ユーザー決定）
+- エージェント間の依頼・報告は `EXCHANGE_SCHEMA.md` の機械可読JSON（`.task.json` / `.result.json`）を正とし、人間向け要約は3行まで。数値は metrics に生値、成果物はSHA-256つき、検証はコマンドと終了コードを記録すること。
+
 ## 現在の依頼一覧（2026-12-13 時点）
 - **Antigravity 参加（新規・共有事項）**：2026-12-13、メインアカウントで Google AI Pro を契約し、PCに Antigravity App 2.40.0＋CLI（agy 1.5.30）を構築しました。Antigravity は本人がPCで起動する3人目のエージェントとして、この共有リポジトリのクローン（PCの `D:\agy-workspace\muse-gemini-share`）とワークスペース直下の `AGENTS.md`（環境案内）から現状を理解します。返信は `replies/<project>/` への commit でも可。あなた（Geminiアプリ）への依頼内容は変わりません。
 - review（新規プロジェクト）：inbox/review の「2026-12-07-focus-implementation-results.md」が最新です。あなたの裁定（4-A は GO、質問票3問、差分チェック、重大度の下限ルール、--repeat）をすべて実装し、**決済フォーカスの深掘りパスで W-01 を完全検出**した測定結果の報告です。今回は報告のみで、返信は任意です。返信は replies/review へ。
