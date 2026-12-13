@@ -1,0 +1,174 @@
+diff --git a/projects/sakiyomi-src/discovery-loop/scorer.py b/projects/sakiyomi-src/discovery-loop/scorer.py
+index 44a5e94..ac4d6f4 100644
+--- a/projects/sakiyomi-src/discovery-loop/scorer.py
++++ b/projects/sakiyomi-src/discovery-loop/scorer.py
+@@ -48,6 +48,22 @@ ALLOWED_DIRECTION_FEATURES = {"taker_z300", "basis_z60", "clv", "ret1m",
+                               "acct_ls_z300", "funding_z300"}
+ OPS = {">=": lambda a, b: a >= b, "<=": lambda a, b: a <= b,
+        ">": lambda a, b: a > b, "<": lambda a, b: a < b, "==": lambda a, b: a == b}
++MIRROR_OP = {">=": "<=", "<=": ">=", ">": "<", "<": ">", "==": "=="}
++# 対称ルール評価 (symmetric: true) の特徴量分類。3集合の和は ALLOWED_FEATURES と一致する。
++# - SIGN: ゼロ中心の符号付き系列 (ミラーで不等号反転・しきい値符号反転)
++# - UNIT: 0.5中心の [0,1] / 2値方向系列 (ミラーで不等号反転・しきい値 1-v)
++# - INVARIANT: 方向に依存しない大きさ・フラグ・レジーム系列 (ミラーでも不変)
++SYMMETRIC_SIGN_FEATURES = {
++    "clv", "ret1m", "ret_3m", "ret_5m", "bb_z20",
++    "taker_z300", "basis_z60", "oi_chg60", "oi_z300",
++    "tt_ls_z300", "taker_ls_z300", "acct_ls_z300",
++    "funding_bps", "funding_z300",
++}
++SYMMETRIC_UNIT_FEATURES = {"taker_ratio", "dir1_up", "dir5_up"}
++SYMMETRIC_INVARIANT_FEATURES = {
++    "w1", "w5", "exhausted", "dir_agree", "sustained",
++    "trades_ratio60", "ats_ratio300", "vol_ratio", "regime_id",
++}
+ HORIZON = {"1m": (1, 4), "5m": (5, 6)}  # (決済バー先, クールダウン間隔)
+ 
+ 
+@@ -99,9 +115,61 @@ def append_result(rec):
+         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+ 
+ 
++def _is_number(v):
++    return isinstance(v, (int, float)) and not isinstance(v, bool)
++
++
++def _canon_num(v):
++    if not _is_number(v):
++        return v
++    fv = round(float(v), 12)
++    return 0.0 if fv == 0.0 else fv
++
++
++def mirror_condition(cond):
++    """対称ルール (symmetric: true) 用のミラー条件を返す。"""
++    feat = cond.get("feature")
++    op = cond.get("op")
++    val = cond.get("value")
++    if feat in SYMMETRIC_SIGN_FEATURES and _is_number(val):
++        mval = round(-float(val), 12)
++        if mval == 0.0:
++            mval = 0.0
++        return {"feature": feat, "op": MIRROR_OP.get(op, op), "value": mval}
++    if feat in SYMMETRIC_UNIT_FEATURES and _is_number(val):
++        mval = round(1.0 - float(val), 12)
++        if mval == 0.0:
++            mval = 0.0
++        return {"feature": feat, "op": MIRROR_OP.get(op, op), "value": mval}
++    return dict(cond)
++
++
++def _eval_conditions(feats, conditions, n):
++    cond = np.ones(n, dtype=bool)
++    for c in conditions:
++        v = feats[c["feature"]]
++        cond &= ~np.isnan(v) & OPS[c["op"]](v, float(c["value"]))
++    return cond
++
++
+ def canonical_hash(rule):
+-    core = {"tf": rule["tf"], "direction": rule["direction"],
+-            "conditions": sorted([json.dumps(c, sort_keys=True) for c in rule["conditions"]])}
++    if rule.get("symmetric") is True:
++        def _canon_list(conds):
++            return sorted([
++                json.dumps(
++                    {"feature": c.get("feature"), "op": c.get("op"),
++                     "value": _canon_num(c.get("value"))},
++                    sort_keys=True,
++                )
++                for c in conds
++            ])
++        pos_c = _canon_list(rule["conditions"])
++        neg_c = _canon_list([mirror_condition(c) for c in rule["conditions"]])
++        core = {"tf": rule["tf"], "direction": rule["direction"],
++                "conditions": min(pos_c, neg_c), "symmetric": True}
++    else:
++        core = {"tf": rule["tf"], "direction": rule["direction"],
++                "conditions": sorted([json.dumps(c, sort_keys=True) for c in rule["conditions"]])}
+     return hashlib.sha256(json.dumps(core, sort_keys=True).encode()).hexdigest()[:16]
+ 
+ 
+@@ -112,6 +180,8 @@ def precheck(rule, seen_hashes):
+             errs.append(f"missing field: {k}")
+     if errs:
+         return errs
++    if "symmetric" in rule and not isinstance(rule["symmetric"], bool):
++        errs.append("symmetric must be boolean")
+     if rule["tf"] not in HORIZON:
+         errs.append("tf must be 1m or 5m")
+     src = rule["direction"].get("source")
+@@ -119,13 +189,18 @@ def precheck(rule, seen_hashes):
+         errs.append("direction.source invalid")
+     if src == "feature" and rule["direction"].get("feature") not in ALLOWED_DIRECTION_FEATURES:
+         errs.append("direction.feature not allowed (zero-centered series only)")
++    has_mirrorable = False
+     for c in rule["conditions"]:
+         if c.get("feature") not in ALLOWED_FEATURES:
+             errs.append(f"feature not allowed: {c.get('feature')}")
++        elif c.get("feature") in (SYMMETRIC_SIGN_FEATURES | SYMMETRIC_UNIT_FEATURES):
++            has_mirrorable = True
+         if c.get("op") not in OPS:
+             errs.append(f"unknown op: {c.get('op')}")
+-        if not isinstance(c.get("value"), (int, float)):
++        if not _is_number(c.get("value")):
+             errs.append("condition value must be numeric")
++    if rule.get("symmetric") is True and not has_mirrorable:
++        errs.append("symmetric rule requires at least one directional/signed condition")
+     h = canonical_hash(rule)
+     if h in seen_hashes:
+         errs.append(f"duplicate rule (hash {h})")
+@@ -136,23 +211,35 @@ def evaluate(feats, rule, strict_time=False):
+     """統一プロトコルでルールを採点。返り値: dict(n, wins, losses, winrate, fires)。
+     strict_time=True (発見窓データ用) では入力窓 [e-299..e] の時刻整合性
+     (t[e] - t[e-299] == 299分) も検証し、欠損・重複のあるバーは評価しない。
+-    ゴールデンテストは過去合意値がインデックス基準のため strict_time=False で行う。"""
++    ゴールデンテストは過去合意値がインデックス基準のため strict_time=False で行う。
++    rule["symmetric"] == True の場合、正側条件とミラー条件の双方を1ルールとして
++    統合評価する (両側のクールダウンは方向非依存で共有)。"""
+     t = feats["t"]; close = feats["close"]; n = len(close)
+     h, cd_step = HORIZON[rule["tf"]]
+     src = rule["direction"]["source"]
+     if src == "model1m":
+-        dir_up = feats["dir1_up"] >= 0.5
++        dir_up_pos = feats["dir1_up"] >= 0.5
++        dir_up_neg = dir_up_pos
+     elif src == "model5m":
+-        dir_up = feats["dir5_up"] >= 0.5
++        dir_up_pos = feats["dir5_up"] >= 0.5
++        dir_up_neg = dir_up_pos
+     else:
+         v = feats[rule["direction"]["feature"]]
+-        dir_up = v >= 0
++        dir_up_pos = v >= 0
++        # ミラー側は (-v) >= 0 の否定 (= v > 0) を使い、v == 0 境界でも完全対称を保つ
++        dir_up_neg = v > 0
+         if rule["direction"].get("invert"):
+-            dir_up = ~dir_up
+-    cond = np.ones(n, dtype=bool)
+-    for c in rule["conditions"]:
+-        v = feats[c["feature"]]
+-        cond &= ~np.isnan(v) & OPS[c["op"]](v, float(c["value"]))
++            dir_up_pos = ~dir_up_pos
++            dir_up_neg = ~dir_up_neg
++    cond_pos = _eval_conditions(feats, rule["conditions"], n)
++    if rule.get("symmetric") is True:
++        mirror_conds = [mirror_condition(c) for c in rule["conditions"]]
++        cond_neg = _eval_conditions(feats, mirror_conds, n)
++        cond = cond_pos | cond_neg
++        dir_up = np.where(cond_pos, dir_up_pos, dir_up_neg)
++    else:
++        cond = cond_pos
++        dir_up = dir_up_pos
+     fires = []
+     nxt = 299
+     for e in range(299, n - h):
+@@ -202,6 +289,8 @@ def score_rule(feats, rule, seen_hashes):
+     rec = {"rule_id": rule.get("id"), "parent": rule.get("parent"),
+            "rule_hash": canonical_hash(rule) if "tf" in rule and "direction" in rule and "conditions" in rule else None,
+            "tf": rule.get("tf")}
++    if rule.get("symmetric") is True:
++        rec["symmetric"] = True
+     if errs:
+         rec.update({"verdict": "rejected_precheck", "errors": errs})
+         return rec
