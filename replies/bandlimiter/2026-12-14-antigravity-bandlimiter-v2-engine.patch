@@ -1,0 +1,2337 @@
+diff --git a/engine/V2_ENGINE_DESIGN.md b/engine/V2_ENGINE_DESIGN.md
+new file mode 100644
+index 0000000..84dba79
+--- /dev/null
++++ b/engine/V2_ENGINE_DESIGN.md
+@@ -0,0 +1,200 @@
++# V2_ENGINE_DESIGN.md — BandLimiter v2 Direct Go/JNI エンジン設計・ビルド手順書
++
++> **未検証・未コンパイル明記**: 作業用 Windows PC には Go および Android NDK がインストールされていないため、本 v2 エンジンパッチ（`engine/bridge/*.go`, `*.c`, `*.h`）は **ローカル PC 上では未コンパイル・未テスト** です。Muse 側 Linux VM（Go 1.26.3 / Android NDK r27d / `tun2socks v2.7.0` commit `8dda19e`）で §4 の手順を実行し、`go test -v -race` → `.so` ビルド → Pixel 9 実機検証を行ってください。
++
++---
++
++## 1. 概要とアーキテクチャ刷新の狙い
++
++現行 v0.6 / v0.7 互換構成（`tun0 -> Go tun2socks -> 127.0.0.1 SOCKS5 -> Java SocksServer -> upstream`）では、以下が構造的限界として残る：
++
++1. **データコピー二重化＆4回カーネル境界横断（片道）**: `tun0 read` → gVisor → `127.0.0.1 write` → `127.0.0.1 read` → `upstream write`。
++2. **per-UID 帯域制御が構造上不可能**: 標準 RFC 1928 SOCKS5 は宛先 IP/Port のみ伝え、元のアプリ側 `local IP:Port` (`172.19.0.1:<ephemeral>`) を失うため、Java `SocksServer` から `ConnectivityManager.getConnectionOwnerUid()` を呼べない。
++3. **`engine.Start()` の `log.Fatalf` と `engine.Stop()` の `stack.Wait()` ハングリスク**: `xjasonlyu/tun2socks` のグローバル `engine` パッケージは起動失敗時にプロセス終了し、停止時に無期限ブロックする既知事象（issues #236 / #71）がある。
++4. **ローカル `127.0.0.1` ポート露出**と JVM スレッド／GC 負荷。
++
++**v2 Direct Engine** は `bridge.go` で `engine.Insert/Start` を使わず、`fdbased.Open` + `core.CreateStack` + カスタム `adapter.TransportHandler` を直接構築することで **ループバック SOCKS5 ホップと Java `SocksServer` を完全撤廃**する。同時に既存 `StartEngine / StopEngine / EngineVersion` シンボルは後方互換維持するため、段階移行・即時ロールバックが可能。
++
++### v0.7（既存 `.so` 互換） vs v2 Direct Engine 比較
++
++| 観点 | v0.7（Java 抜本改善・既存 `.so` 互換） | v2 Direct Engine（要 `.so` 再ビルド） |
++|---|---|---|
++| データ経路（片道カーネル横断） | `tun0 -> Go -> 127.0.0.1 -> Java -> upstream`（4回） | `tun0 -> Go -> upstream`（**2回**、SOCKS5/Java中継撤廃） |
++| アプリ別帯域制御 | 前面検出（UsageStats/dumpsys）＋画面オフ最小レート | **真の per-UID 独立バケット**（`getConnectionOwnerUid`、PiP/分割画面/同時再生対応） |
++| ポーリング・追加権限 | 画面オン時 3–5秒ポーリング（UsageStats または DUMP） | **ポーリングゼロ・追加権限ゼロ**（active VpnService のみ） |
++| `log.Fatalf` / 停止ハング | `socks.stop()` 先行＋非メインスレッド化で緩和 | `core.CreateStack` 直接利用で **`Fatalf` ゼロ**＋`context.Cancel`＋2秒上限停止 |
++| FD 所有権（`fdsan` 安全） | `detachFd()` + エラー時手動クローズ | `F_DUPFD_CLOEXEC` で Go 側複製（Java は `pfd.getFd()` のみ、二重 close 不可） |
++| ローカルポート攻撃面 | セッションランダム RFC 1929 認証で緩和 | **待受ポート自体が消滅（ゼロ）** |
++| データプレーンメモリ・GC | JVM スレッドプール＋再利用バッファ | Go goroutine（数KB）＋`sync.Pool`＋`ReadFromUDPAddrPort` ゼロ割当 |
++| ビルド・デプロイコスト | Java 差分のみで即時適用可 | Muse Linux VM で Go 1.26.3 + NDK r27d 再ビルド＋Pixel 9 検証要 |
++
++---
++
++## 2. ファイル構成と設計詳細
++
++| ファイル（`engine/bridge/` 配下） | 役割 |
++|---|---|
++| `limiter.go` | 純粋 Go（C 依存なし・`tun2socks` 依存なし）。GCRA 予約型 FIFO `TokenPacer`（バースト 0.5s / 下限 16KB、`SetRate` 滑らか移行、`TryAcquireWithMaxWait` 早期ドロップ）、スレッドセーフ `UidRateTable`（`uid -> down/up` + `default` フォールバック）、DNS(53) / 上り小 UDP (`<=128B` QUIC ACK) バイパス判定、atomic 統計6項目。 |
++| `limiter_test.go` | 純粋 Go 単体テスト（仮想 `Clock` 精度・バースト・動的レート変更・早期ドロップ非汚染・`ctx` 即時キャンセル・TCP 4KB vs UDP 1.2KB 並行公平性・per-UID 独立性＆競合テスト `-race` 対応）。 |
++| `uid_callback.h` / `uid_callback.c` | `cgo` と共有リンクする C ヘルパ。`bl_is_valid_fd` / `bl_dup_fd_cloexec` / `bl_close_fd` および mutex 保護された UID 解決関数ポインタ保持・呼出（`libtun2socks.so` 単体で未定義シンボルゼロを保証し、循環リンクを回避）。 |
++| `bridge.go` | c-shared エクスポート本体。既存 `StartEngine / StopEngine / EngineVersion` 互換維持（ポート検証強化）＋新規 `RegisterUidResolver / StartDirectEngine / StopDirectEngine / SetUidRate / SetDefaultRate / GetDirectStats / FreeCString`。`directHandler`（`adapter.TransportHandler` 実装）で TCP 4KB ペーシング・UDP `SO_RCVBUF=24576`・400ms 超過早期ドロップ・60s アイドルタイムアウト・Symmetric-NAT フィルタ・`activeConnSet` 一括クローズを実装。 |
++| `jni_shim.c` | `app.bandlimiter.TunEngine` 向け JNI シム。先頭に `//go:build ignore` を置き `cmd/go`（`go test` / `go build`）から除外。`JNI_OnLoad` で `JavaVM*` 保存＋`pthread_key_create` による Go OS スレッドの TLS 自動デタッチ。`_JAVASOFT_JNI_H_` 分岐により OpenJDK 17 `<jni.h>`（`void**`）と NDK `<jni.h>`（`JNIEnv**`）の両方で警告ゼロビルド可能。`NewLocalRef` スナップショットで `DeleteGlobalRef` 競合を防止し、例外は `ExceptionCheck`/`ExceptionClear` で安全処理。 |
++
++### 2-1. 依存 API の事前裏取り出典
++- `github.com/xjasonlyu/tun2socks/v2/core/device/fdbased`: `Open(name string, mtu uint32, offset int) (device.Device, error)`（`device.Device` は `io.Closer` + `stack.LinkEndpoint` を埋込み）。[pkg.go.dev tun2socks/v2/core](https://pkg.go.dev/github.com/xjasonlyu/tun2socks/v2/core)
++- `github.com/xjasonlyu/tun2socks/v2/core`: `CreateStack(&core.Config{LinkEndpoint, TransportHandler}) (*stack.Stack, error)`。[pkg.go.dev tun2socks/v2/core](https://pkg.go.dev/github.com/xjasonlyu/tun2socks/v2/core)
++- `github.com/xjasonlyu/tun2socks/v2/core/adapter`: `TransportHandler` (`HandleTCP(TCPConn)`, `HandleUDP(UDPConn)`), `TCPConn.ID()` / `UDPConn.ID()` が返す `TransportEndpointID` の `RemoteAddress/RemotePort`＝アプリ側 local、`LocalAddress/LocalPort`＝宛先 remote。`UDPConn` は `net.PacketConn` で返信時 `uc.WriteTo(buf[:n], nil)`、`tcpip.Address.AsSlice()` → `netip.AddrFromSlice()`。[pkg.go.dev core/adapter](https://pkg.go.dev/github.com/xjasonlyu/tun2socks/v2/core/adapter)
++- Android `ConnectivityManager.getConnectionOwnerUid(int, InetSocketAddress, InetSocketAddress)`（API 29+、active `VpnService` なら非 root・追加権限不要）。[Android Docs](https://developer.android.com/reference/android/net/ConnectivityManager#getConnectionOwnerUid(int,%20java.net.InetSocketAddress,%20java.net.InetSocketAddress))
++- Android JNI `AttachCurrentThread` / `NewGlobalRef` および OpenJDK `_JAVASOFT_JNI_H_` との引数型差（`void**` vs `JNIEnv**`）。[Android JNI Tips](https://developer.android.com/training/articles/perf-jni)
++
++### 2-2. `go.mod` / `go.sum` について
++`bridge.go` は `gvisor.dev/gvisor/...` を直接 import せず、`core.CreateStack` の戻り値を最小インタフェース `stackCloser` で受け、`conn.ID()` の型推論＋Go 標準 `net/netip` のみを使用する設計にした。これにより **既存の `engine/bridge/go.mod` / `go.sum`（`tun2socks v2.7.0` 固定）を変更せずにビルド可能**。
++
++---
++
++## 3. Java 側連携リファレンス（`app.bandlimiter.TunEngine` & `LimiterVpnService`）
++
++既存パッケージ名 `app.bandlimiter.TunEngine` をそのまま維持し、v2 用 native メソッドを追加するだけで移行できる。
++
++### 3-1. `TunEngine.java` 拡張宣言（参考）
++
++```java
++package app.bandlimiter;
++
++public final class TunEngine {
++    static {
++        System.loadLibrary("tun2socks");
++        System.loadLibrary("tun2socksjni");
++    }
++
++    public static final int STAT_BYTES_DOWN = 0;
++    public static final int STAT_BYTES_UP = 1;
++    public static final int STAT_DROPPED_UDP = 2;
++    public static final int STAT_DNS_BYPASS = 3;
++    public static final int STAT_UID_HITS = 4;
++    public static final int STAT_UID_FALLBACKS = 5;
++
++    /** Callback interface invoked from Go once per new TCP/UDP flow. */
++    public interface UidResolver {
++        int resolveUid(int protocol, byte[] localIp, int localPort,
++                       byte[] remoteIp, int remotePort);
++    }
++
++    private TunEngine() {}
++
++    // --- Legacy v0.6/v0.7 API (unchanged) ---
++    public static native int nativeStart(int tunFd, String proxyUrl, int mtu, String logLevel);
++    public static native void nativeStop();
++    public static native String nativeVersion();
++
++    // --- v2 Direct Engine API ---
++    public static native boolean nativeSetUidResolver(Object resolver);
++    public static native int nativeStartDirect(int tunFd, int mtu, long defaultDownBps, long defaultUpBps);
++    public static native void nativeStopDirect();
++    public static native void nativeSetUidRate(int uid, long downBps, long upBps);
++    public static native void nativeSetDefaultRate(long downBps, long upBps);
++    public static native boolean nativeGetDirectStats(long[] outStats);
++}
++```
++
++### 3-2. `ConnectivityManager.getConnectionOwnerUid` 連携例（`LimiterVpnService` 側）
++
++```java
++// VPN 確立後に一度だけ UID -> レートを登録（<queries> で対象3パッケージ宣言済み）
++private void pushPerUidRates() {
++    long braveBps = RatePolicy.kbpsToBytesPerSec(Prefs.braveKbps(this));
++    long ytBps    = RatePolicy.kbpsToBytesPerSec(Prefs.youtubeKbps(this));
++    long xBps     = RatePolicy.kbpsToBytesPerSec(Prefs.xKbps(this));
++    long minBps   = Math.min(braveBps, Math.min(ytBps, xBps));
++
++    TunEngine.nativeSetDefaultRate(minBps, minBps);
++    registerPkgRate(RatePolicy.PKG_BRAVE, braveBps);
++    registerPkgRate(RatePolicy.PKG_YOUTUBE, ytBps);
++    registerPkgRate(RatePolicy.PKG_X, xBps);
++}
++
++private void registerPkgRate(String pkg, long bps) {
++    try {
++        int uid = getPackageManager().getPackageUid(pkg, 0);
++        TunEngine.nativeSetUidRate(uid, bps, bps);
++    } catch (PackageManager.NameNotFoundException ignored) {}
++}
++
++// Go からフロー開始時1回のみ呼ばれるリゾルバ（例外を投げないこと）
++private final TunEngine.UidResolver uidResolver = (proto, localIp, localPort, remoteIp, remotePort) -> {
++    try {
++        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
++        if (cm == null) return android.os.Process.INVALID_UID;
++        InetSocketAddress local = new InetSocketAddress(InetAddress.getByAddress(localIp), localPort);
++        InetSocketAddress remote = new InetSocketAddress(InetAddress.getByAddress(remoteIp), remotePort);
++        return cm.getConnectionOwnerUid(proto, local, remote);
++    } catch (Throwable t) {
++        return android.os.Process.INVALID_UID;
++    }
++};
++```
++
++**起動・停止シーケンス（`fdsan` 安全）**:
++1. `ParcelFileDescriptor pfd = builder.establish();`
++2. `TunEngine.nativeSetUidResolver(uidResolver);`
++3. `pushPerUidRates();`
++4. `int rc = TunEngine.nativeStartDirect(pfd.getFd(), 1500, minBps, minBps);`（`detachFd()` 不要。Go が `F_DUPFD_CLOEXEC` で複製するため `pfd` の所有権は Java に残る）
++5. `rc != 0` なら `pfd.close()` で即解放。成功時は `pfd` をフィールド保持し、停止時に `TunEngine.nativeStopDirect()` → `TunEngine.nativeSetUidResolver(null)` → `pfd.close()` の順に解放。
++
++---
++
++## 4. Muse Linux VM 再現ビルド＆検証手順
++
++前提：`ENGINE.md` §1・§5 と同一の固定環境（Go `1.26.3`、NDK `r27d`、`../src-tun2socks` = `xjasonlyu/tun2socks` `v2.7.0` commit `8dda19e`、JDK 17）。
++
++```bash
++# 0) 環境設定
++export PATH=$HOME/workspace/tools/go1.26.3/bin:$PATH
++export GOPATH=$HOME/workspace/tools/gopath GOCACHE=$HOME/workspace/tools/gocache
++export NDK=/path/to/android-ndk-r27d
++export JDK=$HOME/workspace/tools/jdk17
++mkdir -p engine/build
++
++# 1) Go 純粋ロジック単体テスト（cgo なしでも実行可能。-race は cgo 必須のため手順 2 で実施）
++cd engine/bridge
++CGO_ENABLED=0 go test -v ./...
++
++# 2) Go + cgo 全体テスト＆競合検出＆静的検査（../src-tun2socks 必須、jni_shim.c は //go:build ignore で自動除外）
++CGO_ENABLED=1 go vet ./...
++CGO_ENABLED=1 go test -v -race ./...
++
++# 3) Android/arm64 c-shared ライブラリビルド (libtun2socks.so + libtun2socks.h)
++CGO_ENABLED=1 GOOS=android GOARCH=arm64 \
++  CC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang \
++  go build -buildmode=c-shared -trimpath -ldflags "-w -s" \
++  -o ../build/libtun2socks.so .
++
++# 4) JNI シムビルド (libtun2socksjni.so、警告0確認)
++cd ../build
++$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang \
++  -shared -fPIC -Wall -Wextra \
++  -I$JDK/include -I$JDK/include/linux \
++  -o libtun2socksjni.so ../bridge/jni_shim.c -L. -ltun2socks
++
++# 5) 動的シンボル＆NEEDED確認
++$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm -D libtun2socks.so | grep -E 'Start|Stop|EngineVersion|FreeCString|RegisterUidResolver|SetUidRate|SetDefaultRate|GetDirectStats'
++$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm -D libtun2socksjni.so | grep -E 'JNI_OnLoad|Java_app_bandlimiter_TunEngine_'
++$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf -d libtun2socks.so libtun2socksjni.so | grep NEEDED
++sha256sum libtun2socks.so libtun2socksjni.so > SHA256SUMS.txt
++```
++
++---
++
++## 5. Pixel 9（Android 16/17）実機検証計画＆ロールバック手順
++
++### 実機検証チェックリスト（すべて未検証：Muse＋ユーザー実機テスト必須）
++1. **後方互換スモーク**: まず v0.7 Java のまま新 `.so` 2本だけ差し替えて起動 → `StartEngine` / `StopEngine` / `EngineVersion` が無エラーで動作することを確認。
++2. **Direct 起動＆`getConnectionOwnerUid` 応答率**: Direct モード有効化後、Brave / YouTube / X を同時利用し、`nativeGetDirectStats` で `uidHits > 0`、`uidFallbacks` 比率、および logcat に `SecurityException` / JNI 警告が出ないことを確認。
++3. **同時独立レート検証（per-UID の本命確認）**: YouTube 公式を 500kbps、X を 1000kbps に設定し、YouTube を PiP または画面分割／バックグラウンド再生しながら X を前面操作 → YouTube は 240p 以下を維持しつつ X は 1000kbps で快適に読み込めること。
++4. **QUIC / DNS / バッファ検証**: YouTube 公式（500kbps）で 10 分以上再生し、`dnsBypassPackets > 0`、240p 安定収束、バッファ切れ回数 0、過度な `droppedUdpPackets` 連発がないこと。
++5. **停止＆ANR ゼロ＆`fdsan` 検証**: VPN ON/OFF を 10 回連続トグル・Wi-Fi⇔モバイル切替・機内モード切替を行い、ANR・`fdsan` クラッシュ・FD リーク（`/proc/<pid>/fd` 増加）が無いこと。
++6. **24 時間電池計測**: `dumpsys batterystats` で CPU 時間が v0.6/v0.7 より低下し、10 分/日未満を満たすこと。
++
++### ロールバック手順
++- **ソフト切替**: `LimiterVpnService` 側に `USE_DIRECT_ENGINE` フラグを残しておけば、新 `.so` を同梱したまま 1 フラグ変更で即座に v0.7 の `StartEngine` + `SocksServer` 経路へ切り戻し可能。
++- **バイナリ切替**: 旧 `libtun2socks.so` + `libtun2socksjni.so`（`ENGINE.md §6` の SHA-256 固定版）に戻せば v0.7 APK と 100% 互換復帰。
+diff --git a/engine/bridge/bridge.go b/engine/bridge/bridge.go
+index 4983c0c..4beeaf5 100644
+--- a/engine/bridge/bridge.go
++++ b/engine/bridge/bridge.go
+@@ -1,68 +1,126 @@
+-// Command bridge is a c-shared wrapper around xjasonlyu/tun2socks v2.7.0's
+-// embeddable engine package, for in-process use from an Android VpnService app.
++// Command bridge is a c-shared wrapper around xjasonlyu/tun2socks v2.7.0
++// for in-process use from an Android VpnService app (BandLimiter).
++//
++// It preserves full ABI compatibility with v0.6/v0.7 (StartEngine / StopEngine /
++// EngineVersion) while adding the v2 Direct Engine API that eliminates the
++// loopback SOCKS5 hop and Java SocksServer completely:
++//
++//   - Direct mode builds the gVisor stack via fdbased.Open + core.CreateStack
++//     and a custom adapter.TransportHandler (zero engine.Start log.Fatalf risk).
++//   - Per-UID bandwidth shaping via a C/JNI callback invoked once per new TCP
++//     connection or UDP session using ConnectivityManager.getConnectionOwnerUid().
++//   - DNS (port 53) bypass, small outbound UDP ACK bypass (<=128B), TCP 4KB
++//     GCRA pacing, bounded UDP SO_RCVBUF + 400ms early drop, and non-hanging
++//     context-cancelled StopDirectEngine().
+ //
+ // Build (Android/arm64, API 26):
+ //
+ //	CGO_ENABLED=1 GOOS=android GOARCH=arm64 \
+ //	CC=<ndk>/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang \
+ //	go build -buildmode=c-shared -trimpath -ldflags "-w -s" \
+-//	  -o libtun2socks.so .
+-//
+-// Exported C ABI (see the generated libtun2socks.h):
+-//
+-//	int  StartEngine(int tunFd, const char* proxyUrl, int mtu, const char* logLevel);
+-//	void StopEngine(void);
+-//	const char* EngineVersion(void);
+-//
+-// StartEngine returns 0 when the engine was handed a valid configuration.
+-// NOTE: tun2socks' engine.Start() itself calls log.Fatalf on an internal
+-// start error (os.Exit inside the host process). The wrapper therefore
+-// validates every input BEFORE calling Start, so a bad fd / bad proxy URL
+-// can never reach the fatal path. Callers must still guarantee:
+-//   - StartEngine is called at most once until StopEngine returns.
+-//   - tunFd stays open for the whole session (the engine closes it on Stop).
++//	  -o ../build/libtun2socks.so .
+ package main
+ 
+ /*
+ #include <stdlib.h>
+-#include <fcntl.h>
+-#include <unistd.h>
+-
+-// fcntl is variadic and cannot be called from cgo directly; wrap it.
+-static int is_valid_fd(int fd) { return fcntl(fd, F_GETFD) != -1; }
++#include "uid_callback.h"
+ */
+ import "C"
+ 
+ import (
++	"context"
+ 	"fmt"
++	"io"
++	"net"
++	"net/netip"
+ 	"net/url"
++	"runtime"
++	"strconv"
+ 	"sync"
++	"sync/atomic"
++	"time"
+ 	"unsafe"
+ 
++	"github.com/xjasonlyu/tun2socks/v2/core"
++	"github.com/xjasonlyu/tun2socks/v2/core/adapter"
++	"github.com/xjasonlyu/tun2socks/v2/core/device"
++	"github.com/xjasonlyu/tun2socks/v2/core/device/fdbased"
++	_ "github.com/xjasonlyu/tun2socks/v2/dns" // register DNS processors for legacy mode
+ 	"github.com/xjasonlyu/tun2socks/v2/engine"
+-	_ "github.com/xjasonlyu/tun2socks/v2/dns" // register DNS processors, as main.go does
+ )
+ 
++const (
++	engineVersionString = "tun2socks v2.7.0 + bandlimiter-v2 (xjasonlyu, commit 8dda19e)"
++	stopWaitTimeout     = 2 * time.Second
++)
++
++type stackCloser interface {
++	Close()
++	Wait()
++}
++
+ var (
+-	mu      sync.Mutex
+-	running bool
++	mu sync.Mutex
++
++	// Legacy SOCKS5 mode state (v0.6/v0.7 backward compatible).
++	legacyRunning bool
++
++	// v2 Direct engine state.
++	directRunning bool
++	directDev     device.Device
++	directStack   stackCloser
++	directHdl     *directHandler
++
++	// Shared per-UID rate table (self-synchronized via its own RWMutex/atomics)
++	// so SetUidRate/SetDefaultRate/GetDirectStats never contend on lifecycle mu.
++	globalRates = NewUidRateTable(0, 0, nil)
++)
++
++var (
++	tcpBufPool = sync.Pool{
++		New: func() any {
++			b := make([]byte, TcpPacingChunkBytes)
++			return &b
++		},
++	}
++	udpBufPool = sync.Pool{
++		New: func() any {
++			b := make([]byte, 65535)
++			return &b
++		},
++	}
+ )
+ 
++// ---------- Legacy v0.6 / v0.7 Exports (Backward Compatible) ----------
++
+ //export StartEngine
+ func StartEngine(tunFd C.int, proxyURL *C.char, mtu C.int, logLevel *C.char) C.int {
+ 	mu.Lock()
+ 	defer mu.Unlock()
+-	if running {
+-		return -1 // already running; call StopEngine first
++	if legacyRunning || directRunning {
++		return -1 // already running; stop first
+ 	}
+-	// --- validate everything before touching engine.Start (see header note) ---
+-	if tunFd < 0 || C.is_valid_fd(tunFd) == 0 {
++	if tunFd < 0 || C.bl_is_valid_fd(tunFd) == 0 {
+ 		return -2 // invalid tun fd
+ 	}
++	if proxyURL == nil {
++		return -3
++	}
+ 	proxy := C.GoString(proxyURL)
+ 	u, err := url.Parse(proxy)
+ 	if err != nil || u.Scheme != "socks5" || u.Host == "" {
+-		return -3 // proxy must look like socks5://127.0.0.1:1080
++		return -3 // proxy must look like socks5://[user:pass@]127.0.0.1:1080
++	}
++	host, portStr, err := net.SplitHostPort(u.Host)
++	if err != nil || host == "" {
++		return -3
++	}
++	portNum, err := strconv.Atoi(portStr)
++	if err != nil || portNum < 1 || portNum > 65535 {
++		return -3
++	}
++	if logLevel == nil {
++		return -4
+ 	}
+ 	level := C.GoString(logLevel)
+ 	switch level {
+@@ -85,7 +143,7 @@ func StartEngine(tunFd C.int, proxyURL *C.char, mtu C.int, logLevel *C.char) C.i
+ 		LogLevel: level,
+ 	})
+ 	engine.Start()
+-	running = true
++	legacyRunning = true
+ 	return 0
+ }
+ 
+@@ -93,18 +151,616 @@ func StartEngine(tunFd C.int, proxyURL *C.char, mtu C.int, logLevel *C.char) C.i
+ func StopEngine() {
+ 	mu.Lock()
+ 	defer mu.Unlock()
+-	if !running {
++	if !legacyRunning {
+ 		return
+ 	}
+ 	engine.Stop() // also closes the tun fd (fdbased.FD.Close)
+-	running = false
++	legacyRunning = false
+ }
+ 
+ //export EngineVersion
+ func EngineVersion() *C.char {
+-	return C.CString("tun2socks v2.7.0 (xjasonlyu, commit 8dda19e)")
++	return C.CString(engineVersionString)
+ }
+ 
+-func main() {} // required for buildmode=c-shared
++//export FreeCString
++func FreeCString(s *C.char) {
++	if s != nil {
++		C.free(unsafe.Pointer(s))
++	}
++}
++
++// ---------- v2 Direct Engine Exports ----------
++
++//export RegisterUidResolver
++func RegisterUidResolver(fn unsafe.Pointer) {
++	C.bl_set_uid_resolver_ptr(fn)
++}
++
++// StartDirectEngine starts the direct-dial gVisor data plane without any
++// loopback SOCKS5 hop or engine.Start() log.Fatalf path.
++//
++// FD ownership: tunFd is duplicated via F_DUPFD_CLOEXEC so the caller retains
++// ownership of its ParcelFileDescriptor (no detachFd() required, preventing
++// Android fdsan double-close and startup-failure FD leaks).
++//
++// Return codes:
++//
++//	 0: started
++//	-1: already running
++//	-2: invalid tunFd or dup failed
++//	-5: mtu out of range [576..9000]
++//	-6: fdbased.Open failed
++//	-7: core.CreateStack failed
++//
++//export StartDirectEngine
++func StartDirectEngine(tunFd C.int, mtu C.int, defaultDownBps C.longlong, defaultUpBps C.longlong) C.int {
++	mu.Lock()
++	defer mu.Unlock()
++
++	if legacyRunning || directRunning {
++		return -1
++	}
++	if tunFd < 0 || C.bl_is_valid_fd(tunFd) == 0 {
++		return -2
++	}
++	m := int(mtu)
++	if m == 0 {
++		m = 1500
++	}
++	if m < 576 || m > 9000 {
++		return -5
++	}
++
++	dupFd := int(C.bl_dup_fd_cloexec(tunFd))
++	if dupFd < 0 {
++		return -2
++	}
++
++	dev, err := fdbased.Open(strconv.Itoa(dupFd), uint32(m), 0)
++	if err != nil {
++		C.bl_close_fd(C.int(dupFd))
++		return -6
++	}
++
++	globalRates.SetDefaultRate(int64(defaultDownBps), int64(defaultUpBps))
++	globalRates.ResetStats()
++
++	handler := newDirectHandler(globalRates)
++	stk, err := core.CreateStack(&core.Config{
++		LinkEndpoint:     dev,
++		TransportHandler: handler,
++	})
++	if err != nil {
++		handler.stop()
++		_ = dev.Close() // closes dupFd
++		return -7
++	}
++
++	directDev = dev
++	directStack = stk
++	directHdl = handler
++	directRunning = true
++	return 0
++}
++
++//export StopDirectEngine
++func StopDirectEngine() {
++	mu.Lock()
++	defer mu.Unlock()
++	if !directRunning {
++		return
++	}
++	dev := directDev
++	stk := directStack
++	hdl := directHdl
++	directDev = nil
++	directStack = nil
++	directHdl = nil
++	directRunning = false
++
++	// Hold lifecycle mu across teardown (bounded by stopWaitTimeout) so a
++	// concurrent StartDirectEngine/StartEngine cannot overlap with teardown.
++	// 1. Cancel all pacing waits & close every active upstream/gVisor socket.
++	if hdl != nil {
++		hdl.stop()
++	}
++	// 2. Signal gVisor stack stop BEFORE closing the TUN fd to avoid FD-reuse
++	// races with the fdbased read dispatcher.
++	if stk != nil {
++		stk.Close()
++	}
++	// 3. Close our duplicated TUN fd so any pending I/O unblocks cleanly.
++	if dev != nil {
++		_ = dev.Close()
++	}
++
++	done := make(chan struct{})
++	go func() {
++		if stk != nil {
++			stk.Wait()
++		}
++		if hdl != nil {
++			hdl.wait()
++		}
++		close(done)
++	}()
++
++	timer := time.NewTimer(stopWaitTimeout)
++	defer timer.Stop()
++	select {
++	case <-done:
++	case <-timer.C:
++	}
++}
++
++//export SetUidRate
++func SetUidRate(uid C.int, downBps C.longlong, upBps C.longlong) {
++	globalRates.SetUidRate(int32(uid), int64(downBps), int64(upBps))
++}
++
++//export SetDefaultRate
++func SetDefaultRate(downBps C.longlong, upBps C.longlong) {
++	globalRates.SetDefaultRate(int64(downBps), int64(upBps))
++}
++
++//export GetDirectStats
++func GetDirectStats(out6 *C.longlong) {
++	if out6 == nil {
++		return
++	}
++	snap := globalRates.SnapshotStats()
++	dst := unsafe.Slice(out6, 6)
++	dst[0] = C.longlong(snap.BytesDown)
++	dst[1] = C.longlong(snap.BytesUp)
++	dst[2] = C.longlong(snap.DroppedUdpPackets)
++	dst[3] = C.longlong(snap.DnsBypassPackets)
++	dst[4] = C.longlong(snap.UidHits)
++	dst[5] = C.longlong(snap.UidFallbacks)
++}
++
++// ---------- Direct TransportHandler Implementation ----------
++
++type activeConnSet struct {
++	mu     sync.Mutex
++	closed bool
++	items  map[io.Closer]struct{}
++}
++
++func newActiveConnSet() *activeConnSet {
++	return &activeConnSet{items: make(map[io.Closer]struct{})}
++}
++
++func (s *activeConnSet) Add(c io.Closer) bool {
++	s.mu.Lock()
++	if s.closed {
++		s.mu.Unlock()
++		_ = c.Close()
++		return false
++	}
++	s.items[c] = struct{}{}
++	s.mu.Unlock()
++	return true
++}
++
++func (s *activeConnSet) Remove(c io.Closer) {
++	s.mu.Lock()
++	delete(s.items, c)
++	s.mu.Unlock()
++}
++
++func (s *activeConnSet) CloseAll() {
++	s.mu.Lock()
++	if s.closed {
++		s.mu.Unlock()
++		return
++	}
++	s.closed = true
++	toClose := make([]io.Closer, 0, len(s.items))
++	for c := range s.items {
++		toClose = append(toClose, c)
++	}
++	clear(s.items)
++	s.mu.Unlock()
+ 
+-var _ = unsafe.Pointer(nil)
++	for _, c := range toClose {
++		_ = c.Close()
++	}
++}
++
++type directHandler struct {
++	ctx    context.Context
++	cancel context.CancelFunc
++	rates  *UidRateTable
++	conns  *activeConnSet
++	tcpSem chan struct{}
++	udpSem chan struct{}
++
++	mu      sync.Mutex
++	stopped bool
++	wg      sync.WaitGroup
++}
++
++var _ adapter.TransportHandler = (*directHandler)(nil)
++
++func newDirectHandler(rates *UidRateTable) *directHandler {
++	ctx, cancel := context.WithCancel(context.Background())
++	return &directHandler{
++		ctx:    ctx,
++		cancel: cancel,
++		rates:  rates,
++		conns:  newActiveConnSet(),
++		tcpSem: make(chan struct{}, MaxConcurrentTCP),
++		udpSem: make(chan struct{}, MaxConcurrentUDP),
++	}
++}
++
++func (h *directHandler) tryBegin() bool {
++	h.mu.Lock()
++	defer h.mu.Unlock()
++	if h.stopped {
++		return false
++	}
++	h.wg.Add(1)
++	return true
++}
++
++func (h *directHandler) stop() {
++	h.mu.Lock()
++	h.stopped = true
++	h.mu.Unlock()
++	h.cancel()
++	h.conns.CloseAll()
++}
++
++func (h *directHandler) wait() {
++	h.wg.Wait()
++}
++
++func (h *directHandler) HandleTCP(conn adapter.TCPConn) {
++	if !h.tryBegin() {
++		_ = conn.Close()
++		return
++	}
++	go func() {
++		defer h.wg.Done()
++		h.serveTCP(conn)
++	}()
++}
++
++func (h *directHandler) HandleUDP(uc adapter.UDPConn) {
++	if !h.tryBegin() {
++		_ = uc.Close()
++		return
++	}
++	go func() {
++		defer h.wg.Done()
++		h.serveUDP(uc)
++	}()
++}
++
++func resolveUidViaCallback(proto int, localAddr netip.Addr, localPort uint16, remoteAddr netip.Addr, remotePort uint16) int32 {
++	lBytes := localAddr.Unmap().AsSlice()
++	rBytes := remoteAddr.Unmap().AsSlice()
++	if (len(lBytes) != 4 && len(lBytes) != 16) || (len(rBytes) != 4 && len(rBytes) != 16) {
++		return InvalidUid
++	}
++	runtime.LockOSThread()
++	defer runtime.UnlockOSThread()
++
++	uid := C.bl_invoke_uid_resolver(
++		C.int(proto),
++		(*C.uchar)(unsafe.Pointer(&lBytes[0])), C.int(len(lBytes)), C.int(localPort),
++		(*C.uchar)(unsafe.Pointer(&rBytes[0])), C.int(len(rBytes)), C.int(remotePort),
++	)
++	return int32(uid)
++}
++
++func closeWrite(c any) {
++	if cw, ok := c.(interface{ CloseWrite() error }); ok {
++		_ = cw.CloseWrite()
++	}
++}
++
++func (h *directHandler) serveTCP(origin adapter.TCPConn) {
++	select {
++	case h.tcpSem <- struct{}{}:
++		defer func() { <-h.tcpSem }()
++	default:
++		_ = origin.Close()
++		return
++	}
++
++	if !h.conns.Add(origin) {
++		return
++	}
++	defer func() {
++		h.conns.Remove(origin)
++		_ = origin.Close()
++	}()
++
++	id := origin.ID()
++	srcAddr, ok1 := netip.AddrFromSlice(id.RemoteAddress.AsSlice())
++	dstAddr, ok2 := netip.AddrFromSlice(id.LocalAddress.AsSlice())
++	if !ok1 || !ok2 {
++		return
++	}
++	srcPort := id.RemotePort
++	dstPort := id.LocalPort
++	isDns := IsDnsPort(srcPort, dstPort)
++
++	var pair *UidPacerPair
++	if !isDns {
++		uid := resolveUidViaCallback(ProtoTCP, srcAddr, srcPort, dstAddr, dstPort)
++		pair, _ = h.rates.ResolvePair(uid)
++	}
++
++	// BandLimiter's own UID is excluded from VPN allowedApplications (SPEC §3.5),
++	// so upstream dials go direct over the underlying network without protect().
++	dialer := &net.Dialer{
++		Timeout:   TcpDialTimeout,
++		KeepAlive: 30 * time.Second,
++	}
++	upstream, err := dialer.DialContext(h.ctx, "tcp", netip.AddrPortFrom(dstAddr.Unmap(), dstPort).String())
++	if err != nil {
++		return
++	}
++	if !h.conns.Add(upstream) {
++		return
++	}
++	defer func() {
++		h.conns.Remove(upstream)
++		_ = upstream.Close()
++	}()
++
++	if tc, ok := upstream.(*net.TCPConn); ok {
++		_ = tc.SetNoDelay(true)
++	}
++
++	var downPacer, upPacer *TokenPacer
++	if pair != nil {
++		downPacer = pair.Down
++		upPacer = pair.Up
++	}
++
++	sessCtx, sessCancel := context.WithCancel(h.ctx)
++	defer sessCancel()
++
++	var upPeerEOF atomic.Bool
++	var downPeerEOF atomic.Bool
++
++	var pumpWG sync.WaitGroup
++	pumpWG.Add(1)
++	go func() {
++		defer pumpWG.Done()
++		cleanEOF := h.pumpTCP(sessCtx, origin, upstream, upPacer, false, isDns, &upPeerEOF, &downPeerEOF)
++		if cleanEOF {
++			downPeerEOF.Store(true)
++			closeWrite(upstream)
++			_ = upstream.SetReadDeadline(time.Now().Add(TcpHalfCloseDrainTimeout))
++		} else {
++			sessCancel()
++			_ = origin.Close()
++			_ = upstream.Close()
++		}
++	}()
++
++	cleanEOF := h.pumpTCP(sessCtx, upstream, origin, downPacer, true, isDns, &downPeerEOF, &upPeerEOF)
++	if cleanEOF {
++		upPeerEOF.Store(true)
++		closeWrite(origin)
++		_ = origin.SetReadDeadline(time.Now().Add(TcpHalfCloseDrainTimeout))
++	} else {
++		sessCancel()
++		_ = origin.Close()
++		_ = upstream.Close()
++	}
++	pumpWG.Wait()
++}
++
++func (h *directHandler) pumpTCP(
++	ctx context.Context,
++	src, dst net.Conn,
++	pacer *TokenPacer,
++	isDown bool,
++	isDns bool,
++	myPeerEOF *atomic.Bool,
++	otherPeerEOF *atomic.Bool,
++) bool {
++	bufPtr := tcpBufPool.Get().(*[]byte)
++	buf := *bufPtr
++	defer tcpBufPool.Put(bufPtr)
++
++	for {
++		if ctx.Err() != nil {
++			return false
++		}
++		readTimeout := TcpIdleTimeout
++		if myPeerEOF.Load() {
++			readTimeout = TcpHalfCloseDrainTimeout
++		}
++		_ = src.SetReadDeadline(time.Now().Add(readTimeout))
++		n, err := src.Read(buf)
++		if n > 0 {
++			if !isDns && pacer != nil {
++				if acqErr := pacer.Acquire(ctx, n); acqErr != nil {
++					return false
++				}
++			}
++			_ = dst.SetWriteDeadline(time.Now().Add(TcpIdleTimeout))
++			if _, werr := dst.Write(buf[:n]); werr != nil {
++				return false
++			}
++			// Keep the reverse direction alive during long unidirectional transfers
++			// (e.g. >180s downloads where the client sends no application-layer uploads).
++			if !otherPeerEOF.Load() {
++				_ = dst.SetReadDeadline(time.Now().Add(TcpIdleTimeout))
++			}
++			if isDown {
++				h.rates.BytesDown.Add(int64(n))
++			} else {
++				h.rates.BytesUp.Add(int64(n))
++			}
++		}
++		if err != nil {
++			return err == io.EOF
++		}
++	}
++}
++
++func (h *directHandler) serveUDP(uc adapter.UDPConn) {
++	select {
++	case h.udpSem <- struct{}{}:
++		defer func() { <-h.udpSem }()
++	default:
++		_ = uc.Close()
++		return
++	}
++
++	if !h.conns.Add(uc) {
++		return
++	}
++	defer func() {
++		h.conns.Remove(uc)
++		_ = uc.Close()
++	}()
++
++	id := uc.ID()
++	srcAddr, ok1 := netip.AddrFromSlice(id.RemoteAddress.AsSlice())
++	dstAddr, ok2 := netip.AddrFromSlice(id.LocalAddress.AsSlice())
++	if !ok1 || !ok2 {
++		return
++	}
++	srcPort := id.RemotePort
++	dstPort := id.LocalPort
++	dstNorm := dstAddr.Unmap()
++	dstAP := netip.AddrPortFrom(dstNorm, dstPort)
++	isDns := IsDnsPort(srcPort, dstPort)
++
++	var pair *UidPacerPair
++	if !isDns {
++		uid := resolveUidViaCallback(ProtoUDP, srcAddr, srcPort, dstAddr, dstPort)
++		pair, _ = h.rates.ResolvePair(uid)
++	}
++
++	udpNet := "udp4"
++	if dstNorm.Is6() {
++		udpNet = "udp6"
++	}
++	upstream, err := net.ListenUDP(udpNet, nil)
++	if err != nil {
++		return
++	}
++	// Limit kernel UDP receive buffer to bound standing queue delay (bufferbloat)
++	// under QUIC/BBR throttling. Best-effort; ignore error if kernel clamps it.
++	_ = upstream.SetReadBuffer(UdpRcvBufBytes)
++
++	if !h.conns.Add(upstream) {
++		return
++	}
++	defer func() {
++		h.conns.Remove(upstream)
++		_ = upstream.Close()
++	}()
++
++	sessCtx, sessCancel := context.WithCancel(h.ctx)
++	defer sessCancel()
++
++	var wg sync.WaitGroup
++	wg.Add(2)
++
++	// Upstream: app (gVisor) -> destination server
++	go func() {
++		defer wg.Done()
++		defer func() {
++			sessCancel()
++			_ = upstream.Close()
++		}()
++		bufPtr := udpBufPool.Get().(*[]byte)
++		buf := *bufPtr
++		defer udpBufPool.Put(bufPtr)
++
++		for {
++			if sessCtx.Err() != nil {
++				return
++			}
++			_ = uc.SetReadDeadline(time.Now().Add(UdpIdleTimeout))
++			n, _, err := uc.ReadFrom(buf)
++			if err != nil {
++				return
++			}
++			if n <= 0 {
++				continue
++			}
++			if isDns {
++				h.rates.DnsBypassPackets.Add(1)
++			} else if pair != nil && !ShouldBypassUpUdp(srcPort, dstPort, n) {
++				if acqErr := pair.Up.Acquire(sessCtx, n); acqErr != nil {
++					return
++				}
++			}
++			if _, werr := upstream.WriteToUDPAddrPort(buf[:n], dstAP); werr != nil {
++				return
++			}
++			h.rates.BytesUp.Add(int64(n))
++			_ = upstream.SetReadDeadline(time.Now().Add(UdpIdleTimeout))
++		}
++	}()
++
++	// Downstream: destination server -> app (gVisor)
++	go func() {
++		defer wg.Done()
++		defer func() {
++			sessCancel()
++			_ = uc.Close()
++		}()
++		bufPtr := udpBufPool.Get().(*[]byte)
++		buf := *bufPtr
++		defer udpBufPool.Put(bufPtr)
++
++		for {
++			if sessCtx.Err() != nil {
++				return
++			}
++			_ = upstream.SetReadDeadline(time.Now().Add(UdpIdleTimeout))
++			n, fromAP, err := upstream.ReadFromUDPAddrPort(buf)
++			if err != nil {
++				if ne, ok := err.(net.Error); ok && ne.Timeout() {
++					return
++				}
++				if err == io.EOF {
++					return
++				}
++				return
++			}
++			if n <= 0 {
++				continue
++			}
++			// Symmetric-NAT filter matching tun2socks tunnel/udp.go.
++			if fromAP.Addr().Unmap() != dstNorm || fromAP.Port() != dstPort {
++				continue
++			}
++			if ShouldBypassDownUdp(srcPort, dstPort) {
++				h.rates.DnsBypassPackets.Add(1)
++			} else if pair != nil {
++				ok, acqErr := pair.Down.TryAcquireWithMaxWait(sessCtx, n, UdpDownMaxWait)
++				if acqErr != nil {
++					return
++				}
++				if !ok {
++					h.rates.DroppedUdpPackets.Add(1)
++					continue
++				}
++			}
++			if _, werr := uc.WriteTo(buf[:n], nil); werr != nil {
++				return
++			}
++			h.rates.BytesDown.Add(int64(n))
++			_ = uc.SetReadDeadline(time.Now().Add(UdpIdleTimeout))
++		}
++	}()
++
++	wg.Wait()
++}
++
++func main() {} // required for buildmode=c-shared
+diff --git a/engine/bridge/jni_shim.c b/engine/bridge/jni_shim.c
+index 6d18862..27f3105 100644
+--- a/engine/bridge/jni_shim.c
++++ b/engine/bridge/jni_shim.c
+@@ -1,39 +1,214 @@
+-// Minimal JNI shim: forwards Java calls to the Go c-shared exports in
+-// libtun2socks.so. Build (Android/arm64, API 26):
++//go:build ignore
++
++// JNI shim: forwards Java calls from app.bandlimiter.TunEngine to the Go
++// c-shared exports in libtun2socks.so, and bridges Go -> Java UID resolution
++// callbacks (ConnectivityManager.getConnectionOwnerUid).
+ //
+-//   aarch64-linux-android26-clang -shared -fPIC \
+-//     -I<jdk>/include -I<jdk>/include/linux \
+-//     -o libtun2socksjni.so jni_shim.c -L. -ltun2socks
++// Build (Android/arm64, API 26):
+ //
+-// Java side (class app.bandlimiter.TunEngine):
++//   aarch64-linux-android26-clang -shared -fPIC -Wall -Wextra \
++//     -I<jdk>/include -I<jdk>/include/linux \
++//     -o libtun2socksjni.so ../bridge/jni_shim.c -L. -ltun2socks
+ //
+-//   static { System.loadLibrary("tun2socks"); System.loadLibrary("tun2socksjni"); }
+-//   private static native int nativeStart(int tunFd, String proxyUrl, int mtu, String logLevel);
+-//   private static native void nativeStop();
+-//   private static native String nativeVersion();
++// Note: The top-line "//go:build ignore" prevents cmd/go from compiling this
++// file into libtun2socks.so or during host "go test ./...".
+ #include <jni.h>
++#include <pthread.h>
++#include <stddef.h>
+ #include <stdlib.h>
+ 
++/* Legacy v0.6/v0.7 exports from libtun2socks.so */
+ extern int StartEngine(int tunFd, char *proxyURL, int mtu, char *logLevel);
+ extern void StopEngine(void);
+ extern char *EngineVersion(void);
++extern void FreeCString(char *s);
++
++/* v2 Direct engine exports from libtun2socks.so */
++extern void RegisterUidResolver(void *fn);
++extern int StartDirectEngine(int tunFd, int mtu, long long defaultDownBps, long long defaultUpBps);
++extern void StopDirectEngine(void);
++extern void SetUidRate(int uid, long long downBps, long long upBps);
++extern void SetDefaultRate(long long downBps, long long upBps);
++extern void GetDirectStats(long long *out6);
++
++static JavaVM *g_jvm = NULL;
++static pthread_mutex_t g_jni_mu = PTHREAD_MUTEX_INITIALIZER;
++static jobject g_resolver_obj = NULL;
++static jmethodID g_resolve_mid = NULL;
++
++static pthread_once_t g_key_once = PTHREAD_ONCE_INIT;
++static pthread_key_t g_detach_key;
++static int g_key_ready = 0;
++
++static void detach_thread_destructor(void *val) {
++    if (val != NULL) {
++        pthread_mutex_lock(&g_jni_mu);
++        JavaVM *vm = g_jvm;
++        pthread_mutex_unlock(&g_jni_mu);
++        if (vm != NULL) {
++            (*vm)->DetachCurrentThread(vm);
++        }
++    }
++}
++
++static void init_detach_key(void) {
++    if (pthread_key_create(&g_detach_key, detach_thread_destructor) == 0) {
++        g_key_ready = 1;
++    }
++}
++
++JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
++    (void)reserved;
++    pthread_mutex_lock(&g_jni_mu);
++    g_jvm = vm;
++    pthread_mutex_unlock(&g_jni_mu);
++    pthread_once(&g_key_once, init_detach_key);
++    return JNI_VERSION_1_6;
++}
++
++static int bl_resolve_uid(
++    int protocol,
++    const unsigned char *local_ip, int local_ip_len, int local_port,
++    const unsigned char *remote_ip, int remote_ip_len, int remote_port) {
++    if (local_ip == NULL || remote_ip == NULL) {
++        return -1;
++    }
++    if ((local_ip_len != 4 && local_ip_len != 16) ||
++        (remote_ip_len != 4 && remote_ip_len != 16)) {
++        return -1;
++    }
++
++    pthread_mutex_lock(&g_jni_mu);
++    JavaVM *vm = g_jvm;
++    pthread_mutex_unlock(&g_jni_mu);
++    if (vm == NULL) {
++        return -1;
++    }
++
++    JNIEnv *env = NULL;
++    int detach_after = 0;
++    jint env_rc = (*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6);
++    if (env_rc == JNI_EDETACHED) {
++#ifdef _JAVASOFT_JNI_H_
++        void *attached_env = NULL;
++        jint attach_rc = (*vm)->AttachCurrentThreadAsDaemon(vm, &attached_env, NULL);
++        env = (JNIEnv *)attached_env;
++#else
++        jint attach_rc = (*vm)->AttachCurrentThreadAsDaemon(vm, &env, NULL);
++#endif
++        if (attach_rc != JNI_OK || env == NULL) {
++            return -1;
++        }
++        /* Keep Go worker OS threads attached as daemons until thread exit via TLS
++         * destructor; fall back to immediate detach if TLS registration fails. */
++        if (!g_key_ready || pthread_setspecific(g_detach_key, (void *)1) != 0) {
++            detach_after = 1;
++        }
++    } else if (env_rc != JNI_OK || env == NULL) {
++        return -1;
++    }
++
++    jobject local_resolver = NULL;
++    jmethodID mid = NULL;
++    pthread_mutex_lock(&g_jni_mu);
++    if (g_resolver_obj != NULL && g_resolve_mid != NULL) {
++        local_resolver = (*env)->NewLocalRef(env, g_resolver_obj);
++        mid = g_resolve_mid;
++    }
++    pthread_mutex_unlock(&g_jni_mu);
++
++    if (local_resolver == NULL || mid == NULL) {
++        if (local_resolver != NULL) {
++            (*env)->DeleteLocalRef(env, local_resolver);
++        }
++        if (detach_after) {
++            (*vm)->DetachCurrentThread(vm);
++        }
++        return -1;
++    }
++
++    int uid = -1;
++    jbyteArray local_arr = (*env)->NewByteArray(env, (jsize)local_ip_len);
++    jbyteArray remote_arr = NULL;
++    if (local_arr == NULL || (*env)->ExceptionCheck(env)) {
++        if ((*env)->ExceptionCheck(env)) {
++            (*env)->ExceptionClear(env);
++        }
++    } else {
++        remote_arr = (*env)->NewByteArray(env, (jsize)remote_ip_len);
++        if (remote_arr == NULL || (*env)->ExceptionCheck(env)) {
++            if ((*env)->ExceptionCheck(env)) {
++                (*env)->ExceptionClear(env);
++            }
++        } else {
++            (*env)->SetByteArrayRegion(env, local_arr, 0, (jsize)local_ip_len, (const jbyte *)local_ip);
++            if ((*env)->ExceptionCheck(env)) {
++                (*env)->ExceptionClear(env);
++            } else {
++                (*env)->SetByteArrayRegion(env, remote_arr, 0, (jsize)remote_ip_len, (const jbyte *)remote_ip);
++                if ((*env)->ExceptionCheck(env)) {
++                    (*env)->ExceptionClear(env);
++                } else {
++                    jint res = (*env)->CallIntMethod(
++                        env, local_resolver, mid,
++                        (jint)protocol, local_arr, (jint)local_port, remote_arr, (jint)remote_port);
++                    if ((*env)->ExceptionCheck(env)) {
++                        (*env)->ExceptionClear(env);
++                        uid = -1;
++                    } else {
++                        uid = (int)res;
++                    }
++                }
++            }
++        }
++    }
++
++    if (local_arr != NULL) {
++        (*env)->DeleteLocalRef(env, local_arr);
++    }
++    if (remote_arr != NULL) {
++        (*env)->DeleteLocalRef(env, remote_arr);
++    }
++    (*env)->DeleteLocalRef(env, local_resolver);
++
++    if (detach_after) {
++        (*vm)->DetachCurrentThread(vm);
++    }
++    return uid;
++}
++
++/* ---------- Legacy v0.6 / v0.7 JNI Exports ---------- */
+ 
+ JNIEXPORT jint JNICALL
+ Java_app_bandlimiter_TunEngine_nativeStart(JNIEnv *env, jclass clazz,
+                                            jint tunFd, jstring proxyUrl,
+                                            jint mtu, jstring logLevel) {
++    (void)clazz;
++    if (proxyUrl == NULL) {
++        return (jint)-3;
++    }
++    if (logLevel == NULL) {
++        return (jint)-4;
++    }
+     const char *proxy = (*env)->GetStringUTFChars(env, proxyUrl, NULL);
++    if (proxy == NULL) {
++        return (jint)-8; /* OOM */
++    }
+     const char *level = (*env)->GetStringUTFChars(env, logLevel, NULL);
++    if (level == NULL) {
++        (*env)->ReleaseStringUTFChars(env, proxyUrl, proxy);
++        return (jint)-8; /* OOM */
++    }
+     int rc = StartEngine((int)tunFd, (char *)proxy, (int)mtu, (char *)level);
+     (*env)->ReleaseStringUTFChars(env, proxyUrl, proxy);
+     (*env)->ReleaseStringUTFChars(env, logLevel, level);
+-    (void)clazz;
+     return (jint)rc;
+ }
+ 
+ JNIEXPORT void JNICALL
+ Java_app_bandlimiter_TunEngine_nativeStop(JNIEnv *env, jclass clazz) {
+-    (void)env; (void)clazz;
++    (void)env;
++    (void)clazz;
+     StopEngine();
+ }
+ 
+@@ -41,7 +216,143 @@ JNIEXPORT jstring JNICALL
+ Java_app_bandlimiter_TunEngine_nativeVersion(JNIEnv *env, jclass clazz) {
+     (void)clazz;
+     char *v = EngineVersion();
++    if (v == NULL) {
++        return NULL;
++    }
+     jstring out = (*env)->NewStringUTF(env, v);
+-    free(v); // EngineVersion returns a C.CString (malloc'd)
++    FreeCString(v);
+     return out;
+ }
++
++/* ---------- v2 Direct Engine JNI Exports ---------- */
++
++JNIEXPORT jboolean JNICALL
++Java_app_bandlimiter_TunEngine_nativeSetUidResolver(JNIEnv *env, jclass clazz,
++                                                    jobject resolver) {
++    (void)clazz;
++    JavaVM *vm = NULL;
++    if ((*env)->GetJavaVM(env, &vm) == JNI_OK && vm != NULL) {
++        pthread_mutex_lock(&g_jni_mu);
++        if (g_jvm == NULL) {
++            g_jvm = vm;
++        }
++        pthread_mutex_unlock(&g_jni_mu);
++        pthread_once(&g_key_once, init_detach_key);
++    }
++
++    jobject new_global = NULL;
++    jmethodID new_mid = NULL;
++
++    if (resolver != NULL) {
++        jclass cls = (*env)->GetObjectClass(env, resolver);
++        if (cls == NULL || (*env)->ExceptionCheck(env)) {
++            if ((*env)->ExceptionCheck(env)) {
++                (*env)->ExceptionClear(env);
++            }
++            if (cls != NULL) {
++                (*env)->DeleteLocalRef(env, cls);
++            }
++            return JNI_FALSE;
++        }
++        new_mid = (*env)->GetMethodID(env, cls, "resolveUid", "(I[BI[BI)I");
++        (*env)->DeleteLocalRef(env, cls);
++        if (new_mid == NULL || (*env)->ExceptionCheck(env)) {
++            if ((*env)->ExceptionCheck(env)) {
++                (*env)->ExceptionClear(env);
++            }
++            return JNI_FALSE;
++        }
++        new_global = (*env)->NewGlobalRef(env, resolver);
++        if (new_global == NULL || (*env)->ExceptionCheck(env)) {
++            if ((*env)->ExceptionCheck(env)) {
++                (*env)->ExceptionClear(env);
++            }
++            if (new_global != NULL) {
++                (*env)->DeleteGlobalRef(env, new_global);
++            }
++            return JNI_FALSE;
++        }
++    }
++
++    /* Update g_resolver_obj and RegisterUidResolver atomically under g_jni_mu
++     * to prevent concurrent callers from inverting the two states.
++     * Deadlock-free: bl_invoke_uid_resolver releases g_resolver_mu before invoking
++     * bl_resolve_uid, so lock order is strictly g_jni_mu -> g_resolver_mu. */
++    jobject old_global = NULL;
++    pthread_mutex_lock(&g_jni_mu);
++    old_global = g_resolver_obj;
++    g_resolver_obj = new_global;
++    g_resolve_mid = new_mid;
++    RegisterUidResolver(new_global != NULL ? (void *)bl_resolve_uid : NULL);
++    pthread_mutex_unlock(&g_jni_mu);
++
++    if (old_global != NULL) {
++        (*env)->DeleteGlobalRef(env, old_global);
++    }
++    return JNI_TRUE;
++}
++
++JNIEXPORT jint JNICALL
++Java_app_bandlimiter_TunEngine_nativeStartDirect(JNIEnv *env, jclass clazz,
++                                                 jint tunFd, jint mtu,
++                                                 jlong defaultDownBps,
++                                                 jlong defaultUpBps) {
++    (void)env;
++    (void)clazz;
++    int rc = StartDirectEngine((int)tunFd, (int)mtu,
++                               (long long)defaultDownBps,
++                               (long long)defaultUpBps);
++    return (jint)rc;
++}
++
++JNIEXPORT void JNICALL
++Java_app_bandlimiter_TunEngine_nativeStopDirect(JNIEnv *env, jclass clazz) {
++    (void)env;
++    (void)clazz;
++    StopDirectEngine();
++}
++
++JNIEXPORT void JNICALL
++Java_app_bandlimiter_TunEngine_nativeSetUidRate(JNIEnv *env, jclass clazz,
++                                                jint uid,
++                                                jlong downBps,
++                                                jlong upBps) {
++    (void)env;
++    (void)clazz;
++    SetUidRate((int)uid, (long long)downBps, (long long)upBps);
++}
++
++JNIEXPORT void JNICALL
++Java_app_bandlimiter_TunEngine_nativeSetDefaultRate(JNIEnv *env, jclass clazz,
++                                                    jlong downBps,
++                                                    jlong upBps) {
++    (void)env;
++    (void)clazz;
++    SetDefaultRate((long long)downBps, (long long)upBps);
++}
++
++JNIEXPORT jboolean JNICALL
++Java_app_bandlimiter_TunEngine_nativeGetDirectStats(JNIEnv *env, jclass clazz,
++                                                    jlongArray outStats) {
++    (void)clazz;
++    if (outStats == NULL) {
++        return JNI_FALSE;
++    }
++    jsize len = (*env)->GetArrayLength(env, outStats);
++    if (len < 6) {
++        return JNI_FALSE;
++    }
++    long long raw[6] = {0, 0, 0, 0, 0, 0};
++    GetDirectStats(raw);
++
++    jlong tmp[6];
++    for (int i = 0; i < 6; i++) {
++        tmp[i] = (jlong)raw[i];
++    }
++    (*env)->SetLongArrayRegion(env, outStats, 0, 6, tmp);
++    if ((*env)->ExceptionCheck(env)) {
++        (*env)->ExceptionClear(env);
++        return JNI_FALSE;
++    }
++    return JNI_TRUE;
++}
+diff --git a/engine/bridge/limiter.go b/engine/bridge/limiter.go
+new file mode 100644
+index 0000000..728a84e
+--- /dev/null
++++ b/engine/bridge/limiter.go
+@@ -0,0 +1,424 @@
++package main
++
++import (
++	"context"
++	"math"
++	"sync"
++	"sync/atomic"
++	"time"
++)
++
++const (
++	// DefaultBurstSeconds is the burst duration for the GCRA token pacer.
++	// 0.5s allows TLS/QUIC handshakes and control metadata while avoiding
++	// overly large bursts that fool YouTube ABR into probing higher tiers.
++	DefaultBurstSeconds = 0.5
++
++	// MinBurstBytes guarantees enough burst headroom even at low bitrates.
++	MinBurstBytes int64 = 16384
++
++	// DnsPort is always bypassed from bandwidth shaping so name resolution
++	// never stalls behind saturated media downloads.
++	DnsPort uint16 = 53
++
++	// UdpSmallAckBypassMaxBytes bypasses small outbound UDP packets (e.g. QUIC ACKs)
++	// from upload pacing so BBR RTT/ACK estimation is not distorted.
++	UdpSmallAckBypassMaxBytes = 128
++
++	// InvalidUid matches android.os.Process.INVALID_UID (-1).
++	InvalidUid int32 = -1
++
++	// Transport protocol numbers matching Linux / android.system.OsConstants.
++	ProtoTCP = 6
++	ProtoUDP = 17
++
++	// Data-plane tuning parameters for smooth 500kbps YouTube/QUIC convergence.
++	TcpPacingChunkBytes      = 4096
++	UdpDownMaxWait           = 400 * time.Millisecond
++	UdpIdleTimeout           = 60 * time.Second
++	TcpIdleTimeout           = 180 * time.Second
++	TcpHalfCloseDrainTimeout = 5 * time.Second
++	TcpDialTimeout           = 15 * time.Second
++	UdpRcvBufBytes      = 24576
++	MaxConcurrentTCP    = 128
++	MaxConcurrentUDP    = 128
++)
++
++// Clock abstracts time for deterministic unit testing of TokenPacer.
++type Clock interface {
++	Now() time.Time
++	Sleep(ctx context.Context, d time.Duration) error
++}
++
++type realClock struct{}
++
++func (realClock) Now() time.Time {
++	return time.Now()
++}
++
++func (realClock) Sleep(ctx context.Context, d time.Duration) error {
++	if d <= 0 {
++		return ctx.Err()
++	}
++	timer := time.NewTimer(d)
++	defer func() {
++		if !timer.Stop() {
++			select {
++			case <-timer.C:
++			default:
++			}
++		}
++	}()
++	select {
++	case <-ctx.Done():
++		return ctx.Err()
++	case <-timer.C:
++		return nil
++	}
++}
++
++func defaultClock(c Clock) Clock {
++	if c != nil {
++		return c
++	}
++	return realClock{}
++}
++
++func computeBurstBytes(rateBps int64) int64 {
++	if rateBps <= 0 {
++		return 0
++	}
++	b := int64(float64(rateBps) * DefaultBurstSeconds)
++	if b < MinBurstBytes {
++		return MinBurstBytes
++	}
++	return b
++}
++
++func durationForBytes(bytes int64, rateBps int64) time.Duration {
++	if bytes <= 0 || rateBps <= 0 {
++		return 0
++	}
++	ns := math.Ceil((float64(bytes) / float64(rateBps)) * float64(time.Second))
++	if ns < 1 {
++		return time.Nanosecond
++	}
++	if ns >= 9e18 {
++		return time.Duration(math.MaxInt64)
++	}
++	return time.Duration(ns)
++}
++
++// TokenPacer is a reservation-based GCRA (Generic Cell Rate Algorithm) FIFO pacer.
++// Goroutines hold the mutex only to reserve their transmission timestamp and sleep
++// outside the lock, avoiding thundering herds and large-chunk starvation.
++type TokenPacer struct {
++	mu         sync.Mutex
++	clock      Clock
++	rateBps    int64
++	burstBytes int64
++	nextFree   time.Time
++}
++
++// NewTokenPacer creates a TokenPacer with bytesPerSec (<= 0 means unlimited).
++func NewTokenPacer(bytesPerSec int64, clock Clock) *TokenPacer {
++	p := &TokenPacer{clock: defaultClock(clock)}
++	p.SetRate(bytesPerSec)
++	return p
++}
++
++// RateBps returns the currently configured rate in bytes/sec (0 means unlimited).
++func (p *TokenPacer) RateBps() int64 {
++	p.mu.Lock()
++	defer p.mu.Unlock()
++	return p.rateBps
++}
++
++// BurstBytes returns the current burst capacity in bytes.
++func (p *TokenPacer) BurstBytes() int64 {
++	p.mu.Lock()
++	defer p.mu.Unlock()
++	return p.burstBytes
++}
++
++// SetRate dynamically updates the rate in bytes/sec while smoothly preserving
++// existing burst credit or bounded scheduled backlog across rate changes.
++func (p *TokenPacer) SetRate(bytesPerSec int64) {
++	p.mu.Lock()
++	defer p.mu.Unlock()
++
++	if bytesPerSec <= 0 {
++		p.rateBps = 0
++		p.burstBytes = 0
++		p.nextFree = time.Time{}
++		return
++	}
++
++	newBurst := computeBurstBytes(bytesPerSec)
++	if p.rateBps > 0 && !p.nextFree.IsZero() {
++		now := p.clock.Now()
++		oldBurstDur := durationForBytes(p.burstBytes, p.rateBps)
++		remainingDur := now.Sub(p.nextFree) // >0: credit, <0: scheduled backlog
++		if remainingDur > oldBurstDur {
++			remainingDur = oldBurstDur
++		}
++		creditBytes := remainingDur.Seconds() * float64(p.rateBps)
++		if creditBytes > float64(newBurst) {
++			creditBytes = float64(newBurst)
++		}
++		// Bound carried-over backlog when dropping to a much lower rate.
++		maxBacklogBytes := -2.0 * float64(newBurst)
++		if creditBytes < maxBacklogBytes {
++			creditBytes = maxBacklogBytes
++		}
++		newOffsetNs := (creditBytes / float64(bytesPerSec)) * float64(time.Second)
++		p.nextFree = now.Add(-time.Duration(newOffsetNs))
++	} else {
++		p.nextFree = time.Time{}
++	}
++
++	p.rateBps = bytesPerSec
++	p.burstBytes = newBurst
++}
++
++// Acquire reserves bandwidth for n bytes and waits until the reserved slot
++// arrives or ctx is cancelled.
++func (p *TokenPacer) Acquire(ctx context.Context, n int) error {
++	if err := ctx.Err(); err != nil {
++		return err
++	}
++	if n <= 0 {
++		return nil
++	}
++
++	p.mu.Lock()
++	if p.rateBps <= 0 {
++		p.mu.Unlock()
++		return nil
++	}
++	now := p.clock.Now()
++	burstDur := durationForBytes(p.burstBytes, p.rateBps)
++	minTAT := now.Add(-burstDur)
++	if p.nextFree.IsZero() || p.nextFree.Before(minTAT) {
++		p.nextFree = minTAT
++	}
++	cost := durationForBytes(int64(n), p.rateBps)
++	newTAT := p.nextFree.Add(cost)
++	p.nextFree = newTAT
++	wait := newTAT.Sub(now)
++	p.mu.Unlock()
++
++	if wait <= 0 {
++		return nil
++	}
++	return p.clock.Sleep(ctx, wait)
++}
++
++// TryAcquireWithMaxWait attempts to reserve bandwidth for n bytes only if the
++// required wait is <= maxWait. When wait > maxWait, it returns (false, nil)
++// without advancing the pacer state so dropped UDP packets never pollute queue budget.
++func (p *TokenPacer) TryAcquireWithMaxWait(ctx context.Context, n int, maxWait time.Duration) (bool, error) {
++	if err := ctx.Err(); err != nil {
++		return false, err
++	}
++	if n <= 0 {
++		return true, nil
++	}
++	if maxWait < 0 {
++		maxWait = 0
++	}
++
++	p.mu.Lock()
++	if p.rateBps <= 0 {
++		p.mu.Unlock()
++		return true, nil
++	}
++	now := p.clock.Now()
++	burstDur := durationForBytes(p.burstBytes, p.rateBps)
++	minTAT := now.Add(-burstDur)
++	base := p.nextFree
++	if base.IsZero() || base.Before(minTAT) {
++		base = minTAT
++	}
++	cost := durationForBytes(int64(n), p.rateBps)
++	newTAT := base.Add(cost)
++	wait := newTAT.Sub(now)
++	if wait > maxWait {
++		p.mu.Unlock()
++		return false, nil
++	}
++	p.nextFree = newTAT
++	p.mu.Unlock()
++
++	if wait <= 0 {
++		return true, nil
++	}
++	if err := p.clock.Sleep(ctx, wait); err != nil {
++		return false, err
++	}
++	return true, nil
++}
++
++// UidPacerPair holds independent download and upload pacers for one UID (or default).
++type UidPacerPair struct {
++	Down *TokenPacer
++	Up   *TokenPacer
++}
++
++// DirectStatsSnapshot is a point-in-time copy of all engine atomic counters.
++type DirectStatsSnapshot struct {
++	BytesDown         int64
++	BytesUp           int64
++	DroppedUdpPackets int64
++	DnsBypassPackets  int64
++	UidHits           int64
++	UidFallbacks      int64
++}
++
++// UidRateTable manages per-UID TokenPacer pairs, safe default fallback, and
++// lock-free atomic traffic/attribution statistics.
++type UidRateTable struct {
++	mu          sync.RWMutex
++	clock       Clock
++	defaultPair *UidPacerPair
++	byUid       map[int32]*UidPacerPair
++
++	BytesDown         atomic.Int64
++	BytesUp           atomic.Int64
++	DroppedUdpPackets atomic.Int64
++	DnsBypassPackets  atomic.Int64
++	UidHits           atomic.Int64
++	UidFallbacks      atomic.Int64
++}
++
++// NewUidRateTable creates a thread-safe per-UID pacer table with default rates.
++func NewUidRateTable(defaultDownBps, defaultUpBps int64, clock Clock) *UidRateTable {
++	c := defaultClock(clock)
++	return &UidRateTable{
++		clock: c,
++		defaultPair: &UidPacerPair{
++			Down: NewTokenPacer(defaultDownBps, c),
++			Up:   NewTokenPacer(defaultUpBps, c),
++		},
++		byUid: make(map[int32]*UidPacerPair),
++	}
++}
++
++// SetDefaultRate updates the fallback pacer used for unregistered or INVALID_UID flows.
++func (t *UidRateTable) SetDefaultRate(downBps, upBps int64) {
++	t.mu.RLock()
++	pair := t.defaultPair
++	t.mu.RUnlock()
++	pair.Down.SetRate(downBps)
++	pair.Up.SetRate(upBps)
++}
++
++// SetUidRate configures or updates an independent pacer pair for uid.
++// If uid < 0, the call is ignored. If both downBps < 0 and upBps < 0, the UID
++// override is removed so it falls back to the default pacer.
++func (t *UidRateTable) SetUidRate(uid int32, downBps, upBps int64) {
++	if uid < 0 {
++		return
++	}
++	if downBps < 0 && upBps < 0 {
++		t.RemoveUidRate(uid)
++		return
++	}
++	if downBps < 0 {
++		downBps = 0
++	}
++	if upBps < 0 {
++		upBps = 0
++	}
++
++	t.mu.Lock()
++	pair, exists := t.byUid[uid]
++	if !exists {
++		pair = &UidPacerPair{
++			Down: NewTokenPacer(downBps, t.clock),
++			Up:   NewTokenPacer(upBps, t.clock),
++		}
++		t.byUid[uid] = pair
++		t.mu.Unlock()
++		return
++	}
++	t.mu.Unlock()
++
++	pair.Down.SetRate(downBps)
++	pair.Up.SetRate(upBps)
++}
++
++// RemoveUidRate deletes a UID-specific entry so future flows fall back to default.
++func (t *UidRateTable) RemoveUidRate(uid int32) {
++	if uid < 0 {
++		return
++	}
++	t.mu.Lock()
++	delete(t.byUid, uid)
++	t.mu.Unlock()
++}
++
++// ResolvePair returns the pacer pair for uid, falling back safely to defaultPair
++// when uid == InvalidUid or no UID-specific rule exists.
++func (t *UidRateTable) ResolvePair(uid int32) (*UidPacerPair, bool) {
++	t.mu.RLock()
++	if uid >= 0 {
++		if pair, ok := t.byUid[uid]; ok {
++			t.mu.RUnlock()
++			t.UidHits.Add(1)
++			return pair, true
++		}
++	}
++	def := t.defaultPair
++	t.mu.RUnlock()
++	t.UidFallbacks.Add(1)
++	return def, false
++}
++
++// DefaultPair returns the fallback pacer pair without mutating UID counters.
++func (t *UidRateTable) DefaultPair() *UidPacerPair {
++	t.mu.RLock()
++	defer t.mu.RUnlock()
++	return t.defaultPair
++}
++
++// ResetStats clears all atomic statistics counters (used on engine restart).
++func (t *UidRateTable) ResetStats() {
++	t.BytesDown.Store(0)
++	t.BytesUp.Store(0)
++	t.DroppedUdpPackets.Store(0)
++	t.DnsBypassPackets.Store(0)
++	t.UidHits.Store(0)
++	t.UidFallbacks.Store(0)
++}
++
++// SnapshotStats returns an atomic point-in-time snapshot of all counters.
++func (t *UidRateTable) SnapshotStats() DirectStatsSnapshot {
++	return DirectStatsSnapshot{
++		BytesDown:         t.BytesDown.Load(),
++		BytesUp:           t.BytesUp.Load(),
++		DroppedUdpPackets: t.DroppedUdpPackets.Load(),
++		DnsBypassPackets:  t.DnsBypassPackets.Load(),
++		UidHits:           t.UidHits.Load(),
++		UidFallbacks:      t.UidFallbacks.Load(),
++	}
++}
++
++// IsDnsPort returns true when either endpoint port is DNS (53).
++func IsDnsPort(srcPort, dstPort uint16) bool {
++	return srcPort == DnsPort || dstPort == DnsPort
++}
++
++// ShouldBypassUpUdp returns true for DNS or small outbound UDP packets (<=128B,
++// such as QUIC ACK / control frames) so upload pacing does not inflate QUIC RTT.
++func ShouldBypassUpUdp(srcPort, dstPort uint16, payloadLen int) bool {
++	if IsDnsPort(srcPort, dstPort) {
++		return true
++	}
++	return payloadLen > 0 && payloadLen <= UdpSmallAckBypassMaxBytes
++}
++
++// ShouldBypassDownUdp returns true only for DNS responses/queries on port 53.
++func ShouldBypassDownUdp(srcPort, dstPort uint16) bool {
++	return IsDnsPort(srcPort, dstPort)
++}
+diff --git a/engine/bridge/limiter_test.go b/engine/bridge/limiter_test.go
+new file mode 100644
+index 0000000..aee83ec
+--- /dev/null
++++ b/engine/bridge/limiter_test.go
+@@ -0,0 +1,439 @@
++package main
++
++import (
++	"context"
++	"errors"
++	"math"
++	"sync"
++	"sync/atomic"
++	"testing"
++	"time"
++)
++
++// fakeClock provides deterministic virtual time for unit testing TokenPacer.
++type fakeClock struct {
++	mu         sync.Mutex
++	now        time.Time
++	totalSlept time.Duration
++	sleepCalls int
++}
++
++func newFakeClock() *fakeClock {
++	return &fakeClock{now: time.Unix(1_700_000_000, 0)}
++}
++
++func (f *fakeClock) Now() time.Time {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	return f.now
++}
++
++func (f *fakeClock) Advance(d time.Duration) {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	f.now = f.now.Add(d)
++}
++
++func (f *fakeClock) Sleep(ctx context.Context, d time.Duration) error {
++	if err := ctx.Err(); err != nil {
++		return err
++	}
++	f.mu.Lock()
++	f.now = f.now.Add(d)
++	f.totalSlept += d
++	f.sleepCalls++
++	f.mu.Unlock()
++	return ctx.Err()
++}
++
++func (f *fakeClock) TotalSlept() time.Duration {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	return f.totalSlept
++}
++
++func (f *fakeClock) SleepCalls() int {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	return f.sleepCalls
++}
++
++func TestTokenPacerBurstSizes(t *testing.T) {
++	clk := newFakeClock()
++
++	cases := []struct {
++		name      string
++		rateBps   int64
++		wantBurst int64
++	}{
++		{"unlimited", 0, 0},
++		{"negative_unlimited", -100, 0},
++		{"low_rate_hits_floor_16KB", 12500, MinBurstBytes}, // 100 kbps -> 0.5s=6250B -> floor 16384B
++		{"300kbps_uses_0_5s", 37500, 18750},                // 300 kbps -> 18750B
++		{"500kbps_uses_0_5s", 62500, 31250},                // 500 kbps -> 31250B
++		{"1000kbps_uses_0_5s", 125000, 62500},              // 1000 kbps -> 62500B
++	}
++
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			p := NewTokenPacer(tc.rateBps, clk)
++			if got := p.BurstBytes(); got != tc.wantBurst {
++				t.Fatalf("BurstBytes() = %d, want %d", got, tc.wantBurst)
++			}
++		})
++	}
++}
++
++func TestTokenPacerBurstAndSteadyRate(t *testing.T) {
++	clk := newFakeClock()
++	const rateBps = 62500 // 500 kbps
++	p := NewTokenPacer(rateBps, clk)
++	ctx := context.Background()
++
++	// Initial burst of 31250 bytes should pass immediately with zero sleep.
++	for i := 0; i < 7; i++ {
++		if err := p.Acquire(ctx, 4096); err != nil {
++			t.Fatalf("burst chunk %d failed: %v", i, err)
++		}
++	}
++	if clk.SleepCalls() != 0 {
++		t.Fatalf("expected 0 sleep calls within initial burst (28672B <= 31250B), got %d", clk.SleepCalls())
++	}
++
++	// Drain remaining burst and measure 100 steady-state 4096B chunks.
++	if err := p.Acquire(ctx, 4096); err != nil {
++		t.Fatalf("transition chunk failed: %v", err)
++	}
++	start := clk.Now()
++	const chunks = 100
++	const chunkSize = 4096
++	for i := 0; i < chunks; i++ {
++		if err := p.Acquire(ctx, chunkSize); err != nil {
++			t.Fatalf("steady chunk %d failed: %v", i, err)
++		}
++	}
++	elapsed := clk.Now().Sub(start)
++	actualBps := float64(chunks*chunkSize) / elapsed.Seconds()
++	relErr := math.Abs(actualBps-float64(rateBps)) / float64(rateBps)
++	if relErr > 0.01 {
++		t.Fatalf("steady rate = %.1f B/s, want %d B/s (relErr=%.4f)", actualBps, rateBps, relErr)
++	}
++}
++
++func TestTokenPacerUnlimited(t *testing.T) {
++	clk := newFakeClock()
++	p := NewTokenPacer(0, clk)
++	for i := 0; i < 50; i++ {
++		if err := p.Acquire(context.Background(), 65536); err != nil {
++			t.Fatalf("Acquire failed: %v", err)
++		}
++	}
++	if clk.TotalSlept() != 0 {
++		t.Fatalf("unlimited pacer slept %v, want 0", clk.TotalSlept())
++	}
++}
++
++func TestTokenPacerDynamicSetRateSmooth(t *testing.T) {
++	clk := newFakeClock()
++	p := NewTokenPacer(125000, clk) // 1000 kbps, burst 62500B
++	ctx := context.Background()
++
++	// Consume half the burst (31250B) -> 31250B credit remains.
++	if err := p.Acquire(ctx, 31250); err != nil {
++		t.Fatalf("initial acquire failed: %v", err)
++	}
++	if clk.TotalSlept() != 0 {
++		t.Fatalf("expected zero sleep inside burst, got %v", clk.TotalSlept())
++	}
++
++	// Lower rate to 500 kbps (62500 B/s, burst 31250B). Remaining credit (~31250B)
++	// should stay available without being wiped out.
++	p.SetRate(62500)
++	if err := p.Acquire(ctx, 16384); err != nil {
++		t.Fatalf("acquire after rate drop failed: %v", err)
++	}
++	if clk.TotalSlept() != 0 {
++		t.Fatalf("expected preserved credit after SetRate, slept %v", clk.TotalSlept())
++	}
++
++	// Toggle unlimited and back to 300 kbps.
++	p.SetRate(0)
++	if err := p.Acquire(ctx, 100000); err != nil {
++		t.Fatalf("unlimited acquire failed: %v", err)
++	}
++	p.SetRate(37500) // 300 kbps -> burst 18750B
++	if p.RateBps() != 37500 || p.BurstBytes() != 18750 {
++		t.Fatalf("unexpected rate=%d burst=%d after re-enable", p.RateBps(), p.BurstBytes())
++	}
++}
++
++func TestTokenPacerTryAcquireWithMaxWaitEarlyDrop(t *testing.T) {
++	clk := newFakeClock()
++	p := NewTokenPacer(62500, clk) // 500 kbps, burst 31250B
++	ctx := context.Background()
++
++	// Exhaust initial burst.
++	ok, err := p.TryAcquireWithMaxWait(ctx, 31250, 400*time.Millisecond)
++	if err != nil || !ok {
++		t.Fatalf("burst TryAcquire = (%v, %v), want (true, nil)", ok, err)
++	}
++
++	// Advance reservation by 300ms (18750B) without advancing clock to simulate queued backlog.
++	// We do this via a custom non-advancing check: reserve 18750B on another goroutine?
++	// Even simpler: request a single 30000B chunk (480ms > 400ms maxWait).
++	ok, err = p.TryAcquireWithMaxWait(ctx, 30000, 400*time.Millisecond)
++	if err != nil || ok {
++		t.Fatalf("oversized TryAcquire = (%v, %v), want (false, nil)", ok, err)
++	}
++	if clk.SleepCalls() != 0 {
++		t.Fatalf("dropped TryAcquire must not sleep, got %d sleeps", clk.SleepCalls())
++	}
++
++	// Because the dropped request must NOT pollute nextFree, a subsequent 1200B packet
++	// (~19.2ms <= 400ms) must immediately succeed with only ~19.2ms sleep.
++	ok, err = p.TryAcquireWithMaxWait(ctx, 1200, 400*time.Millisecond)
++	if err != nil || !ok {
++		t.Fatalf("follow-up TryAcquire = (%v, %v), want (true, nil)", ok, err)
++	}
++	if got := clk.TotalSlept(); got < 18*time.Millisecond || got > 22*time.Millisecond {
++		t.Fatalf("follow-up slept %v, want ~19.2ms (proving dropped packet did not pollute TAT)", got)
++	}
++}
++
++func TestTokenPacerContextCancelImmediate(t *testing.T) {
++	p := NewTokenPacer(10000, nil) // real clock, 10 KB/s (burst 16384B)
++	ctx, cancel := context.WithCancel(context.Background())
++
++	// Exhaust burst first.
++	if err := p.Acquire(ctx, 16384); err != nil {
++		t.Fatalf("burst acquire failed: %v", err)
++	}
++
++	// Queue a 1-second wait and cancel after 25ms.
++	go func() {
++		time.Sleep(25 * time.Millisecond)
++		cancel()
++	}()
++
++	start := time.Now()
++	err := p.Acquire(ctx, 10000)
++	elapsed := time.Since(start)
++	if !errors.Is(err, context.Canceled) {
++		t.Fatalf("Acquire err = %v, want context.Canceled", err)
++	}
++	if elapsed > 250*time.Millisecond {
++		t.Fatalf("cancel took %v, expected immediate return (<250ms)", elapsed)
++	}
++}
++
++func TestTokenPacerConcurrentFairnessNoStarvation(t *testing.T) {
++	// 400 KB/s (burst 200 KB) with 437,760 B total (~0.6s of real concurrent pacing waits)
++	// verifies FIFO fairness between 4096B (TCP) and 1200B (UDP) goroutines under -race.
++	p := NewTokenPacer(400_000, nil)
++	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
++	defer cancel()
++
++	var tcpBytes atomic.Int64
++	var udpBytes atomic.Int64
++	var wg sync.WaitGroup
++
++	for i := 0; i < 4; i++ {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			for j := 0; j < 15; j++ {
++				if err := p.Acquire(ctx, TcpPacingChunkBytes); err != nil {
++					return
++				}
++				tcpBytes.Add(TcpPacingChunkBytes)
++			}
++		}()
++	}
++
++	for i := 0; i < 4; i++ {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			for j := 0; j < 40; j++ {
++				if err := p.Acquire(ctx, 1200); err != nil {
++					return
++				}
++				udpBytes.Add(1200)
++			}
++		}()
++	}
++
++	wg.Wait()
++	if tcpBytes.Load() != 4*15*TcpPacingChunkBytes {
++		t.Fatalf("TCP goroutines starved: got %d bytes, want %d", tcpBytes.Load(), 4*15*TcpPacingChunkBytes)
++	}
++	if udpBytes.Load() != 4*40*1200 {
++		t.Fatalf("UDP goroutines incomplete: got %d bytes, want %d", udpBytes.Load(), 4*40*1200)
++	}
++}
++
++func TestUidRateTablePerUidAndFallback(t *testing.T) {
++	clk := newFakeClock()
++	table := NewUidRateTable(62500, 62500, clk) // default 500 kbps
++
++	const (
++		uidBrave   int32 = 10438
++		uidYouTube int32 = 10500
++		uidX       int32 = 10282
++		uidUnknown int32 = 10999
++	)
++
++	table.SetUidRate(uidBrave, 62500, 62500)   // 500 kbps
++	table.SetUidRate(uidYouTube, 37500, 37500) // 300 kbps
++	table.SetUidRate(uidX, 125000, 125000)     // 1000 kbps
++
++	bravePair, ok := table.ResolvePair(uidBrave)
++	if !ok || bravePair.Down.RateBps() != 62500 {
++		t.Fatalf("Brave resolve failed: ok=%v rate=%d", ok, bravePair.Down.RateBps())
++	}
++	ytPair, ok := table.ResolvePair(uidYouTube)
++	if !ok || ytPair.Down.RateBps() != 37500 {
++		t.Fatalf("YouTube resolve failed: ok=%v rate=%d", ok, ytPair.Down.RateBps())
++	}
++	xPair, ok := table.ResolvePair(uidX)
++	if !ok || xPair.Down.RateBps() != 125000 {
++		t.Fatalf("X resolve failed: ok=%v rate=%d", ok, xPair.Down.RateBps())
++	}
++
++	// Verify independence: exhausting YouTube burst must NOT throttle X.
++	if err := ytPair.Down.Acquire(context.Background(), 18750); err != nil {
++		t.Fatalf("YouTube burst failed: %v", err)
++	}
++	if err := xPair.Down.Acquire(context.Background(), 32768); err != nil {
++		t.Fatalf("X burst failed: %v", err)
++	}
++	if clk.TotalSlept() != 0 {
++		t.Fatalf("X was affected by YouTube burst drain: slept %v", clk.TotalSlept())
++	}
++
++	// Verify INVALID_UID and unknown UID fall back safely to defaultPair.
++	fbInvalid, ok := table.ResolvePair(InvalidUid)
++	if ok || fbInvalid != table.DefaultPair() {
++		t.Fatalf("INVALID_UID should use defaultPair: ok=%v", ok)
++	}
++	fbUnknown, ok := table.ResolvePair(uidUnknown)
++	if ok || fbUnknown != table.DefaultPair() {
++		t.Fatalf("unknown UID should use defaultPair: ok=%v", ok)
++	}
++
++	// In-place update preserves pointer identity and updates rate.
++	table.SetUidRate(uidYouTube, 100000, 100000)
++	ytPair2, ok := table.ResolvePair(uidYouTube)
++	if !ok || ytPair2 != ytPair || ytPair2.Down.RateBps() != 100000 {
++		t.Fatalf("in-place SetUidRate mismatch: ok=%v same=%v rate=%d", ok, ytPair2 == ytPair, ytPair2.Down.RateBps())
++	}
++
++	// Negative sentinel (-1, -1) removes UID entry back to default.
++	table.SetUidRate(uidYouTube, -1, -1)
++	ytAfterRemove, ok := table.ResolvePair(uidYouTube)
++	if ok || ytAfterRemove != table.DefaultPair() {
++		t.Fatalf("removed UID should fall back to default: ok=%v", ok)
++	}
++
++	// SetDefaultRate updates default fallback immediately.
++	table.SetDefaultRate(37500, 37500)
++	if got := table.DefaultPair().Down.RateBps(); got != 37500 {
++		t.Fatalf("DefaultPair rate = %d, want 37500", got)
++	}
++
++	snap := table.SnapshotStats()
++	if snap.UidHits != 4 || snap.UidFallbacks != 3 {
++		t.Fatalf("stats mismatch: hits=%d fallbacks=%d, want 4/3", snap.UidHits, snap.UidFallbacks)
++	}
++}
++
++func TestUidRateTableConcurrentAccess(t *testing.T) {
++	table := NewUidRateTable(62500, 62500, newFakeClock())
++	var wg sync.WaitGroup
++
++	for w := 0; w < 4; w++ {
++		wg.Add(1)
++		go func(id int) {
++			defer wg.Done()
++			for i := 0; i < 200; i++ {
++				uid := int32(10000 + (i % 10))
++				table.SetUidRate(uid, int64(37500+i*100), int64(37500+i*100))
++				if i%7 == 0 {
++					table.SetDefaultRate(int64(50000+id*1000), int64(50000+id*1000))
++				}
++				if i%11 == 0 {
++					table.RemoveUidRate(uid)
++				}
++			}
++		}(w)
++	}
++
++	for r := 0; r < 8; r++ {
++		wg.Add(1)
++		go func() {
++			defer wg.Done()
++			for i := 0; i < 400; i++ {
++				uid := int32(10000 + (i % 12))
++				pair, _ := table.ResolvePair(uid)
++				if pair == nil || pair.Down == nil || pair.Up == nil {
++					t.Errorf("nil pacer pair for uid %d", uid)
++					return
++				}
++				_ = pair.Down.RateBps()
++			}
++		}()
++	}
++
++	wg.Wait()
++}
++
++func TestDnsAndSmallUdpAckBypassPolicies(t *testing.T) {
++	if !IsDnsPort(53, 51234) || !IsDnsPort(51234, 53) {
++		t.Fatalf("port 53 must be detected as DNS in either direction")
++	}
++	if IsDnsPort(443, 51234) {
++		t.Fatalf("QUIC 443 must not be detected as DNS")
++	}
++
++	if !ShouldBypassUpUdp(51234, 53, 600) {
++		t.Fatalf("DNS upload must bypass regardless of length")
++	}
++	if !ShouldBypassUpUdp(51234, 443, 64) || !ShouldBypassUpUdp(51234, 443, 128) {
++		t.Fatalf("small QUIC ACK upload (<=128B) must bypass")
++	}
++	if ShouldBypassUpUdp(51234, 443, 129) || ShouldBypassUpUdp(51234, 443, 1200) {
++		t.Fatalf("normal QUIC upload (>128B) must be paced")
++	}
++	if ShouldBypassUpUdp(51234, 443, 0) {
++		t.Fatalf("zero-length payload should not match small ACK bypass")
++	}
++
++	if !ShouldBypassDownUdp(53, 51234) || !ShouldBypassDownUdp(51234, 53) {
++		t.Fatalf("DNS download must bypass")
++	}
++	if ShouldBypassDownUdp(443, 51234) {
++		t.Fatalf("non-DNS download must NOT bypass")
++	}
++}
++
++func TestDirectStatsResetAndSnapshot(t *testing.T) {
++	table := NewUidRateTable(62500, 62500, newFakeClock())
++	table.BytesDown.Add(1024)
++	table.BytesUp.Add(256)
++	table.DroppedUdpPackets.Add(3)
++	table.DnsBypassPackets.Add(7)
++	table.UidHits.Add(11)
++	table.UidFallbacks.Add(2)
++
++	snap := table.SnapshotStats()
++	if snap.BytesDown != 1024 || snap.BytesUp != 256 || snap.DroppedUdpPackets != 3 ||
++		snap.DnsBypassPackets != 7 || snap.UidHits != 11 || snap.UidFallbacks != 2 {
++		t.Fatalf("unexpected snapshot: %+v", snap)
++	}
++
++	table.ResetStats()
++	snap2 := table.SnapshotStats()
++	if snap2 != (DirectStatsSnapshot{}) {
++		t.Fatalf("expected zeroed snapshot after ResetStats, got %+v", snap2)
++	}
++}
+diff --git a/engine/bridge/uid_callback.c b/engine/bridge/uid_callback.c
+new file mode 100644
+index 0000000..d6ce5a5
+--- /dev/null
++++ b/engine/bridge/uid_callback.c
+@@ -0,0 +1,50 @@
++#include "uid_callback.h"
++
++#include <fcntl.h>
++#include <pthread.h>
++#include <stddef.h>
++#include <unistd.h>
++
++static pthread_mutex_t g_resolver_mu = PTHREAD_MUTEX_INITIALIZER;
++static bl_uid_resolver_fn g_uid_resolver = NULL;
++
++int bl_is_valid_fd(int fd) {
++    if (fd < 0) {
++        return 0;
++    }
++    return fcntl(fd, F_GETFD) != -1 ? 1 : 0;
++}
++
++int bl_dup_fd_cloexec(int fd) {
++    if (fd < 0) {
++        return -1;
++    }
++    return fcntl(fd, F_DUPFD_CLOEXEC, 0);
++}
++
++void bl_close_fd(int fd) {
++    if (fd >= 0) {
++        (void)close(fd);
++    }
++}
++
++void bl_set_uid_resolver_ptr(void *fn) {
++    pthread_mutex_lock(&g_resolver_mu);
++    g_uid_resolver = (bl_uid_resolver_fn)fn;
++    pthread_mutex_unlock(&g_resolver_mu);
++}
++
++int bl_invoke_uid_resolver(
++    int protocol,
++    const unsigned char *local_ip, int local_ip_len, int local_port,
++    const unsigned char *remote_ip, int remote_ip_len, int remote_port) {
++    pthread_mutex_lock(&g_resolver_mu);
++    bl_uid_resolver_fn fn = g_uid_resolver;
++    pthread_mutex_unlock(&g_resolver_mu);
++
++    if (fn == NULL) {
++        return -1;
++    }
++    return fn(protocol, local_ip, local_ip_len, local_port,
++              remote_ip, remote_ip_len, remote_port);
++}
+diff --git a/engine/bridge/uid_callback.h b/engine/bridge/uid_callback.h
+new file mode 100644
+index 0000000..a1add5d
+--- /dev/null
++++ b/engine/bridge/uid_callback.h
+@@ -0,0 +1,26 @@
++#ifndef BANDLIMITER_UID_CALLBACK_H
++#define BANDLIMITER_UID_CALLBACK_H
++
++/*
++ * Callback invoked by the Go direct engine once per new TCP connection or UDP
++ * session to map the original 5-tuple to an Android UID via
++ * ConnectivityManager.getConnectionOwnerUid().
++ *
++ * Returns >= 0 on match, or -1 (Process.INVALID_UID) on miss / unregistered.
++ */
++typedef int (*bl_uid_resolver_fn)(
++    int protocol,
++    const unsigned char *local_ip, int local_ip_len, int local_port,
++    const unsigned char *remote_ip, int remote_ip_len, int remote_port);
++
++int bl_is_valid_fd(int fd);
++int bl_dup_fd_cloexec(int fd);
++void bl_close_fd(int fd);
++
++void bl_set_uid_resolver_ptr(void *fn);
++int bl_invoke_uid_resolver(
++    int protocol,
++    const unsigned char *local_ip, int local_ip_len, int local_port,
++    const unsigned char *remote_ip, int remote_ip_len, int remote_port);
++
++#endif /* BANDLIMITER_UID_CALLBACK_H */

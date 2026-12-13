@@ -1,0 +1,107 @@
+{
+  "schema": "exchange/1",
+  "kind": "result",
+  "task_id": "bandlimiter-20261214-01",
+  "from": "antigravity",
+  "status": "needs_decision",
+  "summary_ja": "BandLimiter v0.7（公式YouTube 500kbps追加＋既存.so互換の抜本改善）とv2 Direct Go/JNIエンジン刷新パッチ・設計書を作成し、独立レビュー残存重大/中指摘0・パッチ適用後262/262テストPASS・ビルド検証通過。\n判断①：v0.7パッチをMuse側で既存.so＋署名鍵ビルドしPixel 9実機検証へ進めるか（A: 実施推奨 / B: RFC 1929認証のみfalseで実施 / C: 保留）。\n判断②：v2 Go/JNIエンジン（SOCKS5撤廃・per-UID制御）をMuse VM（Go 1.26.3+NDK r27d）で試験ビルド・検証するか（A: v0.7安定後に試験 / B: 並行試験 / C: v0.7のみで運用）。",
+  "artifacts": [
+    {
+      "path": "replies/bandlimiter/2026-12-14-antigravity-bandlimiter-v07.patch",
+      "sha256": "73df3099ba614ec39a9238980e3757c5c5448c218dc50971f2b69db2e67029ff"
+    },
+    {
+      "path": "replies/bandlimiter/2026-12-14-antigravity-bandlimiter-v2-engine.patch",
+      "sha256": "35c8459e9fb69f8326ca5e1f67b751c5028302e24f87727ffdec7c1eecdb0846"
+    },
+    {
+      "path": "replies/bandlimiter/2026-12-14-antigravity-bandlimiter-v07-and-v2.md",
+      "sha256": "7af708e291b61d4923c01861f4b7b06363b4cba83804a3babe1892bd3163f142"
+    }
+  ],
+  "metrics": {
+    "period": "2026-12-14",
+    "n": 262,
+    "unit": "assertions",
+    "v07_version_name": "0.7",
+    "v07_version_code": 7,
+    "v07_unit_tests_passed": 262,
+    "v07_unit_tests_failed": 0,
+    "v07_compiler_warnings": 0,
+    "v07_audit_findings_fixed": 13,
+    "v07_audit_findings_total": 13,
+    "v07_review_findings_fixed": 7,
+    "v07_review_findings_remaining_critical_or_medium": 0,
+    "v2_review_findings_fixed": 5,
+    "v2_review_findings_remaining_critical_or_medium": 0,
+    "target_apps_count": 3,
+    "default_brave_kbps": 500,
+    "default_youtube_kbps": 500,
+    "default_x_kbps": 1000,
+    "v07_patch_files": 14,
+    "v07_patch_bytes": 243434,
+    "v2_patch_files": 7,
+    "v2_patch_bytes": 76972,
+    "v07_compiled_classes": 20,
+    "v07_classes_dex_bytes": 77228,
+    "v07_unsigned_res_apk_bytes": 105590
+  },
+  "verification": [
+    {
+      "cmd": "git -c core.autocrlf=false apply --check replies/bandlimiter/2026-12-14-antigravity-bandlimiter-v07.patch && git -c core.autocrlf=false apply replies/bandlimiter/2026-12-14-antigravity-bandlimiter-v07.patch",
+      "exit": 0,
+      "detail": "Pure-LF base archive (f995e88) applied cleanly (14 files, TunEngine.java byte-identical)"
+    },
+    {
+      "cmd": "git -c core.autocrlf=false apply --check replies/bandlimiter/2026-12-14-antigravity-bandlimiter-v2-engine.patch && git -c core.autocrlf=false apply replies/bandlimiter/2026-12-14-antigravity-bandlimiter-v2-engine.patch",
+      "exit": 0,
+      "detail": "Pure-LF base archive (f995e88) applied cleanly (7 files under engine/)"
+    },
+    {
+      "cmd": "javac -Xlint:all -Werror -encoding UTF-8 -source 17 -target 17 -cp $ANDROID_HOME/platforms/android-36/android.jar (10 main + 1 test) && java app.muse.bandlimiter.BandLimiterUnitTest",
+      "exit": 0,
+      "detail": "262/262 PASS (0 warnings, 0 failures; verified on both working tree x2 and clean patched tree)"
+    },
+    {
+      "cmd": "aapt2 compile/link (--min-sdk-version 29 --target-sdk-version 35 --version-code 7 --version-name 0.7) && d8 --min-api 29",
+      "exit": 0,
+      "detail": "20 .class -> classes.dex (77,228 B), app-unsigned.apk (105,590 B) verified on clean patched tree"
+    },
+    {
+      "cmd": null,
+      "detail": "未検証: Pixel 9 実機での既存 libtun2socks.so との RFC 1929 SOCKS5 認証 TCP/UDP 疎通（Muse 側署名ビルド＋実機検証要、非互換時は ENABLE_SOCKS_AUTH=false で1行切替可）"
+    },
+    {
+      "cmd": null,
+      "detail": "未検証: 公式 YouTube アプリ (com.google.android.youtube) での 500kbps/240p 収束・再バッファ頻度、UsageStats 権限動作、画面オフ省電力・24時間電池消費、クイック設定タイル、Wi-Fi⇔モバイル DNS 追従（Pixel 9 実機検証要）"
+    },
+    {
+      "cmd": null,
+      "detail": "未検証: v2 Direct Go/JNI エンジンの go test -v -race・c-shared/NDK r27d ビルド・Pixel 9 実機での ConnectivityManager.getConnectionOwnerUid() 動作（ローカル Windows PC に Go/NDK 不在のため Muse Linux VM 側で検証要）"
+    }
+  ],
+  "decisions_needed": [
+    {
+      "id": "v07-build-and-device-test",
+      "topic": "v0.7 パッチの Muse 側署名ビルド・Pixel 9 実機検証の実施",
+      "options": [
+        "A (推奨): v0.7 パッチをそのまま Muse 側で既存 .so＋debug.keystore ビルドし、Pixel 9 実機で公式 YouTube 500kbps・RFC 1929 認証・省電力動作を検証する",
+        "B: まず ENABLE_SOCKS_AUTH=false にして YouTube 追加とコア修正のみ実機検証し、次ステップで RFC 1929 認証を有効化する",
+        "C: 導入を保留し v0.6 のまま継続する"
+      ],
+      "tradeoffs": "A は 1 回のビルドで全改善＋ローカル SOCKS5 露出対策まで確認できる（万一認証非互換でも 1 行で B へ戻せる）。B はリスク最小だが 2 回ビルドが必要。"
+    },
+    {
+      "id": "v2-direct-engine-adoption",
+      "topic": "v2 Direct Go/JNI エンジン（.so 再ビルド）の試験採用可否",
+      "options": [
+        "A (推奨): まず v0.7 を実機で安定稼働させた後、Muse VM（Go 1.26.3 + NDK r27d）で v2 パッチの go test -race・.so ビルド・getConnectionOwnerUid 実機検証を行う",
+        "B: v0.7 と並行して Muse VM で v2 エンジンのビルド検証を進める",
+        "C: .so 再ビルドは行わず v0.7（既存 .so 互換）のみで運用する"
+      ],
+      "tradeoffs": "v2 はループバック SOCKS5 撤廃・ポーリング/権限ゼロ・真の per-UID 同時制御と Fatalf 根治を得られる一方、NDK 再ビルドと Pixel 9 での getConnectionOwnerUid 実機検証コストが伴う。"
+    }
+  ],
+  "blockers": [],
+  "commits": []
+}
