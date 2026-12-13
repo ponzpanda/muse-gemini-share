@@ -1,0 +1,4470 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index fedf9cc4..1c3d5651 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -178,6 +178,14 @@ pico_sdk_init()
+ add_compile_options(-fdata-sections -ffunction-sections)
+ add_link_options(-Wl,--gc-sections)
+ 
++# gp2040-lite Phase 2: minimal build (fewer input modes / addons).
++# ON in this branch; the excluded code stays in the tree behind
++# GP2040_LITE_MINIMAL so the flag can be dropped to restore full builds.
++option(GP2040_LITE_MINIMAL "gp2040-lite minimal build" ON)
++if(GP2040_LITE_MINIMAL)
++  add_compile_definitions(GP2040_LITE_MINIMAL=1)
++endif()
++
+ add_subdirectory(lib)
+ 
+ if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+@@ -192,6 +200,7 @@ add_compile_definitions(PICO_STACK_SIZE=0x1000)
+ add_executable(${PROJECT_NAME}
+ src/main.cpp
+ src/gp2040.cpp
++src/lite_profiler.cpp
+ src/gp2040aux.cpp
+ src/gamepad.cpp
+ src/gamepad/GamepadState.cpp
+diff --git a/headers/addons/he_trigger.h b/headers/addons/he_trigger.h
+index f2a370f0..05436fd5 100644
+--- a/headers/addons/he_trigger.h
++++ b/headers/addons/he_trigger.h
+@@ -936,7 +936,6 @@ private:
+     int selectPins;
+     Pin_t muxPinArray[HETRIGGER_MUX_COUNT];
+     Pin_t selectPinArray[HETRIGGER_MUX_COUNT][4]; // Select pins indexed by [mux][selectBit]
+-    Pin_t lastADCSelected;
+ 
+     uint16_t emaSmoothingReads[32];
+     HERapidTriggerState triggerState[32];
+diff --git a/headers/drivers/hid/HIDDriver.h b/headers/drivers/hid/HIDDriver.h
+index cf27fbc8..8eeb94fd 100644
+--- a/headers/drivers/hid/HIDDriver.h
++++ b/headers/drivers/hid/HIDDriver.h
+@@ -28,6 +28,8 @@ public:
+ private:
+     uint8_t last_report[CFG_TUD_ENDPOINT0_SIZE] = { };
+     HIDReport hidReport;
++    uint32_t analogSchedulingProfile = UINT32_MAX;
++    bool analogSchedulingAllowed = false;
+ };
+ 
+ #endif // _HID_DRIVER_H_
+diff --git a/headers/drivers/ps3/PS3Descriptors.h b/headers/drivers/ps3/PS3Descriptors.h
+index 835662e7..88a98485 100644
+--- a/headers/drivers/ps3/PS3Descriptors.h
++++ b/headers/drivers/ps3/PS3Descriptors.h
+@@ -74,12 +74,13 @@
+ 
+ // HID analog sticks only report 8 bits
+ #define PS3_JOYSTICK_MIN 0x00
+-#define PS3_JOYSTICK_MID 0x7F
++#define PS3_JOYSTICK_MID 0x80
+ #define PS3_JOYSTICK_MAX 0xFF
+ 
+-#define PS3_WHEEL_MIN 0x00
+-#define PS3_WHEEL_MID 0x7F
+-#define PS3_WHEEL_MAX 0xFF
++#define PS3_WHEEL_MIN 0x000
++#define PS3_WHEEL_MID 0x200
++#define PS3_WHEEL_MAX 0x3FF
++#define PS3_WHEEL_PEDALS_MID 0x7F
+ 
+ #define PS3_CENTER_SIXAXIS 0xFF01
+ 
+@@ -224,18 +225,17 @@ typedef struct __attribute((packed, aligned(1)))
+     // 32
+     uint8_t reserved3[9];
+ 
+-    // 40
++    // 41
+     uint16_t accelerometerX;
+-    // 42
++    // 43
+     uint16_t accelerometerY;
+-    // 44
++    // 45
+     uint16_t accelerometerZ;
+-    // 46
++    // 47
+     uint16_t gyroscopeZ;
++} PS3Report;
+ 
+-    // 48
+-    uint16_t reserved4;
+-} PS3Report; // 49 length
++static_assert(sizeof(PS3Report) == 49);
+ 
+ typedef struct __attribute((packed, aligned(1)))
+ {
+@@ -324,21 +324,20 @@ typedef struct __attribute((packed, aligned(1)))
+ 
+             uint8_t kickPedalLeft : 1;
+             uint8_t kickPedalRight : 1;
+-            uint8_t pad : 1;
+-            uint8_t cymbal : 1;
++            uint8_t : 2;
+ 
+             uint8_t buttonSelect : 1;
+             uint8_t buttonStart : 1;
+-            uint8_t : 2;
++            uint8_t pad : 1;
++            uint8_t cymbal : 1;
+ 
+             uint8_t buttonPS : 1;
+             uint8_t : 3;
+ 
+             uint8_t dpadDirection;
+ 
+-            uint8_t padding0[2];
+-            uint8_t midi0;
+-            uint8_t padding1[5];
++            uint8_t padding0[4];
++            uint8_t padding1[4];
+ 
+             uint8_t velocityYellow;
+             uint8_t velocityRed;
+@@ -388,6 +387,41 @@ typedef struct __attribute((packed, aligned(1)))
+     };
+ } PS3ReportAlt;
+ 
++static_assert(sizeof(PS3ReportAlt) == 27);
++
++// Logitech Driving Force 046D:C294 compatibility mode.
++struct __attribute__((packed)) PS3WheelReport {
++    uint8_t steeringLow;
++
++    uint8_t steeringHigh : 2;
++    uint8_t buttonSouth : 1;
++    uint8_t buttonWest : 1;
++    uint8_t buttonEast : 1;
++    uint8_t buttonNorth : 1;
++    uint8_t buttonR1 : 1;
++    uint8_t buttonL1 : 1;
++
++    uint8_t buttonL3 : 1;
++    uint8_t buttonR3 : 1;
++    uint8_t buttonStart : 1;
++    uint8_t buttonSelect : 1;
++    uint8_t buttonL2 : 1;
++    uint8_t buttonR2 : 1;
++    uint8_t : 1;
++    uint8_t reserved1 : 1;
++
++    uint8_t combinedPedals;
++
++    uint8_t dpadDirection : 4;
++    uint8_t : 3;
++    uint8_t reserved2 : 1;
++
++    uint8_t gasPedal;
++    uint8_t brakePedal;
++};
++
++static_assert(sizeof(PS3WheelReport) == 7);
++
+ typedef struct __attribute((packed, aligned(1)))
+ {
+     // 0
+@@ -614,6 +648,43 @@ static const uint8_t ps3_alt_report_descriptor[] =
+     0xC0,              // End Collection
+ };
+ 
++// Report descriptor captured on PS3 in Logitech 046D:C294 compatibility mode.
++static const uint8_t ps3_wheel_report_descriptor[] = {
++    0x05, 0x01, 0x09, 0x04, 0xA1, 0x01, 0xA1, 0x02,
++    0x95, 0x01, 0x75, 0x0A, 0x15, 0x00, 0x26, 0xFF,
++    0x03, 0x35, 0x00, 0x46, 0xFF, 0x03, 0x09, 0x30,
++    0x81, 0x02, 0x95, 0x0C, 0x75, 0x01, 0x25, 0x01,
++    0x45, 0x01, 0x05, 0x09, 0x19, 0x01, 0x29, 0x0C,
++    0x81, 0x02, 0x95, 0x02, 0x06, 0x00, 0xFF, 0x09,
++    0x01, 0x81, 0x02, 0x05, 0x01, 0x09, 0x31, 0x26,
++    0xFF, 0x00, 0x46, 0xFF, 0x00, 0x95, 0x01, 0x75,
++    0x08, 0x81, 0x02, 0x25, 0x07, 0x46, 0x3B, 0x01,
++    0x75, 0x04, 0x65, 0x14, 0x09, 0x39, 0x81, 0x42,
++    0x75, 0x01, 0x95, 0x04, 0x65, 0x00, 0x06, 0x00,
++    0xFF, 0x09, 0x01, 0x25, 0x01, 0x45, 0x01, 0x81,
++    0x02, 0x95, 0x02, 0x75, 0x08, 0x26, 0xFF, 0x00,
++    0x46, 0xFF, 0x00, 0x09, 0x02, 0x81, 0x02, 0xC0,
++    0xA1, 0x02, 0x26, 0xFF, 0x00, 0x46, 0xFF, 0x00,
++    0x95, 0x07, 0x75, 0x08, 0x09, 0x03, 0x91, 0x02,
++    0xC0, 0xC0,
++};
++
++static_assert(sizeof(ps3_wheel_report_descriptor) == 130);
++
++static const uint8_t ps3_wheel_configuration_descriptor[] = {
++    // Configuration and HID interface
++    0x09, 0x02, 0x29, 0x00, 0x01, 0x01, 0x00, 0x80, 0xFA,
++    0x09, 0x04, 0x00, 0x00, 0x02, 0x03, 0x00, 0x00, 0x00,
++
++    // HID 1.00 and the wheel report descriptor
++    0x09, 0x21, 0x00, 0x01, 0x21, 0x01, 0x22,
++    LSB(sizeof(ps3_wheel_report_descriptor)), MSB(sizeof(ps3_wheel_report_descriptor)),
++
++    // Interrupt IN and OUT, 8-byte packets, 1 ms interval
++    0x07, 0x05, 0x81, 0x03, 0x08, 0x00, 0x01,
++    0x07, 0x05, 0x01, 0x03, 0x08, 0x00, 0x01,
++};
++
+ static const uint8_t ps3_hid_descriptor[] =
+ {
+     0x09,        // bLength
+diff --git a/headers/drivers/ps3/PS3Driver.h b/headers/drivers/ps3/PS3Driver.h
+index 2fff446e..ea0db145 100644
+--- a/headers/drivers/ps3/PS3Driver.h
++++ b/headers/drivers/ps3/PS3Driver.h
+@@ -26,9 +26,15 @@ public:
+     virtual uint16_t GetJoystickMidValue();
+     virtual USBListener * get_usb_auth_listener() { return nullptr; }
+ private:
++    static bool ds3ControlTransfer(uint8_t rhport, uint8_t stage, tusb_control_request_t const *request);
++    bool writeDs3FeatureReply(uint8_t reportId, uint8_t *reply) const;
++
+     uint8_t last_report[CFG_TUD_ENDPOINT0_SIZE] = { };
++    uint32_t analogSchedulingProfile = UINT32_MAX;
++    bool analogSchedulingAllowed = false;
+     PS3Report ps3Report;
+     PS3ReportAlt ps3ReportAlt;
++    PS3WheelReport ps3WheelReport;
+     PS3Features ps3Features;
+     uint8_t lastFeatures[PS3_FEATURES_SIZE] = { };
+     PS3BTInfo ps3BTInfo;
+diff --git a/headers/drivers/shared/USBReportScheduler.h b/headers/drivers/shared/USBReportScheduler.h
+index 2f89cdd4..64c4596a 100644
+--- a/headers/drivers/shared/USBReportScheduler.h
++++ b/headers/drivers/shared/USBReportScheduler.h
+@@ -6,6 +6,7 @@
+ #pragma once
+ 
+ #include <stdint.h>
++#include "common/tusb_types.h"
+ 
+ struct USBReportPriority {
+     uint64_t digital = 0;
+@@ -28,6 +29,9 @@ public:
+     void configure(uint8_t endpoint, bool stageReports = false);
+     void start();
+     static void onSof(uint8_t rhport, uint32_t frameCount);
++    static void resetHid(uint8_t rhport);
++    static uint16_t openHid(uint8_t rhport, tusb_desc_interface_t const *itf, uint16_t maxLen);
++    static bool onHidTransfer(uint8_t rhport, uint8_t epAddr, xfer_result_t result, uint32_t bytes);
+     void reset();
+     // Relearn a changed input workload without discarding queued digital edges.
+     void resetInputTiming();
+@@ -51,6 +55,8 @@ private:
+ 
+     void resetPollTiming();
+     void noteHostPoll(uint32_t frame);
++    void consumeNak(uint32_t nakMask, bool observedUnarmed = false);
++    static void onQueueNak();
+     bool shouldDefer(USBReportPriority const &priority) const;
+     bool hasSchedulingWindow() const;
+     bool canCoalesce(USBReportPriority const &priority) const;
+@@ -58,12 +64,13 @@ private:
+     bool replacePendingInBuffer(void const *report, uint16_t len);
+     bool tryReplace(void const *report, uint16_t len,
+                     USBReportPriority const &priority);
++    bool captureQueueTiming(uint32_t &epoch, bool allowReplacement, bool watchForNak = false);
+     void noteQueued(USBReportPriority const &priority, uint32_t sofEpoch,
+                     bool replaceable);
+ 
+     uint8_t endpoint = 0;
+     // Full-speed interrupt IN packets contain at most 64 bytes.
+-    uint8_t stagedReport[64];
++    uint8_t stagedReport[64] = {};
+     volatile uint16_t stagedLength = 0;
+     bool stageReportsAllowed = false;
+     bool stagedClaimed = false;
+@@ -95,6 +102,10 @@ private:
+     volatile bool sofTimingReady = false;
+     volatile bool inputTimingResetPending = false;
+     volatile bool reportPendingAtSof = false;
++    bool queueNakSupported = false;
++    volatile bool queueNakActive = false;
++    volatile bool queueNakObserved = false;
++    uint32_t queueNakEpoch = 0;
+     bool servicedSofEpochValid = false;
+     bool pendingSofEpochValid = false;
+ };
+diff --git a/headers/drivers/sinput/SInputDriver.h b/headers/drivers/sinput/SInputDriver.h
+index 47c0f678..a82561e6 100644
+--- a/headers/drivers/sinput/SInputDriver.h
++++ b/headers/drivers/sinput/SInputDriver.h
+@@ -30,6 +30,8 @@ private:
+     uint8_t queuedReport[GAMEPAD_SIZE] = { };
+     bool isReportQueued = false;
+     SInputReport sinputReport = {};
++    uint32_t analogSchedulingProfile = UINT32_MAX;
++    bool analogSchedulingAllowed = false;
+ };
+ 
+ #endif // _SINPUT_DRIVER_H_
+diff --git a/headers/drivers/switch/SwitchDriver.h b/headers/drivers/switch/SwitchDriver.h
+index 537abfaf..9133f8bb 100644
+--- a/headers/drivers/switch/SwitchDriver.h
++++ b/headers/drivers/switch/SwitchDriver.h
+@@ -28,6 +28,8 @@ public:
+ private:
+     uint8_t last_report[CFG_TUD_ENDPOINT0_SIZE] = { };
+     SwitchReport switchReport;
++    uint32_t analogSchedulingProfile = UINT32_MAX;
++    bool analogSchedulingAllowed = false;
+ };
+ 
+ #endif // _SWITCH_DRIVER_H_
+diff --git a/headers/drivers/xbone/XBOneDriver.h b/headers/drivers/xbone/XBOneDriver.h
+index 78bb6187..9f9f0b4d 100644
+--- a/headers/drivers/xbone/XBOneDriver.h
++++ b/headers/drivers/xbone/XBOneDriver.h
+@@ -41,7 +41,6 @@ private:
+     uint8_t virtual_keycode_sequence;
+     bool xb1_guide_pressed;
+     GPAuthDriver * authDriver;
+-    uint8_t xbone_led_mode;
+     bool analogSchedulingAllowed = false;
+     uint32_t analogSchedulingProfile = 0;
+ };
+diff --git a/headers/gamepad.h b/headers/gamepad.h
+index 65b7e225..7117c20d 100644
+--- a/headers/gamepad.h
++++ b/headers/gamepad.h
+@@ -249,6 +249,7 @@ private:
+ 	const HotkeyOptions & hotkeyOptions;
+ 
+ 	HotkeyEntry hotkeys[16];
++	uint32_t commonHotkeyButtons;
+ 	GamepadHotkey lastAction = HOTKEY_NONE;
+ 
+ 	absolute_time_t disableFocusModeTimeout = nil_time;
+diff --git a/headers/lite_profiler.h b/headers/lite_profiler.h
+new file mode 100644
+index 00000000..979175c6
+--- /dev/null
++++ b/headers/lite_profiler.h
+@@ -0,0 +1,107 @@
++#ifndef LITE_PROFILER_H_
++#define LITE_PROFILER_H_
++
++#include <cstdint>
++#include <cstddef>
++
++#if __has_include("pico/platform.h")
++#define LITE_PROF_HOT __attribute__((section(".time_critical.lite_prof")))
++#define LITE_PROF_UNINIT __attribute__((section(".uninitialized_data.lite_prof")))
++#else
++#define LITE_PROF_HOT
++#define LITE_PROF_UNINIT
++#endif
++
++namespace lite_prof {
++
++constexpr uint32_t MAGIC = 0x4C505246u; // "LPRF"
++constexpr uint16_t VERSION = 4; // v4: send_wait/sof_phase stats + host_addon sub-sections (layout change)
++constexpr uint32_t EVENT_CAP = 1024;    // 1024 * 16B = 16KB
++constexpr uint32_t ANOMALY_CAP = 64;   // 64 * 16B = 1KB
++constexpr uint32_t HIST_BINS = 16;      // 対数ビン（<50, <100, <150, <200, <300, <400, <500, <750, <1000, <1500, <2000, <3000, <5000, <10000, <20000, >=20000 us）
++
++enum EventKind : uint8_t {
++    EV_INPUT_CHANGE = 0x01,
++    EV_SEND_ANOMALY = 0x02, // send_latency_us > 1500us
++    EV_LOOP_SPIKE   = 0x03, // total_us > 1000us
++    EV_SYNC_TAP     = 0x05, // 同期タップ（PC側 inputs.csv 突合用）
++};
++
++struct __attribute__((packed)) EventRecord {
++    uint32_t dt_us;
++    uint32_t buttons_mask;
++    uint16_t total_us;
++    uint16_t driver_us;
++    uint8_t  kind;
++    uint8_t  flags; // bit0: severe (>=3000us)
++    uint16_t aux_us;
++};
++static_assert(sizeof(EventRecord) == 16, "EventRecord must be 16 bytes");
++
++struct SectionStats {
++    uint64_t sum_us;
++    uint32_t count;
++    uint32_t min_us;
++    uint32_t max_us;
++    uint32_t hist[HIST_BINS];
++};
++
++struct PersistentStore {
++    uint32_t magic;
++    uint16_t version;
++    uint16_t input_mode;
++    uint32_t session_boot_us;
++    uint32_t send_anomaly_count;
++    uint32_t loop_spike_count;
++    SectionStats scan;
++    SectionStats host_addon;
++    SectionStats driver;
++    SectionStats total;
++    SectionStats send_wait;   // v4: input change -> endpoint accepted latency (all sends)
++    SectionStats sof_phase;   // v4: input change phase within the 1ms USB frame (0..999us)
++    SectionStats usb_host;    // v4: host_addon sub-section (USBHostManager::process)
++    SectionStats gamepad_proc;// v4: host_addon sub-section (gamepad->process)
++    SectionStats addons_c0;   // v4: host_addon sub-section (Core0 addons Pre/Process + tail)
++    uint32_t ring_head;
++    uint32_t ring_count;
++    uint32_t sync_tap_total_count;       // all sync taps detected this session
++    uint32_t sync_tap_head_us[4];         // first 4 taps, fixed
++    uint32_t sync_tap_tail_us[28];        // later taps, overwrite ring (most recent 28)
++    uint32_t anomaly_head;                // next write index in anomaly_ring
++    uint32_t anomaly_count;               // valid entries in anomaly_ring (<= ANOMALY_CAP)
++    EventRecord anomaly_ring[ANOMALY_CAP];// anomalies only; dt_us = elapsed since session boot
++    EventRecord ring[EVENT_CAP];
++    uint32_t min_pulse_us;        // v4 experimental: Minimum Pulse Hold (0 = off, default 17000)
++    uint32_t min_pulse_hold_count;// v4 experimental: number of pulses extended
++};
++
++// config_mode == true のときは既存データを保持し計測を停止する
++void init(bool config_mode, uint16_t input_mode, uint32_t now_us, uint32_t sync_tap_mask);
++void reset(uint16_t input_mode, uint32_t now_us);
++
++// Core 0 メインループ（Configモード以外）から毎周回呼ぶ
++void loop_begin(uint32_t now_us);
++void mark_scan_done(uint32_t now_us);
++void mark_usb_host_done(uint32_t now_us);
++void mark_preprocess_done(uint32_t now_us);
++void mark_gamepad_proc_done(uint32_t now_us);
++void mark_host_addon_done(uint32_t now_us);
++void mark_sof(uint32_t now_us);
++
++// v4 experimental feature: Minimum Pulse Hold. Extends button pulses
++// (low 16 bits of the buttons mask) shorter than min_pulse_us so they are
++// held for at least min_pulse_us. Returns the mask to send to the driver.
++// No-op when min_pulse_us == 0.
++constexpr uint32_t MIN_PULSE_DEFAULT_US = 17000;
++uint32_t apply_min_pulse_hold(uint32_t now_us, uint32_t buttons);
++void set_min_pulse_us(uint32_t value);
++uint32_t get_min_pulse_us();
++void mark_driver_done(uint32_t now_us, uint32_t buttons_mask, bool report_sent);
++void loop_end(uint32_t now_us);
++
++// WebUI (/api/liteProfile) 用 JSON 生成
++size_t format_json(char* out, size_t cap);
++
++} // namespace lite_prof
++
++#endif // LITE_PROFILER_H_
+diff --git a/src/addonmanager.cpp b/src/addonmanager.cpp
+index f248945d..15d79509 100644
+--- a/src/addonmanager.cpp
++++ b/src/addonmanager.cpp
+@@ -29,21 +29,21 @@ void AddonManager::ReinitializeAddons() {
+     }
+ }
+ 
+-void AddonManager::PreprocessAddons() {
++void __not_in_flash_func(AddonManager::PreprocessAddons)() {
+     // Loop through all addons and process any that match our type
+     for (std::vector<AddonBlock*>::iterator it = addons.begin(); it != addons.end(); it++) {
+         (*it)->ptr->preprocess();
+     }
+ }
+ 
+-void AddonManager::ProcessAddons() {
++void __not_in_flash_func(AddonManager::ProcessAddons)() {
+     // Loop through all addons and process any that match our type
+     for (std::vector<AddonBlock*>::iterator it = addons.begin(); it != addons.end(); it++) {
+         (*it)->ptr->process();
+     }
+ }
+ 
+-void AddonManager::PostprocessAddons(bool reportSent) {
++void __not_in_flash_func(AddonManager::PostprocessAddons)(bool reportSent) {
+     // Loop through all addons and process any that match our type
+     for (std::vector<AddonBlock*>::iterator it = addons.begin(); it != addons.end(); it++) {
+         (*it)->ptr->postprocess(reportSent);
+diff --git a/src/addons/he_trigger.cpp b/src/addons/he_trigger.cpp
+index 024e9eac..9e9721d3 100644
+--- a/src/addons/he_trigger.cpp
++++ b/src/addons/he_trigger.cpp
+@@ -79,13 +79,12 @@ void HETriggerAddon::setup() {
+         }
+     }
+ 
+-    lastADCSelected = -1;
+-
+     for(int i = 0; i < 32; i++) {
+         heRapidTriggerReset(triggerState[i]);
+     }
+ 
+     if ( options.emaSmoothing == 1 ) {
++        Pin_t lastADCSelected = -1;
+         // Read all ADC values once
+         for(int i = 0; i < 32; i++) {
+             // Ignore triggers with no actions
+@@ -128,13 +127,14 @@ void HETriggerAddon::preprocess() {
+ 
+ // Web config skips core0 add-ons, so only track sensor state for LEDs and the display
+ void HETriggerAddon::configModeProcess() {
+-    lastADCSelected = -1; // calibration reads may have switched the ADC input
+     scan(false);
+ }
+ 
+ void HETriggerAddon::scan(bool applyActions) {
+     Gamepad * gamepad = Storage::getInstance().GetGamepad();
+     HETriggerOptions & options = Storage::getInstance().getAddonOptions().heTriggerOptions;
++    // Other ADC users can change the selected input between scans.
++    Pin_t lastADCSelected = ADC_BASE_PIN + adc_get_selected_input();
+     gamepad->state.heTriggers = 0;
+     for (uint8_t he = 0; he < 32; he++) {
+         // Ignore triggers with no actions
+diff --git a/src/addons/keyboard_host.cpp b/src/addons/keyboard_host.cpp
+index 6a048cce..3368e12e 100644
+--- a/src/addons/keyboard_host.cpp
++++ b/src/addons/keyboard_host.cpp
+@@ -16,6 +16,6 @@ void KeyboardHostAddon::setup() {
+   ((KeyboardHostListener*)listener)->setup();
+ }
+ 
+-void KeyboardHostAddon::preprocess() {
++void __not_in_flash_func(KeyboardHostAddon::preprocess)() {
+   ((KeyboardHostListener*)listener)->process();
+ }
+diff --git a/src/drivermanager.cpp b/src/drivermanager.cpp
+index 69b99080..e6577f3e 100644
+--- a/src/drivermanager.cpp
++++ b/src/drivermanager.cpp
+@@ -27,6 +27,7 @@ void DriverManager::setup(InputMode mode) {
+         case INPUT_MODE_CONFIG:
+             driver = new NetDriver();
+             break;
++#if !defined(GP2040_LITE_MINIMAL)
+         case INPUT_MODE_ASTRO:
+             driver = new AstroDriver();
+             break;
+@@ -36,9 +37,12 @@ void DriverManager::setup(InputMode mode) {
+         case INPUT_MODE_KEYBOARD:
+             driver = new KeyboardDriver();
+             break;
++#endif
++
+         case INPUT_MODE_GENERIC:
+             driver = new HIDDriver();
+             break;
++#if !defined(GP2040_LITE_MINIMAL)
+         case INPUT_MODE_MDMINI:
+             driver = new MDMiniDriver();
+             break;
+@@ -57,10 +61,13 @@ void DriverManager::setup(InputMode mode) {
+         case INPUT_MODE_PS4:
+             driver = new PS4Driver(PS4_CONTROLLER);
+             break;
++#endif
++
+         case INPUT_MODE_P5GENERAL:
+         case INPUT_MODE_PS5:
+             driver = new PS5ModeDriver();
+             break;
++#if !defined(GP2040_LITE_MINIMAL)
+         case INPUT_MODE_SWITCH:
+             driver = new SwitchDriver();
+             break;
+@@ -70,9 +77,12 @@ void DriverManager::setup(InputMode mode) {
+         case INPUT_MODE_XBOXORIGINAL:
+             driver = new XboxOriginalDriver();
+             break;
++#endif
++
+         case INPUT_MODE_XINPUT:
+             driver = new XInputDriver();
+             break;
++#if !defined(GP2040_LITE_MINIMAL)
+         case INPUT_MODE_SWITCH_PRO:
+             driver = new SwitchProDriver();
+             break;
+@@ -82,8 +92,17 @@ void DriverManager::setup(InputMode mode) {
+         case INPUT_MODE_SINPUT:
+             driver = new SInputDriver();
+             break;
++#endif
++
+         default:
++#if defined(GP2040_LITE_MINIMAL)
++            // Unknown / removed modes (e.g. a boot shortcut for XBONE) fall
++            // back to the generic HID driver instead of hanging driverless.
++            driver = new HIDDriver();
++            break;
++#else
+             return;
++#endif
+     }
+ 
+     // Initialize our chosen driver
+diff --git a/src/drivers/hid/HIDDriver.cpp b/src/drivers/hid/HIDDriver.cpp
+index e7734d0b..9af0ba67 100644
+--- a/src/drivers/hid/HIDDriver.cpp
++++ b/src/drivers/hid/HIDDriver.cpp
+@@ -6,6 +6,8 @@
+ #include "drivers/hid/HIDDriver.h"
+ #include "drivers/hid/HIDDescriptors.h"
+ #include "drivers/shared/driverhelper.h"
++#include "drivers/shared/InputReportPolicy.h"
++#include "drivers/shared/USBReportScheduler.h"
+ #include "storagemanager.h"
+ #include "usbfunctionmanager.h"
+ 
+@@ -27,16 +29,24 @@ void HIDDriver::initialize() {
+ 		.name = "HID",
+ 	#endif
+ 		.init = hidd_init,
+-		.reset = hidd_reset,
+-		.open = hidd_open,
++		.reset = USBReportScheduler::resetHid,
++		.open = USBReportScheduler::openHid,
+ 		.control_xfer_cb = hid_control_xfer_cb,
+-		.xfer_cb = hidd_xfer_cb,
+-		.sof = NULL
++		.xfer_cb = USBReportScheduler::onHidTransfer,
++		.sof = USBReportScheduler::onSof
+ 	};
+ }
+ 
+ // Generate HID report from gamepad and send to TUSB Device
+ bool HIDDriver::process(Gamepad * gamepad) {
++	USBReportScheduler &scheduler = USBReportScheduler::getInstance();
++	if (analogSchedulingProfile != gamepad->lastReinitProfileNumber) {
++		analogSchedulingProfile = gamepad->lastReinitProfileNumber;
++		analogSchedulingAllowed = !hasDigitalAxisMappings();
++		scheduler.resetInputTiming();
++	}
++	scheduler.beginInputProcessing();
++
+ 	switch (gamepad->state.dpad & GAMEPAD_MASK_DPAD)
+ 	{
+ 		case GAMEPAD_MASK_UP:                        hidReport.direction = HID_HAT_UP;        break;
+@@ -114,18 +124,22 @@ bool HIDDriver::process(Gamepad * gamepad) {
+ 	if (tud_suspended())
+ 		tud_remote_wakeup();
+ 
+-	void * report = &hidReport;
+-	uint16_t report_size = sizeof(hidReport);
+-	if (memcmp(last_report, report, report_size) != 0)
+-	{
+-		// HID ready + report sent, copy previous report
+-		if (tud_hid_ready() && tud_hid_report(0, report, report_size) == true ) {
+-			memcpy(last_report, report, report_size);
+-			return true;
++	bool reportSent = false;
++	if (scheduler.needsReport() || memcmp(last_report, &hidReport, sizeof(hidReport)) != 0) {
++		USBReportPriority priority{hidReport.buttons};
++		if (dpadMode != GENERIC_DPAD_BUTTONS_ONLY) {
++			// Keep each hat position, including neutral, distinct for report replacement.
++			uint32_t const hatPriority = uint32_t{1} << hidReport.direction;
++			priority.digital |= uint64_t{hatPriority} << 32;
++		}
++		bool const allowAnalogScheduling = analogSchedulingAllowed && gamepad->getActiveDpadMode() == DPAD_MODE_DIGITAL;
++		if (scheduler.sendDirectReport(&hidReport, sizeof(hidReport), priority, allowAnalogScheduling)) {
++			memcpy(last_report, &hidReport, sizeof(hidReport));
++			reportSent = true;
+ 		}
+ 	}
+-	
+-	return false;
++	scheduler.endInputProcessing();
++	return reportSent;
+ }
+ 
+ // tud_hid_get_report_cb
+diff --git a/src/drivers/ps3/PS3Driver.cpp b/src/drivers/ps3/PS3Driver.cpp
+index b1e4efb2..d311624d 100644
+--- a/src/drivers/ps3/PS3Driver.cpp
++++ b/src/drivers/ps3/PS3Driver.cpp
+@@ -6,6 +6,10 @@
+ #include "drivers/ps3/PS3Driver.h"
+ #include "drivers/ps3/PS3Descriptors.h"
+ #include "drivers/shared/driverhelper.h"
++#include "drivers/shared/InputReportPolicy.h"
++#include "drivers/shared/USBReportScheduler.h"
++#include "device/usbd_pvt.h"
++#include "drivermanager.h"
+ #include "storagemanager.h"
+ #include "pico/rand.h"
+ 
+@@ -26,6 +30,17 @@ void PS3Driver::initialize() {
+         deviceDescriptor[10] = LSB(PS3_WHEEL_PRODUCT_ID);
+         deviceDescriptor[11] = MSB(PS3_WHEEL_PRODUCT_ID);
+ 
++        ps3WheelReport = {
++            .steeringLow = LSB(PS3_WHEEL_MID),
++            .steeringHigh = MSB(PS3_WHEEL_MID),
++            .reserved1 = 1,
++            .combinedPedals = PS3_WHEEL_PEDALS_MID,
++            .dpadDirection = PS3_HAT_NOTHING,
++            .reserved2 = 1,
++            .gasPedal = PS3_JOYSTICK_MAX,
++            .brakePedal = PS3_JOYSTICK_MAX
++        };
++
+         buttonShiftUp = new GamepadButtonMapping(0);
+         buttonShiftDown = new GamepadButtonMapping(0);
+         buttonGas = new GamepadButtonMapping(0);
+@@ -59,6 +74,10 @@ void PS3Driver::initialize() {
+         deviceDescriptor[10] = LSB(PS3_DRUM_PRODUCT_ID);
+         deviceDescriptor[11] = MSB(PS3_DRUM_PRODUCT_ID);
+ 
++        ps3ReportAlt = {};
++        ps3ReportAlt.drums.dpadDirection = PS3_HAT_NOTHING;
++        memset(ps3ReportAlt.drums.padding0, PS3_JOYSTICK_MID, sizeof(ps3ReportAlt.drums.padding0));
++
+         buttonDrumPadRed = new GamepadButtonMapping(0);
+         buttonDrumPadBlue = new GamepadButtonMapping(0);
+         buttonDrumPadYellow = new GamepadButtonMapping(0);
+@@ -101,8 +120,7 @@ void PS3Driver::initialize() {
+         .rumbleStatus = PS3WiredState::PS3_WIRED_RUMBLE,
+         .reserved3 = {0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00},
+         .accelerometerX = PS3_CENTER_SIXAXIS, .accelerometerY = PS3_CENTER_SIXAXIS, .accelerometerZ = PS3_CENTER_SIXAXIS,
+-        .gyroscopeZ = PS3_CENTER_SIXAXIS,
+-        .reserved4 = PS3_CENTER_SIXAXIS
++        .gyroscopeZ = PS3_CENTER_SIXAXIS
+     };
+ 
+     // generate addresses
+@@ -168,20 +186,29 @@ void PS3Driver::initialize() {
+         .name = "PS3",
+     #endif
+         .init = hidd_init,
+-        .reset = hidd_reset,
+-        .open = hidd_open,
+-        .control_xfer_cb = hidd_control_xfer_cb,
+-        .xfer_cb = hidd_xfer_cb,
+-        .sof = NULL
++        .reset = USBReportScheduler::resetHid,
++        .open = USBReportScheduler::openHid,
++        .control_xfer_cb = deviceType == InputModeDeviceType::INPUT_MODE_DEVICE_TYPE_GAMEPAD ?
++            ds3ControlTransfer : hidd_control_xfer_cb,
++        .xfer_cb = USBReportScheduler::onHidTransfer,
++        .sof = USBReportScheduler::onSof
+     };
+ }
+ 
+ // Generate PS3 report from gamepad and send to TUSB Device
+ bool PS3Driver::process(Gamepad * gamepad) {
+-    Mask_t values = Storage::getInstance().GetGamepad()->debouncedGpio;
++    USBReportScheduler &scheduler = USBReportScheduler::getInstance();
++    if (analogSchedulingProfile != gamepad->lastReinitProfileNumber) {
++        analogSchedulingProfile = gamepad->lastReinitProfileNumber;
++        analogSchedulingAllowed = deviceType == InputModeDeviceType::INPUT_MODE_DEVICE_TYPE_GAMEPAD &&
++            !hasDigitalAxisMappings();
++        scheduler.resetInputTiming();
++    }
++    scheduler.beginInputProcessing();
++    const Mask_t values = gamepad->debouncedGpio;
+ 
+-    uint8_t * report;
+-    uint16_t report_size = 0;
++    const uint8_t *report = reinterpret_cast<const uint8_t *>(&ps3ReportAlt);
++    uint16_t report_size = sizeof(ps3ReportAlt);
+ 
+     if (deviceType == InputModeDeviceType::INPUT_MODE_DEVICE_TYPE_GAMEPAD) {
+         // reset button states to false 
+@@ -220,10 +247,10 @@ bool PS3Driver::process(Gamepad * gamepad) {
+         ps3Report.buttonPS       = gamepad->pressedA1();
+         ps3Report.buttonTP       = gamepad->pressedA2();
+ 
+-        ps3Report.leftStickX = static_cast<uint8_t>(gamepad->state.lx >> 8);
+-        ps3Report.leftStickY = static_cast<uint8_t>(gamepad->state.ly >> 8);
+-        ps3Report.rightStickX = static_cast<uint8_t>(gamepad->state.rx >> 8);
+-        ps3Report.rightStickY = static_cast<uint8_t>(gamepad->state.ry >> 8);
++        ps3Report.leftStickX = gamepad->state.lx == GAMEPAD_JOYSTICK_MID ? PS3_JOYSTICK_MID : gamepad->state.lx >> 8;
++        ps3Report.leftStickY = gamepad->state.ly == GAMEPAD_JOYSTICK_MID ? PS3_JOYSTICK_MID : gamepad->state.ly >> 8;
++        ps3Report.rightStickX = gamepad->state.rx == GAMEPAD_JOYSTICK_MID ? PS3_JOYSTICK_MID : gamepad->state.rx >> 8;
++        ps3Report.rightStickY = gamepad->state.ry == GAMEPAD_JOYSTICK_MID ? PS3_JOYSTICK_MID : gamepad->state.ry >> 8;
+ 
+         if (gamepad->hasAnalogTriggers)
+         {
+@@ -257,13 +284,11 @@ bool PS3Driver::process(Gamepad * gamepad) {
+ 
+         if (gamepad->auxState.sensors.gyroscope.enabled) {
+             ps3Report.gyroscopeZ = ((gamepad->auxState.sensors.gyroscope.z & 0xFF) << 8) | ((gamepad->auxState.sensors.gyroscope.z & 0xFF00) >> 8);
+-            ps3Report.reserved4 = PS3_CENTER_SIXAXIS;
+         } else {
+             ps3Report.gyroscopeZ = PS3_CENTER_SIXAXIS;
+-            ps3Report.reserved4 = PS3_CENTER_SIXAXIS;
+         }
+ 
+-        report = (uint8_t*)&ps3Report;
++        report = reinterpret_cast<const uint8_t *>(&ps3Report);
+         report_size = sizeof(ps3Report);
+     } else if (deviceType != InputModeDeviceType::INPUT_MODE_DEVICE_TYPE_GAMEPAD) {
+         if (deviceType == InputModeDeviceType::INPUT_MODE_DEVICE_TYPE_GUITAR) {
+@@ -311,8 +336,6 @@ bool PS3Driver::process(Gamepad * gamepad) {
+             if (values & buttonPickup->pinMask) ps3ReportAlt.guitar.pickup = PS3_JOYSTICK_MAX;
+             if (values & buttonWhammy->pinMask) ps3ReportAlt.guitar.whammy = PS3_JOYSTICK_MAX;
+         } else if (deviceType == InputModeDeviceType::INPUT_MODE_DEVICE_TYPE_DRUM) {
+-            ps3ReportAlt.drums.padding0[0] = PS3_JOYSTICK_MID;
+-            ps3ReportAlt.drums.padding0[1] = PS3_JOYSTICK_MID;
+             ps3ReportAlt.drums.blue = false;
+             ps3ReportAlt.drums.green = false;
+             ps3ReportAlt.drums.red = false;
+@@ -377,10 +400,10 @@ bool PS3Driver::process(Gamepad * gamepad) {
+             ps3ReportAlt.gamepad.buttonPS     = gamepad->pressedA1();
+             ps3ReportAlt.gamepad.buttonTP     = gamepad->pressedA2();
+ 
+-            ps3ReportAlt.gamepad.leftStickX = static_cast<uint8_t>(gamepad->state.lx >> 8);
+-            ps3ReportAlt.gamepad.leftStickY = static_cast<uint8_t>(gamepad->state.ly >> 8);
+-            ps3ReportAlt.gamepad.rightStickX = static_cast<uint8_t>(gamepad->state.rx >> 8);
+-            ps3ReportAlt.gamepad.rightStickY = static_cast<uint8_t>(gamepad->state.ry >> 8);
++            ps3ReportAlt.gamepad.leftStickX = gamepad->state.lx == GAMEPAD_JOYSTICK_MID ? PS3_JOYSTICK_MID : gamepad->state.lx >> 8;
++            ps3ReportAlt.gamepad.leftStickY = gamepad->state.ly == GAMEPAD_JOYSTICK_MID ? PS3_JOYSTICK_MID : gamepad->state.ly >> 8;
++            ps3ReportAlt.gamepad.rightStickX = gamepad->state.rx == GAMEPAD_JOYSTICK_MID ? PS3_JOYSTICK_MID : gamepad->state.rx >> 8;
++            ps3ReportAlt.gamepad.rightStickY = gamepad->state.ry == GAMEPAD_JOYSTICK_MID ? PS3_JOYSTICK_MID : gamepad->state.ry >> 8;
+ 
+             if (gamepad->hasAnalogTriggers)
+             {
+@@ -418,47 +441,55 @@ bool PS3Driver::process(Gamepad * gamepad) {
+                 ps3ReportAlt.gamepad.gyroscopeZ = PS3_CENTER_SIXAXIS;
+             }
+         } else if (deviceType == InputModeDeviceType::INPUT_MODE_DEVICE_TYPE_WHEEL) {
+-            ps3ReportAlt.wheel.steeringWheel = PS3_WHEEL_MID;
+-            ps3ReportAlt.wheel.gasPedal      = PS3_JOYSTICK_MID;
+-            ps3ReportAlt.wheel.brakePedal    = PS3_JOYSTICK_MID;
++            uint16_t steering = gamepad->state.lx == GAMEPAD_JOYSTICK_MID ?
++                PS3_WHEEL_MID : gamepad->state.lx >> 6;
++            if (values & buttonSteerLeft->pinMask) {
++                steering = PS3_WHEEL_MIN;
++            }
++            if (values & buttonSteerRight->pinMask) {
++                steering = PS3_WHEEL_MAX;
++            }
++            ps3WheelReport.steeringLow = LSB(steering);
++            ps3WheelReport.steeringHigh = MSB(steering);
+ 
+             switch (gamepad->state.dpad & GAMEPAD_MASK_DPAD)
+             {
+-                case GAMEPAD_MASK_UP:                        ps3ReportAlt.wheel.dpadDirection = PS3_HAT_UP; break;
+-                case GAMEPAD_MASK_UP | GAMEPAD_MASK_RIGHT:   ps3ReportAlt.wheel.dpadDirection = PS3_HAT_UPRIGHT; break;
+-                case GAMEPAD_MASK_RIGHT:                     ps3ReportAlt.wheel.dpadDirection = PS3_HAT_RIGHT; break;
+-                case GAMEPAD_MASK_DOWN | GAMEPAD_MASK_RIGHT: ps3ReportAlt.wheel.dpadDirection = PS3_HAT_DOWNRIGHT; break;
+-                case GAMEPAD_MASK_DOWN:                      ps3ReportAlt.wheel.dpadDirection = PS3_HAT_DOWN; break;
+-                case GAMEPAD_MASK_DOWN | GAMEPAD_MASK_LEFT:  ps3ReportAlt.wheel.dpadDirection = PS3_HAT_DOWNLEFT; break;
+-                case GAMEPAD_MASK_LEFT:                      ps3ReportAlt.wheel.dpadDirection = PS3_HAT_LEFT; break;
+-                case GAMEPAD_MASK_UP | GAMEPAD_MASK_LEFT:    ps3ReportAlt.wheel.dpadDirection = PS3_HAT_UPLEFT; break;
+-                default:                                     ps3ReportAlt.wheel.dpadDirection = PS3_HAT_NOTHING; break;
++                case GAMEPAD_MASK_UP:                        ps3WheelReport.dpadDirection = PS3_HAT_UP; break;
++                case GAMEPAD_MASK_UP | GAMEPAD_MASK_RIGHT:   ps3WheelReport.dpadDirection = PS3_HAT_UPRIGHT; break;
++                case GAMEPAD_MASK_RIGHT:                     ps3WheelReport.dpadDirection = PS3_HAT_RIGHT; break;
++                case GAMEPAD_MASK_DOWN | GAMEPAD_MASK_RIGHT: ps3WheelReport.dpadDirection = PS3_HAT_DOWNRIGHT; break;
++                case GAMEPAD_MASK_DOWN:                      ps3WheelReport.dpadDirection = PS3_HAT_DOWN; break;
++                case GAMEPAD_MASK_DOWN | GAMEPAD_MASK_LEFT:  ps3WheelReport.dpadDirection = PS3_HAT_DOWNLEFT; break;
++                case GAMEPAD_MASK_LEFT:                      ps3WheelReport.dpadDirection = PS3_HAT_LEFT; break;
++                case GAMEPAD_MASK_UP | GAMEPAD_MASK_LEFT:    ps3WheelReport.dpadDirection = PS3_HAT_UPLEFT; break;
++                default:                                     ps3WheelReport.dpadDirection = PS3_HAT_NOTHING; break;
+             }
+ 
+-            ps3ReportAlt.wheel.buttonSouth  = gamepad->pressedB1();
+-            ps3ReportAlt.wheel.buttonEast   = gamepad->pressedB2();
+-            ps3ReportAlt.wheel.buttonWest   = gamepad->pressedB3();
+-            ps3ReportAlt.wheel.buttonNorth  = gamepad->pressedB4();
+-            ps3ReportAlt.wheel.buttonL1     = gamepad->pressedL1();
+-            ps3ReportAlt.wheel.buttonR1     = gamepad->pressedR1();
+-            ps3ReportAlt.wheel.buttonL2     = gamepad->pressedL2();
+-            ps3ReportAlt.wheel.buttonR2     = gamepad->pressedR2();
+-            ps3ReportAlt.wheel.buttonSelect = gamepad->pressedS1();
+-            ps3ReportAlt.wheel.buttonStart  = gamepad->pressedS2();
+-            ps3ReportAlt.wheel.buttonL3     = gamepad->pressedL3();
+-            ps3ReportAlt.wheel.buttonR3     = gamepad->pressedR3();
+-            ps3ReportAlt.wheel.buttonPS     = gamepad->pressedA1();
+-
+-            if (values & buttonSteerLeft->pinMask)  { ps3ReportAlt.wheel.steeringWheel   = PS3_WHEEL_MIN; }
+-            if (values & buttonSteerRight->pinMask) { ps3ReportAlt.wheel.steeringWheel   = PS3_WHEEL_MAX; }
+-            if (values & buttonGas->pinMask)        { ps3ReportAlt.wheel.gasPedal        = PS3_JOYSTICK_MIN; }
+-            if (values & buttonBrake->pinMask)      { ps3ReportAlt.wheel.brakePedal      = PS3_JOYSTICK_MIN; }
++            ps3WheelReport.buttonSouth  = gamepad->pressedB1();
++            ps3WheelReport.buttonEast   = gamepad->pressedB2();
++            ps3WheelReport.buttonWest   = gamepad->pressedB3();
++            ps3WheelReport.buttonNorth  = gamepad->pressedB4();
++            ps3WheelReport.buttonL1     = gamepad->pressedL1();
++            ps3WheelReport.buttonR1     = gamepad->pressedR1();
++            ps3WheelReport.buttonL2     = gamepad->pressedL2();
++            ps3WheelReport.buttonR2     = gamepad->pressedR2();
++            ps3WheelReport.buttonSelect = gamepad->pressedS1();
++            ps3WheelReport.buttonStart  = gamepad->pressedS2();
++            ps3WheelReport.buttonL3     = gamepad->pressedL3();
++            ps3WheelReport.buttonR3     = gamepad->pressedR3();
++
++            uint8_t const gas = gamepad->hasAnalogTriggers ? gamepad->state.rt : 0;
++            uint8_t const brake = gamepad->hasAnalogTriggers ? gamepad->state.lt : 0;
++            ps3WheelReport.gasPedal = (values & buttonGas->pinMask) ? 0 : PS3_JOYSTICK_MAX - gas;
++            ps3WheelReport.brakePedal = (values & buttonBrake->pinMask) ? 0 : PS3_JOYSTICK_MAX - brake;
++            ps3WheelReport.combinedPedals =
++                (PS3_JOYSTICK_MAX + ps3WheelReport.gasPedal - ps3WheelReport.brakePedal) / 2;
++
++            report = reinterpret_cast<const uint8_t *>(&ps3WheelReport);
++            report_size = sizeof(ps3WheelReport);
+         } else if (deviceType == InputModeDeviceType::INPUT_MODE_DEVICE_TYPE_HOTAS) {
+ 
+         }
+-
+-        report = (uint8_t*)&ps3ReportAlt;
+-        report_size = sizeof(ps3ReportAlt);
+     }
+ 
+     // Wake up TinyUSB device
+@@ -467,10 +498,18 @@ bool PS3Driver::process(Gamepad * gamepad) {
+ 
+     bool reportSent = false;
+ 
+-    if (memcmp(last_report, report, report_size) != 0)
+-    {
+-        // HID ready + report sent, copy previous report
+-        if (tud_hid_ready() && tud_hid_report(0, report, report_size) == true ) {
++    if (scheduler.needsReport() || memcmp(last_report, report, report_size) != 0) {
++        USBReportPriority priority{};
++        if (deviceType == InputModeDeviceType::INPUT_MODE_DEVICE_TYPE_GAMEPAD) {
++            // The standard report packs D-pad, buttons and PS/TP into bytes 2 through 4.
++            priority.digital = uint32_t{report[2]} | (uint32_t{report[3]} << 8) |
++                (static_cast<uint32_t>(report[4] & 0x03) << 16);
++            priority.triggers = uint32_t{ps3Report.buttonL2Analog} |
++                (uint32_t{ps3Report.buttonR2Analog} << 8);
++        }
++        bool const allowAnalogScheduling =
++            analogSchedulingAllowed && gamepad->getActiveDpadMode() == DPAD_MODE_DIGITAL;
++        if (scheduler.sendDirectReport(report, report_size, priority, allowAnalogScheduling)) {
+             memcpy(last_report, report, report_size);
+             reportSent = true;
+         }
+@@ -496,10 +535,11 @@ bool PS3Driver::process(Gamepad * gamepad) {
+         gamepad->auxState.playerID.value = (ps3Features.playerLED & 0x0F);
+     }
+ 
++    scheduler.endInputProcessing();
+     return reportSent;
+ }
+ 
+-// unknown
++// PS3 controller identification. The console requests 64 bytes including the report ID.
+ static constexpr uint8_t output_ps3_0x01[] = {
+     0x01, 0x04, 0x00, 0x0b, 0x0c, 0x01, 0x02, 0x18, 
+     0x18, 0x18, 0x18, 0x09, 0x0a, 0x10, 0x11, 0x12,
+@@ -511,11 +551,6 @@ static constexpr uint8_t output_ps3_0x01[] = {
+     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+ };
+ 
+-// same idea as above, but for non DS3 controllers
+-static constexpr uint8_t output_ps3_alt_0x01[] = {
+-    0x21, 0x26, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 
+-};
+-
+ // calibration data
+ static constexpr uint8_t output_ps3_0xef[] = {
+     0xef, 0x04, 0x00, 0x0b, 0x03, 0x01, 0xa0, 0x00,
+@@ -562,25 +597,95 @@ static constexpr uint8_t output_ps3_0xf8[] = {
+     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+ };
+ 
++static constexpr uint16_t PS3_FEATURE_REPLY_SIZE = 64;
++static_assert(PS3_FEATURE_REPLY_SIZE <= CFG_TUD_ENDPOINT0_BUFSIZE);
++
++bool PS3Driver::writeDs3FeatureReply(uint8_t reportId, uint8_t *reply) const {
++    memset(reply, 0, PS3_FEATURE_REPLY_SIZE);
++    switch (reportId) {
++        case PS3ReportTypes::PS3_FEATURE_01:
++            memcpy(reply + 1, output_ps3_0x01, sizeof(output_ps3_0x01));
++            reply[3] = 0x01;
++            reply[4] = 0x03;
++            break;
++        case PS3ReportTypes::PS3_GET_PAIRING_INFO:
++            reply[0] = PS3ReportTypes::PS3_GET_PAIRING_INFO;
++            memcpy(reply + 1, &ps3BTInfo, sizeof(ps3BTInfo));
++            break;
++        case PS3ReportTypes::PS3_FEATURE_F5:
++            // The generated address includes a leading zero in the F2 layout.
++            memcpy(reply + 2, ps3BTInfo.hostAddress + 1, sizeof(ps3BTInfo.hostAddress) - 1);
++            break;
++        case PS3ReportTypes::PS3_FEATURE_EF:
++        case PS3ReportTypes::PS3_FEATURE_F8:
++            // F8 echoes the selected calibration page with a different header.
++            memcpy(reply + 1, output_ps3_0xef, sizeof(output_ps3_0xef));
++            reply[3] = 0x01;
++            reply[4] = 0x03;
++            reply[7] = efByte;
++            if (reportId == PS3ReportTypes::PS3_FEATURE_F8) {
++                reply[1] = 0x02;
++                reply[2] = 0x00;
++                reply[3] = 0x00;
++            }
++            break;
++        case PS3ReportTypes::PS3_FEATURE_F7:
++            reply[0] = 0x01;
++            memcpy(reply + 2, output_ps3_0xf7, MIN(sizeof(output_ps3_0xf7), PS3_FEATURE_REPLY_SIZE - 2));
++            break;
++        default:
++            return false;
++    }
++    return true;
++}
++
++bool PS3Driver::ds3ControlTransfer(uint8_t rhport, uint8_t stage, tusb_control_request_t const *request) {
++    if (stage == CONTROL_STAGE_SETUP &&
++        request->bmRequestType_bit.direction == TUSB_DIR_IN &&
++        request->bmRequestType_bit.type == TUSB_REQ_TYPE_CLASS &&
++        request->bmRequestType_bit.recipient == TUSB_REQ_RCPT_INTERFACE &&
++        request->wIndex == 0 && request->bRequest == HID_REQ_CONTROL_GET_REPORT) {
++        PS3Driver *driver = static_cast<PS3Driver *>(DriverManager::getInstance().getDriver());
++        uint8_t const reportType = tu_u16_high(request->wValue);
++        uint8_t const reportId = tu_u16_low(request->wValue);
++        if (reportType == HID_REPORT_TYPE_FEATURE) {
++            // Send the complete DS3 frame so the generic HID handler cannot prepend an ID.
++            uint8_t *reply = usbd_get_ctrl_buf();
++            if (driver->writeDs3FeatureReply(reportId, reply)) {
++                return tud_control_xfer(rhport, request, reply, PS3_FEATURE_REPLY_SIZE);
++            }
++        } else if (reportType == HID_REPORT_TYPE_INPUT && reportId == driver->ps3Report.reportID) {
++            return tud_control_xfer(rhport, request, &driver->ps3Report, sizeof(PS3Report));
++        }
++    }
++    return hidd_control_xfer_cb(rhport, stage, request);
++}
++
+ // tud_hid_get_report_cb
+ uint16_t PS3Driver::get_report(uint8_t report_id, hid_report_type_t report_type, uint8_t *buffer, uint16_t reqlen) {
+     //printf("[PS3Driver::get_report] (%02x, %02x, %d)\n", report_id, report_type, reqlen);
+ 
+     if ( report_type == HID_REPORT_TYPE_INPUT ) {
+-        memcpy(buffer, &ps3Report, sizeof(PS3Report));
+-        return sizeof(PS3Report);
+-    } else if ( report_type == HID_REPORT_TYPE_FEATURE ) {
++        const void *input = &ps3Report;
++        uint16_t reportSize = sizeof(ps3Report);
++        if (deviceType == InputModeDeviceType::INPUT_MODE_DEVICE_TYPE_WHEEL) {
++            input = &ps3WheelReport;
++            reportSize = sizeof(ps3WheelReport);
++        } else if (deviceType != InputModeDeviceType::INPUT_MODE_DEVICE_TYPE_GAMEPAD) {
++            input = &ps3ReportAlt;
++            reportSize = sizeof(ps3ReportAlt);
++        }
++        uint16_t const responseLen = MIN(reqlen, reportSize);
++        memcpy(buffer, input, responseLen);
++        return responseLen;
++    } else if (report_type == HID_REPORT_TYPE_FEATURE &&
++               deviceType != InputModeDeviceType::INPUT_MODE_DEVICE_TYPE_WHEEL) {
+         uint16_t responseLen = 0;
+         uint8_t ctr = 0;
+         switch(report_id) {
+             case PS3ReportTypes::PS3_FEATURE_01:
+-                if (deviceType != InputModeDeviceType::INPUT_MODE_DEVICE_TYPE_GAMEPAD) {
+-                    responseLen = MIN(reqlen, sizeof(output_ps3_0x01));
+-                    memcpy(buffer, output_ps3_0x01, responseLen);
+-                } else {
+-                    responseLen = MIN(reqlen, sizeof(output_ps3_alt_0x01));
+-                    memcpy(buffer, output_ps3_alt_0x01, responseLen);
+-                }
++                responseLen = MIN(reqlen, sizeof(output_ps3_0x01));
++                memcpy(buffer, output_ps3_0x01, responseLen);
+                 return responseLen;
+             case PS3ReportTypes::PS3_FEATURE_EF:
+                 responseLen = MIN(reqlen, sizeof(output_ps3_0xef));
+@@ -615,6 +720,10 @@ uint16_t PS3Driver::get_report(uint8_t report_id, hid_report_type_t report_type,
+ }
+ 
+ void PS3Driver::set_report(uint8_t report_id, hid_report_type_t report_type, uint8_t const *buffer, uint16_t bufsize) {
++    if (deviceType == InputModeDeviceType::INPUT_MODE_DEVICE_TYPE_WHEEL) {
++        return;
++    }
++
+     //printf("[PS3Driver::set_report] (%02x, %02x, %d)\n", report_id, report_type, bufsize);
+     //for(uint16_t i = 0; i < bufsize; i++) {
+     //    printf("%02x ", buffer[i]);
+@@ -672,6 +781,9 @@ const uint8_t * PS3Driver::get_descriptor_device_cb() {
+ }
+ 
+ const uint8_t * PS3Driver::get_hid_descriptor_report_cb(uint8_t itf) {
++    if (deviceType == InputModeDeviceType::INPUT_MODE_DEVICE_TYPE_WHEEL) {
++        return ps3_wheel_report_descriptor;
++    }
+     if (deviceType != InputModeDeviceType::INPUT_MODE_DEVICE_TYPE_GAMEPAD) {
+         return ps3_alt_report_descriptor;
+     } else {
+@@ -680,6 +792,9 @@ const uint8_t * PS3Driver::get_hid_descriptor_report_cb(uint8_t itf) {
+ }
+ 
+ const uint8_t * PS3Driver::get_descriptor_configuration_cb(uint8_t index) {
++    if (deviceType == InputModeDeviceType::INPUT_MODE_DEVICE_TYPE_WHEEL) {
++        return ps3_wheel_configuration_descriptor;
++    }
+     if (deviceType != InputModeDeviceType::INPUT_MODE_DEVICE_TYPE_GAMEPAD) {
+         return ps3_alt_configuration_descriptor;
+     } else {
+diff --git a/src/drivers/ps4/PS4Driver.cpp b/src/drivers/ps4/PS4Driver.cpp
+index 08721f21..22ab8665 100644
+--- a/src/drivers/ps4/PS4Driver.cpp
++++ b/src/drivers/ps4/PS4Driver.cpp
+@@ -474,7 +474,7 @@ bool PS4Driver::process(Gamepad * gamepad) {
+         scheduler.resetInputTiming();
+     }
+     scheduler.beginInputProcessing();
+-    Mask_t values = Storage::getInstance().GetGamepad()->debouncedGpio;
++    const Mask_t values = gamepad->debouncedGpio;
+     switch (gamepad->state.dpad & GAMEPAD_MASK_DPAD)
+     {
+         case GAMEPAD_MASK_UP:                        ps4Report.dpad = PS4_HAT_UP;        break;
+@@ -749,7 +749,9 @@ bool PS4Driver::process(Gamepad * gamepad) {
+                 (static_cast<uint64_t>(!touchpadData.p2.unpressed) << 23);
+         }
+         // Keep touch gestures in order, including button-emulated touch positions.
+-        bool const allowAnalogScheduling = options.inputMode == INPUT_MODE_PS4 && analogSchedulingAllowed &&
++        bool const allowAnalogScheduling =
++            (options.inputMode == INPUT_MODE_PS4 || options.inputMode == INPUT_MODE_PS5) &&
++            analogSchedulingAllowed &&
+             gamepad->getActiveDpadMode() == DPAD_MODE_DIGITAL &&
+             touchpadData.p1.unpressed && touchpadData.p2.unpressed;
+         if (scheduler.sendDirectReport(report, report_size, priority, allowAnalogScheduling)) {
+diff --git a/src/drivers/shared/USBReportScheduler.cpp b/src/drivers/shared/USBReportScheduler.cpp
+index a2e72237..7b4d228b 100644
+--- a/src/drivers/shared/USBReportScheduler.cpp
++++ b/src/drivers/shared/USBReportScheduler.cpp
+@@ -12,6 +12,7 @@
+ #include "pico/platform.h"
+ #include "pico/time.h"
+ 
++#include "hardware/irq.h"
+ #include "hardware/structs/usb.h"
+ #include "hardware/structs/usb_dpram.h"
+ #include "hardware/sync.h"
+@@ -30,6 +31,17 @@ static inline uint32_t boundedElapsedUs(uint32_t elapsedUs) {
+     return elapsedUs == UINT32_MAX ? elapsedUs : elapsedUs + TIME_US_32_RESOLUTION_US;
+ }
+ 
++// Consumed by the next class SOF callback on this core, and discarded at reset.
++static volatile uint32_t preSofClearNak;
++
++static __force_inline bool unarmedEndpoint(uint8_t ep, uint32_t mask) {
++    uint32_t const occupied = USB_BUF_CTRL_AVAIL | USB_BUF_CTRL_FULL | USB_BUF_CTRL_STALL;
++    uint32_t const ctrl = usb_dpram->ep_ctrl[ep - 1].in;
++    uint32_t const enabled = EP_CTRL_ENABLE_BITS | EP_CTRL_INTERRUPT_ON_NAK;
++    return (ctrl & (enabled | EP_CTRL_INTERRUPT_ON_STALL)) == enabled && !(usb_hw->abort & mask) &&
++        !(usb_dpram->ep_buf_ctrl[ep].in & (occupied | (occupied << 16)));
++}
++
+ USBReportScheduler &__not_in_flash_func(USBReportScheduler::getInstance)() {
+     static USBReportScheduler instance;
+     return instance;
+@@ -41,10 +53,54 @@ void USBReportScheduler::configure(uint8_t endpoint, bool stageReports) {
+     stageReportsAllowed = stageReports;
+ }
+ 
++void USBReportScheduler::resetHid(uint8_t rhport) {
++    hidd_reset(rhport);
++    getInstance().reset();
++}
++
++uint16_t USBReportScheduler::openHid(uint8_t rhport, tusb_desc_interface_t const *itf, uint16_t maxLen) {
++    uint16_t const len = hidd_open(rhport, itf, maxLen);
++    // Interface zero carries gameplay. Optional HID functions keep their own endpoints.
++    if (len == 0 || itf->bInterfaceNumber != 0) return len;
++
++    // hidd_open validates the interface, HID descriptor, and interrupt endpoints.
++    uint8_t const *desc = tu_desc_next(tu_desc_next(itf));
++    for (uint8_t i = 0; i < itf->bNumEndpoints; ++i, desc = tu_desc_next(desc)) {
++        tusb_desc_endpoint_t const *ep = reinterpret_cast<tusb_desc_endpoint_t const *>(desc);
++        if (tu_edpt_dir(ep->bEndpointAddress) == TUSB_DIR_IN) {
++            USBReportScheduler &scheduler = getInstance();
++            scheduler.configure(ep->bEndpointAddress);
++            scheduler.start();
++            break;
++        }
++    }
++    return len;
++}
++
++bool USBReportScheduler::onHidTransfer(uint8_t rhport, uint8_t epAddr, xfer_result_t result, uint32_t bytes) {
++    USBReportScheduler &scheduler = getInstance();
++    if (epAddr == scheduler.endpoint) {
++        bool const scheduled = scheduler.hasPendingReport();
++        if (result == XFER_RESULT_SUCCESS) {
++            scheduler.onReportComplete();
++        } else {
++            scheduler.onReportFailed();
++        }
++        if (scheduled) return true;
++    }
++    return hidd_xfer_cb(rhport, epAddr, result, bytes);
++}
++
+ void USBReportScheduler::start() {
+     uint8_t const epNum = tu_edpt_number(endpoint);
+     if ((tu_edpt_dir(endpoint) == TUSB_DIR_IN) && epNum != 0 && epNum < USB_NUM_ENDPOINTS) {
+-        // Latch polls while unarmed without enabling another USB interrupt.
++        static bool handlerInstalled = false;
++        queueNakSupported = rp2040_chip_version() >= 2;
++        if (queueNakSupported && !handlerInstalled) {
++            irq_add_shared_handler(USBCTRL_IRQ, onQueueNak, PICO_SHARED_IRQ_HANDLER_HIGHEST_ORDER_PRIORITY);
++            handlerInstalled = true;
++        }
++        // Latch polls even while the NAK interrupt is disabled.
+         usb_hw->ep_nak_stall_status = 1u << (2 * epNum);
+         usb_dpram->ep_ctrl[epNum - 1].in |= EP_CTRL_INTERRUPT_ON_NAK;
+         // The class SOF callback runs in the ISR; no queued application SOF event.
+@@ -58,11 +114,13 @@ void USBReportScheduler::reset() {
+     stagedClaimed = false;
+     stagedFlushRequired = false;
+     uint32_t const irqState = save_and_disable_interrupts();
++    preSofClearNak = 0;
+     lastSofUs = 0;
+     sofEpoch = 0;
+     sofTimingReady = false;
+     inputTimingResetPending = false;
+     reportPendingAtSof = false;
++    queueNakSupported = false;
+     lastSofFrame = 0;
+     resetPollTiming();
+     restore_interrupts(irqState);
+@@ -113,19 +171,82 @@ void __not_in_flash_func(USBReportScheduler::noteHostPoll)(uint32_t frame) {
+     lastPollValid = true;
+ }
+ 
++void __not_in_flash_func(USBReportScheduler::consumeNak)(uint32_t nakMask, bool observedUnarmed) {
++    if (stagedLength != 0) stagedFlushRequired = true;
++    usb_hw->ep_nak_stall_status = nakMask; // W1C: leave other endpoints alone.
++    if (!sofTimingReady || (usb_hw->ints & USB_INTS_DEV_SOF_BITS)) {
++        resetPollTiming();
++        return;
++    }
++
++    noteHostPoll(sofEpoch);
++    // A submission that crossed an unarmed SOF can see the new poll after publication.
++    bool const serviced = observedUnarmed || (pendingOwned
++        ? pendingSofEpochValid && pendingSofEpoch == sofEpoch && !reportPendingAtSof &&
++            servicedSofEpochValid && sofEpoch - servicedSofEpoch == 1
++        : !usbd_edpt_busy(0, endpoint));
++    if (serviced) {
++        servicedSofEpoch = sofEpoch;
++        servicedSofEpochValid = true;
++    }
++}
++
++void __not_in_flash_func(USBReportScheduler::onQueueNak)() {
++    USBReportScheduler &scheduler = getInstance();
++    uint32_t const flags = usb_hw->ints;
++    if (flags & USB_INTS_DEV_SOF_BITS) {
++        uint32_t const nakAtIrq = usb_hw->ep_nak_stall_status;
++        preSofClearNak = 0;
++        // A shared handler can execute on either side of TinyUSB's SOF_RD read.
++        // Only the hardware's still-pending SOF establishes the lower time bound.
++        if (!(flags & USB_INTS_BUS_RESET_BITS) && scheduler.queueNakSupported &&
++            !scheduler.pendingOwned && !scheduler.stagedLength) {
++            uint8_t const ep = tu_edpt_number(scheduler.endpoint);
++            uint32_t const mask = 1u << (2 * ep);
++            if (!(nakAtIrq & mask) && unarmedEndpoint(ep, mask)) preSofClearNak = mask;
++        }
++    }
++    if (!scheduler.queueNakActive || !(flags & USB_INTS_EP_STALL_NAK_BITS)) return;
++
++    uint8_t const epNum = tu_edpt_number(scheduler.endpoint);
++    uint32_t const nakMask = 1u << (2 * epNum);
++    uint32_t const owned = USB_BUF_CTRL_AVAIL | USB_BUF_CTRL_FULL;
++    uint32_t const endpointControl = usb_dpram->ep_ctrl[epNum - 1].in;
++    // AVAIL and FULL remain set for an IN packet awaiting a retry.
++    if (scheduler.queueNakEpoch == scheduler.sofEpoch &&
++        !(usb_hw->ints & (USB_INTS_DEV_SOF_BITS | USB_INTS_BUS_RESET_BITS)) &&
++        (endpointControl & EP_CTRL_ENABLE_BITS) && (usb_hw->ep_nak_stall_status & nakMask) &&
++        !(usb_hw->abort & nakMask) &&
++        !(usb_dpram->ep_buf_ctrl[epNum].in & (owned | (owned << 16)))) {
++        scheduler.queueNakObserved = true;
++    }
++    // The status remains latched for the normal scheduler path.
++    hw_clear_bits(&usb_hw->inte, USB_INTE_EP_STALL_NAK_BITS);
++}
++
+ void __not_in_flash_func(USBReportScheduler::onSof)(uint8_t rhport, uint32_t frameCount) {
+     (void)rhport;
++    uint32_t const nakAtEntry = usb_hw->ep_nak_stall_status;
++    uint32_t const earlyClear = preSofClearNak;
++    preSofClearNak = 0;
+     USBReportScheduler &scheduler = getInstance();
+     uint32_t const now = time_us_32();
+     uint8_t const epNum = tu_edpt_number(scheduler.endpoint);
+     if ((tu_edpt_dir(scheduler.endpoint) == TUSB_DIR_IN) && epNum != 0 && epNum < USB_NUM_ENDPOINTS) {
+         uint32_t const nakMask = 1u << (2 * epNum);
+-        // Keep missed-poll evidence for staged input without attributing its frame.
+         if (scheduler.stagedLength != 0 && (usb_hw->ep_nak_stall_status & nakMask)) {
+             scheduler.stagedFlushRequired = true;
+         }
+-        // Discard earlier NAKs before opening this frame's observation window.
+-        usb_hw->ep_nak_stall_status = nakMask;
++        // A NAK latched after entry belongs to this frame's observation window.
++        if (nakAtEntry & nakMask) {
++            bool const fresh = earlyClear == nakMask && scheduler.sofTimingReady &&
++                ((frameCount - scheduler.lastSofFrame) & USB_SOF_RD_BITS) == 1 &&
++                now - scheduler.lastSofUs < 2 * USB_FULL_SPEED_FRAME_US &&
++                !scheduler.pendingOwned && !scheduler.stagedLength &&
++                !(usb_hw->ints & (USB_INTS_DEV_SOF_BITS | USB_INTS_BUS_RESET_BITS)) &&
++                unarmedEndpoint(epNum, nakMask);
++            if (!fresh) usb_hw->ep_nak_stall_status = nakMask;
++        }
+     }
+     // Also catch pauses hidden by the USB frame counter's 11-bit wrap.
+     if (scheduler.sofTimingReady &&
+@@ -157,22 +278,7 @@ void __not_in_flash_func(USBReportScheduler::beginInputProcessing)() {
+     }
+     uint32_t const nakMask = 1u << (2 * tu_edpt_number(endpoint));
+     if (usb_hw->ep_nak_stall_status & nakMask) {
+-        // A poll while staged expires this packet's wait, even if cadence agrees.
+-        if (stagedLength != 0) stagedFlushRequired = true;
+-        usb_hw->ep_nak_stall_status = nakMask; // W1C: leave other endpoints alone.
+-        // Only attribute a NAK when both observations are in the same frame.
+-        if (sofTimingReady &&
+-            !(usb_hw->ints & USB_INTS_DEV_SOF_BITS)) {
+-            noteHostPoll(sofEpoch);
+-            // An idle NAK also completes this interrupt endpoint's service
+-            // opportunity; only a newly queued report may then be replaced.
+-            if (!pendingOwned && !usbd_edpt_busy(0, endpoint)) {
+-                servicedSofEpoch = sofEpoch;
+-                servicedSofEpochValid = true;
+-            }
+-        } else {
+-            resetPollTiming();
+-        }
++        consumeNak(nakMask);
+     }
+     uint32_t const windowEpoch = sofEpoch;
+     uint32_t const windowFrames = pollTimingReady ? pollIntervalFrames : 1;
+@@ -235,7 +341,7 @@ bool __not_in_flash_func(USBReportScheduler::hasSchedulingWindow)() const {
+     uint32_t const now = time_us_32();
+     uint32_t const irqState = save_and_disable_interrupts();
+     uint32_t const sofUs = lastSofUs;
+-    bool const timingReady = sofTimingReady;
++    bool const timingReady = sofTimingReady && !(usb_hw->ints & USB_INTS_DEV_SOF_BITS);
+     bool const pollReady = pollTimingReady;
+     uint32_t const framesSincePoll = sofEpoch - lastPollSofEpoch;
+     uint32_t const pollFrames = pollIntervalFrames;
+@@ -283,9 +389,41 @@ bool __not_in_flash_func(USBReportScheduler::hasSchedulingWindow)() const {
+         maxInputIntervalUs - currentProcessingUs < budgetUs - reportProcessingUs;
+ }
+ 
++bool __not_in_flash_func(USBReportScheduler::captureQueueTiming)(
++        uint32_t &epoch, bool allowReplacement, bool watchForNak) {
++    uint32_t irqState = save_and_disable_interrupts();
++    if (allowReplacement) {
++        if (usb_hw->ints & USB_INTS_DEV_SOF_BITS) {
++            // Give a pending SOF one chance to run before the transfer starts.
++            restore_interrupts(irqState);
++            irqState = save_and_disable_interrupts();
++        }
++        uint32_t const nakMask = 1u << (2 * tu_edpt_number(endpoint));
++        if (usb_hw->ep_nak_stall_status & nakMask) {
++            consumeNak(nakMask);
++        }
++    }
++
++    epoch = sofEpoch;
++    bool const replaceable = allowReplacement && sofTimingReady &&
++        servicedSofEpochValid && servicedSofEpoch == epoch &&
++        !(usb_hw->ints & USB_INTS_DEV_SOF_BITS);
++    if (watchForNak && queueNakSupported && !replaceable && sofTimingReady && !reportPendingAtSof &&
++        !inputTimingResetPending && servicedSofEpochValid && epoch - servicedSofEpoch == 1 &&
++        !(usb_hw->ints & (USB_INTS_DEV_SOF_BITS | USB_INTS_BUS_RESET_BITS))) {
++        queueNakEpoch = epoch;
++        queueNakObserved = false;
++        queueNakActive = true;
++        hw_set_bits(&usb_hw->inte, USB_INTE_EP_STALL_NAK_BITS);
++    }
++    restore_interrupts(irqState);
++    return replaceable;
++}
++
+ bool __not_in_flash_func(USBReportScheduler::sendDirectReport)(
+         void const *report, uint16_t len, USBReportPriority const &priority,
+         bool allowAnalogScheduling) {
++    if (len > sizeof(stagedReport) || (len != 0 && !report)) return false;
+     if (stagedLength != 0) {
+         if (!allowAnalogScheduling || len != stagedLength || !canCoalesce(priority)) {
+             // Deliver an earlier edge before accepting its reversal or a mixed transition.
+@@ -299,7 +437,7 @@ bool __not_in_flash_func(USBReportScheduler::sendDirectReport)(
+     }
+ 
+     if (stageReportsAllowed && allowAnalogScheduling && !reportRequired &&
+-        len != 0 && len <= sizeof(stagedReport) && !pendingOwned &&
++        len != 0 && !pendingOwned &&
+         pollTimingReady && hasSchedulingWindow() && tud_ready() &&
+         endpoint != 0 && !usbd_edpt_busy(0, endpoint) && usbd_edpt_claim(0, endpoint)) {
+         // Reserve the endpoint so protocol replies cannot overtake accepted input.
+@@ -318,24 +456,47 @@ bool __not_in_flash_func(USBReportScheduler::sendDirectReport)(
+         return false;
+     }
+ 
+-    if (tud_ready() && endpoint != 0 && !usbd_edpt_busy(0, endpoint) &&
++    if (!pendingOwned && tud_ready() && endpoint != 0 && !usbd_edpt_busy(0, endpoint) &&
+         usbd_edpt_claim(0, endpoint)) {
+-        uint32_t const irqState = save_and_disable_interrupts();
+-        uint32_t const queueSofEpoch = sofEpoch;
+-        bool const replaceable = allowAnalogScheduling &&
+-            sofTimingReady && servicedSofEpochValid &&
+-            servicedSofEpoch == queueSofEpoch;
+-        restore_interrupts(irqState);
++        if (len != 0) memcpy(stagedReport, report, len);
++        uint32_t queueSofEpoch;
++        bool const watchForNak = allowAnalogScheduling && !reportRequired && priority == deliveredPriority;
++        bool replaceable = captureQueueTiming(queueSofEpoch, allowAnalogScheduling, watchForNak);
++        if (watchForNak && !replaceable && queueSofEpoch != sofEpoch) {
++            // A SOF can interrupt captureQueueTiming immediately before it returns.
++            // The transfer is still unpublished. Bracket this frame's poll once.
++            uint32_t const irqState = save_and_disable_interrupts();
++            uint8_t const ep = tu_edpt_number(endpoint);
++            uint32_t const mask = 1u << (2 * ep);
++            if (sofEpoch - queueSofEpoch == 1 && sofTimingReady && !inputTimingResetPending &&
++                !reportPendingAtSof && !queueNakActive && queueNakSupported &&
++                servicedSofEpochValid && servicedSofEpoch == queueSofEpoch &&
++                !pendingOwned && !reportRequired && tud_ready() &&
++                !(usb_hw->ints & (USB_INTS_DEV_SOF_BITS | USB_INTS_BUS_RESET_BITS)) &&
++                unarmedEndpoint(ep, mask)) {
++                replaceable = captureQueueTiming(queueSofEpoch, true, true);
++            }
++            restore_interrupts(irqState);
++        }
+ 
+-        bool const queued = usbd_edpt_xfer(
+-            0, endpoint, const_cast<uint8_t *>(static_cast<uint8_t const *>(report)), len, false);
+-        if (queued) {
+-            uint32_t const queuedIrqState = save_and_disable_interrupts();
+-            noteQueued(priority, queueSofEpoch,
+-                       replaceable && sofEpoch == queueSofEpoch);
+-            restore_interrupts(queuedIrqState);
+-            return true;
++        bool const queued = usbd_edpt_xfer(0, endpoint, stagedReport, len, false);
++        uint32_t const queuedIrqState = save_and_disable_interrupts();
++        if (queueNakActive) {
++            hw_clear_bits(&usb_hw->inte, USB_INTE_EP_STALL_NAK_BITS);
++            queueNakActive = false;
++            uint8_t const epNum = tu_edpt_number(endpoint);
++            uint32_t const nakMask = 1u << (2 * epNum);
++            if (queued && queueNakObserved && queueSofEpoch == sofEpoch && !inputTimingResetPending &&
++                !(usb_hw->ints & (USB_INTS_DEV_SOF_BITS | USB_INTS_BUS_RESET_BITS)) &&
++                (usb_hw->ep_nak_stall_status & nakMask) &&
++                (usb_dpram->ep_ctrl[epNum - 1].in & EP_CTRL_ENABLE_BITS)) {
++                consumeNak(nakMask, true);
++                replaceable = servicedSofEpochValid && servicedSofEpoch == queueSofEpoch;
++            }
+         }
++        if (queued) noteQueued(priority, queueSofEpoch, replaceable);
++        restore_interrupts(queuedIrqState);
++        if (queued) return true;
+         usbd_edpt_release(0, endpoint);
+     }
+ 
+@@ -353,6 +514,8 @@ bool __not_in_flash_func(USBReportScheduler::tryReplace)(
+ 
+     bool const replaced = replacePendingInBuffer(report, len);
+     if (replaced) {
++        // A later CLEAR_FEATURE can re-arm this packet from TinyUSB's original pointer.
++        if (len != 0) memcpy(stagedReport, report, len);
+         pendingPriority = priority;
+         pendingPriorityUnchanged = false;
+     }
+@@ -384,11 +547,8 @@ bool __not_in_flash_func(USBReportScheduler::flushStagedReport)() {
+     if (!stagedClaimed) stagedClaimed = usbd_edpt_claim(0, endpoint);
+     if (!stagedClaimed) return false;
+ 
+-    uint32_t const irqState = save_and_disable_interrupts();
+-    uint32_t const queueSofEpoch = sofEpoch;
+-    bool const replaceable = sofTimingReady && servicedSofEpochValid &&
+-        servicedSofEpoch == queueSofEpoch;
+-    restore_interrupts(irqState);
++    uint32_t queueSofEpoch;
++    bool const replaceable = captureQueueTiming(queueSofEpoch, true);
+ 
+     if (!usbd_edpt_xfer(0, endpoint, stagedReport, stagedLength, false)) {
+         // TinyUSB releases a failed transfer's claim; retain the accepted bytes.
+@@ -399,7 +559,7 @@ bool __not_in_flash_func(USBReportScheduler::flushStagedReport)() {
+     stagedClaimed = false;
+     stagedFlushRequired = false;
+     uint32_t const queuedIrqState = save_and_disable_interrupts();
+-    noteQueued(pendingPriority, queueSofEpoch, replaceable && sofEpoch == queueSofEpoch);
++    noteQueued(pendingPriority, queueSofEpoch, replaceable);
+     restore_interrupts(queuedIrqState);
+     return true;
+ }
+@@ -407,12 +567,20 @@ bool __not_in_flash_func(USBReportScheduler::flushStagedReport)() {
+ void __not_in_flash_func(USBReportScheduler::noteQueued)(
+         USBReportPriority const &priority, uint32_t queuedSofEpoch,
+         bool replaceable) {
++    if (replaceable && sofEpoch - queuedSofEpoch == 1 && !inputTimingResetPending &&
++        !reportPendingAtSof && !(usb_hw->ints & USB_INTS_DEV_SOF_BITS)) {
++        uint32_t const armed = USB_BUF_CTRL_AVAIL | USB_BUF_CTRL_FULL;
++        // A completed transfer awaiting its callback no longer owns the USB buffer.
++        if ((usb_dpram->ep_buf_ctrl[tu_edpt_number(endpoint)].in & armed) == armed) {
++            queuedSofEpoch = sofEpoch;
++        }
++    }
+     pendingPriority = priority;
+     pendingPriorityUnchanged = priority == deliveredPriority;
+     pendingOwned = true;
+     reportRequired = false;
+     pendingSofEpoch = queuedSofEpoch;
+-    pendingSofEpochValid = replaceable;
++    pendingSofEpochValid = replaceable && sofEpoch == queuedSofEpoch;
+ }
+ 
+ void USBReportScheduler::onReportComplete() {
+@@ -508,7 +676,7 @@ bool __no_inline_not_in_flash_func(USBReportScheduler::replacePendingInBuffer)(
+         uint8_t * const dpramBuffer = reinterpret_cast<uint8_t *>(usb_dpram) +
+             (endpointControl & 0xffffu);
+         *bufferControl = 0;
+-        memcpy(dpramBuffer, report, len);
++        if (len != 0) memcpy(dpramBuffer, report, len);
+         *bufferControl = savedControl & ~USB_BUF_CTRL_AVAIL;
+         busy_wait_at_least_cycles(12);
+         *bufferControl = savedControl;
+diff --git a/src/drivers/sinput/SInputDriver.cpp b/src/drivers/sinput/SInputDriver.cpp
+index b93d13c1..4a3268dc 100644
+--- a/src/drivers/sinput/SInputDriver.cpp
++++ b/src/drivers/sinput/SInputDriver.cpp
+@@ -6,6 +6,8 @@
+ #include "drivers/sinput/SInputDriver.h"
+ #include "drivers/sinput/SInputDescriptors.h"
+ #include "drivers/shared/driverhelper.h"
++#include "drivers/shared/InputReportPolicy.h"
++#include "drivers/shared/USBReportScheduler.h"
+ #include "storagemanager.h"
+ #include "usbfunctionmanager.h"
+ 
+@@ -130,16 +132,24 @@ void SInputDriver::initialize() {
+ 		.name = "SInput",
+ 	#endif
+ 		.init = hidd_init,
+-		.reset = hidd_reset,
+-		.open = hidd_open,
++		.reset = USBReportScheduler::resetHid,
++		.open = USBReportScheduler::openHid,
+ 		.control_xfer_cb = hid_control_xfer_cb,
+-		.xfer_cb = hidd_xfer_cb,
+-		.sof = NULL
++		.xfer_cb = USBReportScheduler::onHidTransfer,
++		.sof = USBReportScheduler::onSof
+ 	};
+ }
+ 
+ // Generate HID report from gamepad and send to TUSB Device
+ bool SInputDriver::process(Gamepad * gamepad) {
++	USBReportScheduler &scheduler = USBReportScheduler::getInstance();
++	if (analogSchedulingProfile != gamepad->lastReinitProfileNumber) {
++		analogSchedulingProfile = gamepad->lastReinitProfileNumber;
++		analogSchedulingAllowed = !hasDigitalAxisMappings();
++		scheduler.resetInputTiming();
++	}
++	scheduler.beginInputProcessing();
++
+ 	sinputReport.report_id = SINPUT_INPUT_REPORT_ID;
+ 	sinputReport.imu_timestamp_us = static_cast<uint32_t>(getMicro());
+ 	sinputReport.left_x = static_cast<int16_t>(gamepad->state.lx - 0x8000);
+@@ -245,27 +255,24 @@ bool SInputDriver::process(Gamepad * gamepad) {
+ 	if (tud_suspended())
+ 		tud_remote_wakeup();
+ 
++	bool reportSent = false;
+ 	if (isReportQueued) {
+ 		if (tud_hid_ready() && tud_hid_report(0, queuedReport, sizeof(queuedReport)) == true) {
+ 			isReportQueued = false;
+-			return true;
++			reportSent = true;
+ 		}
+-
+-		return false;
+-	}
+-
+-	void * report = &sinputReport;
+-	uint16_t report_size = sizeof(sinputReport);
+-	if (memcmp(last_report, report, report_size) != 0)
+-	{
+-		// HID ready + report sent, copy previous report
+-		if (tud_hid_ready() && tud_hid_report(0, report, report_size) == true ) {
+-			memcpy(last_report, report, report_size);
+-			return true;
++	} else if (scheduler.needsReport() || memcmp(last_report, &sinputReport, sizeof(sinputReport)) != 0) {
++		USBReportPriority const priority{sinputReport.buttons,
++			static_cast<uint16_t>(sinputReport.trigger_l) |
++				(uint32_t{static_cast<uint16_t>(sinputReport.trigger_r)} << 16)};
++		bool const allowAnalogScheduling = analogSchedulingAllowed && gamepad->getActiveDpadMode() == DPAD_MODE_DIGITAL;
++		if (scheduler.sendDirectReport(&sinputReport, sizeof(sinputReport), priority, allowAnalogScheduling)) {
++			memcpy(last_report, &sinputReport, sizeof(sinputReport));
++			reportSent = true;
+ 		}
+ 	}
+-	
+-	return false;
++	scheduler.endInputProcessing();
++	return reportSent;
+ }
+ 
+ // tud_hid_get_report_cb
+diff --git a/src/drivers/switch/SwitchDriver.cpp b/src/drivers/switch/SwitchDriver.cpp
+index 3bef833c..423333a0 100644
+--- a/src/drivers/switch/SwitchDriver.cpp
++++ b/src/drivers/switch/SwitchDriver.cpp
+@@ -1,5 +1,7 @@
+ #include "drivers/switch/SwitchDriver.h"
+ #include "drivers/shared/driverhelper.h"
++#include "drivers/shared/InputReportPolicy.h"
++#include "drivers/shared/USBReportScheduler.h"
+ 
+ void SwitchDriver::initialize() {
+ 	switchReport = {
+@@ -17,15 +19,23 @@ void SwitchDriver::initialize() {
+ 		.name = "SWITCH",
+ 	#endif
+ 		.init = hidd_init,
+-		.reset = hidd_reset,
+-		.open = hidd_open,
++		.reset = USBReportScheduler::resetHid,
++		.open = USBReportScheduler::openHid,
+ 		.control_xfer_cb = hidd_control_xfer_cb,
+-		.xfer_cb = hidd_xfer_cb,
+-		.sof = NULL
++		.xfer_cb = USBReportScheduler::onHidTransfer,
++		.sof = USBReportScheduler::onSof
+ 	};
+ }
+ 
+ bool SwitchDriver::process(Gamepad * gamepad) {
++	USBReportScheduler &scheduler = USBReportScheduler::getInstance();
++	if (analogSchedulingProfile != gamepad->lastReinitProfileNumber) {
++		analogSchedulingProfile = gamepad->lastReinitProfileNumber;
++		analogSchedulingAllowed = !hasDigitalAxisMappings();
++		scheduler.resetInputTiming();
++	}
++	scheduler.beginInputProcessing();
++
+ 	switch (gamepad->state.dpad & GAMEPAD_MASK_DPAD)
+ 	{
+ 		case GAMEPAD_MASK_UP:                        switchReport.hat = SWITCH_HAT_UP;        break;
+@@ -73,16 +83,17 @@ bool SwitchDriver::process(Gamepad * gamepad) {
+ 	if (tud_suspended())
+ 		tud_remote_wakeup();
+ 
+-	void * report = &switchReport;
+-	uint16_t report_size = sizeof(switchReport);
+-	if (memcmp(last_report, report, report_size) != 0) {
+-		// HID ready + report sent, copy previous report
+-		if (tud_hid_ready() && tud_hid_report(0, report, report_size) == true ) {
+-			memcpy(last_report, report, report_size);
+-			return true;
+-		}
++	bool sent = false;
++	if (scheduler.needsReport() || memcmp(last_report, &switchReport, sizeof(switchReport)) != 0) {
++		USBReportPriority priority{switchReport.buttons};
++		// Neutral is a distinct hat position and must reach the host between directions.
++		priority.digital |= uint32_t{1} << (16 + switchReport.hat);
++		bool const allowAnalogScheduling = analogSchedulingAllowed && gamepad->getActiveDpadMode() == DPAD_MODE_DIGITAL;
++		sent = scheduler.sendDirectReport(&switchReport, sizeof(switchReport), priority, allowAnalogScheduling);
++		if (sent) memcpy(last_report, &switchReport, sizeof(switchReport));
+ 	}
+-	return false;
++	scheduler.endInputProcessing();
++	return sent;
+ }
+ 
+ // tud_hid_get_report_cb
+diff --git a/src/drivers/xbone/XBOneDriver.cpp b/src/drivers/xbone/XBOneDriver.cpp
+index d8cab2c2..ed3df711 100644
+--- a/src/drivers/xbone/XBOneDriver.cpp
++++ b/src/drivers/xbone/XBOneDriver.cpp
+@@ -43,8 +43,8 @@ static uint8_t xb1_guide_on[] = { 0x01, 0x5b };
+ static uint8_t xb1_guide_off[] = { 0x00, 0x5b };
+ 
+ // Neutral 14-byte gamepad core: buttons, triggers, LX/LY/RX/RY
+-static uint8_t xboneIdle[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff,
+-                       0x00, 0x00, 0xff, 0xff, 0x00, 0x00};
++static uint8_t xboneIdle[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++                       0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+ 
+ 
+ // Security status: 01 00 = authenticated; 01 01 = retry; 01 02 = failed
+@@ -102,8 +102,6 @@ static bool waiting_ack = false;
+ static uint32_t waiting_ack_timeout=0;
+ static uint32_t timer_wait_for_announce;
+ static bool xbox_one_powered_on;
+-static uint8_t report_led_mode;
+-static uint8_t report_led_brightness;
+ 
+ // Report Queue for big report sizes from dongle
+ #include <queue>
+@@ -116,7 +114,7 @@ static std::queue<report_queue_t> report_queue;
+ 
+ #define XGIP_ACK_WAIT_TIMEOUT 2000
+ 
+-#define CFG_TUD_XBONE 8
++#define CFG_TUD_XBONE 1 // Xbox One advertises one GIP data interface.
+ #define CFG_TUD_XINPUT_TX_BUFSIZE 64
+ #define CFG_TUD_XINPUT_RX_BUFSIZE 64
+ 
+@@ -160,6 +158,13 @@ const OS_COMPATIBLE_ID_DESCRIPTOR_SINGLE DevCompatIDsOne = {
+     Reserved3 : {0}
+ };
+ 
++static void publish_player_led(uint8_t mode, uint8_t brightness) {
++    GamepadAuxPlayerID &playerID = Storage::getInstance().GetProcessedGamepad()->auxState.playerID;
++    playerID.ledValue = mode;
++    playerID.ledBlinkOn = brightness;
++    playerID.active = true;
++}
++
+ static void xbone_reset(uint8_t rhport) {
+     (void)rhport;
+     USBReportScheduler::getInstance().reset();
+@@ -168,7 +173,7 @@ static void xbone_reset(uint8_t rhport) {
+     input_report_sent = false;
+     waiting_ack = false;
+     if (xboxOneAuthData != nullptr) xboxOneAuthData->authCompleted = false;
+-    report_led_mode = 0; // 0 = OFF
++    publish_player_led(0, 0);
+     while(!report_queue.empty())
+         report_queue.pop();
+ 
+@@ -332,9 +337,7 @@ bool xbone_xfer_cb(uint8_t rhport, uint8_t ep_addr, xfer_result_t result,
+             // Power Mode On!
+             xbox_one_powered_on = true;
+         } else if ( command == GIP_CMD_LED_ON && incomingXGIP->getDataLength() >= 3 ) {
+-            // Set all player LEDs to on
+-            report_led_mode = incomingXGIP->getData()[1]; // 1 - turn LEDs on
+-            report_led_brightness = incomingXGIP->getData()[2]; // 2 - brightness (ignored for now)
++            publish_player_led(incomingXGIP->getData()[1], incomingXGIP->getData()[2]);
+ 
+             // Send our descriptor if descriptor is waiting (Player 2)
+             if ( xboneDriverState == XboxOneDriverState::WAIT_DESCRIPTOR_REQUEST ) {
+@@ -386,10 +389,6 @@ void XBOneDriver::initialize() {
+         .rightThumbClick = 0,
+         .leftTrigger = 0,
+         .rightTrigger = 0,
+-        .leftStickX = GAMEPAD_JOYSTICK_MID,
+-        .leftStickY = GAMEPAD_JOYSTICK_MID,
+-        .rightStickX = GAMEPAD_JOYSTICK_MID,
+-        .rightStickY = GAMEPAD_JOYSTICK_MID
+     };
+     class_driver = 	{
+ #if CFG_TUSB_DEBUG >= 2
+@@ -418,7 +417,6 @@ void XBOneDriver::initialize() {
+ 
+     xboxOneAuthData = nullptr;
+ 
+-    xbone_led_mode = 0;
+     analogSchedulingProfile = Storage::getInstance().GetGamepad()->lastReinitProfileNumber;
+     analogSchedulingAllowed = !hasDigitalAxisMappings();
+ }
+@@ -452,14 +450,6 @@ bool XBOneDriver::process(Gamepad * gamepad) {
+     // Perform update
+     this->update();
+ 
+-    // Check if LEDs need to turn on
+-    if ( xbone_led_mode != report_led_mode ) {
+-        Gamepad * processedGamepad = Storage::getInstance().GetProcessedGamepad();
+-        processedGamepad->auxState.playerID.active = true;
+-        processedGamepad->auxState.playerID.ledValue = report_led_mode;
+-        processedGamepad->auxState.playerID.ledBlinkOn = report_led_brightness;
+-    }
+-
+     // Publish one neutral report while authentication is pending.
+     if ( xboxOneAuthData->authCompleted == false ) {
+         if (input_report_sent) return false;
+@@ -487,8 +477,8 @@ bool XBOneDriver::process(Gamepad * gamepad) {
+             keep_alive_sequence++; // will rollover
+             if ( keep_alive_sequence == 0 )
+                 keep_alive_sequence = 1;
++            return true;
+         }
+-        return true;
+     }
+     
+     // Virtual Keycode for Guide Button
+@@ -518,8 +508,8 @@ bool XBOneDriver::process(Gamepad * gamepad) {
+             // On success, update our guide pressed state and virtual key code state
+             virtual_keycode_sequence = new_sequence;
+             xb1_guide_pressed = !xb1_guide_pressed;
++            return true;
+         }
+-        return true;
+     }
+ 
+     USBReportScheduler &scheduler = USBReportScheduler::getInstance();
+@@ -554,9 +544,9 @@ bool XBOneDriver::process(Gamepad * gamepad) {
+     newInputReport.dpadLeft = gamepad->pressedLeft();
+     newInputReport.dpadRight = gamepad->pressedRight();
+ 
+-    newInputReport.leftStickX = static_cast<int16_t>(gamepad->state.lx) + INT16_MIN;
++    newInputReport.leftStickX = gamepad->state.lx == GAMEPAD_JOYSTICK_MID ? 0 : gamepad->state.lx + INT16_MIN;
+     newInputReport.leftStickY = static_cast<int16_t>(~gamepad->state.ly) + INT16_MIN;
+-    newInputReport.rightStickX = static_cast<int16_t>(gamepad->state.rx) + INT16_MIN;
++    newInputReport.rightStickX = gamepad->state.rx == GAMEPAD_JOYSTICK_MID ? 0 : gamepad->state.rx + INT16_MIN;
+     newInputReport.rightStickY = static_cast<int16_t>(~gamepad->state.ry) + INT16_MIN;
+ 
+     // Expand 8-bit triggers to 10 bits by replicating the high bits.
+@@ -615,8 +605,6 @@ bool XBOneDriver::getAuthSent() {
+ }
+ 
+ bool XBOneDriver::send_xbone_usb(uint8_t const *report, uint16_t report_size) {
+-    // Protocol traffic can wait for auth; relearn gameplay timing afterwards.
+-    USBReportScheduler::getInstance().resetInputTiming();
+     uint8_t itf = 0;
+     xboned_interface_t *p_xbone = _xboned_itf;
+     for (;; itf++, p_xbone++) {
+@@ -629,7 +617,10 @@ bool XBOneDriver::send_xbone_usb(uint8_t const *report, uint16_t report_size) {
+     if (report_size > sizeof(p_xbone->epin_buf) || !tud_ready() ||
+         !usbd_edpt_claim(TUD_OPT_RHPORT, p_xbone->ep_in)) return false;
+     memcpy(p_xbone->epin_buf, report, report_size);
+-    if (usbd_edpt_xfer(TUD_OPT_RHPORT, p_xbone->ep_in, p_xbone->epin_buf, report_size, false)) return true;
++    if (usbd_edpt_xfer(TUD_OPT_RHPORT, p_xbone->ep_in, p_xbone->epin_buf, report_size, false)) {
++        USBReportScheduler::getInstance().resetInputTiming();
++        return true;
++    }
+     usbd_edpt_release(TUD_OPT_RHPORT, p_xbone->ep_in);
+     return false;
+ }
+diff --git a/src/drivers/xinput/XInputDriver.cpp b/src/drivers/xinput/XInputDriver.cpp
+index 9da84105..f45920c6 100644
+--- a/src/drivers/xinput/XInputDriver.cpp
++++ b/src/drivers/xinput/XInputDriver.cpp
+@@ -143,10 +143,6 @@ void XInputDriver::initialize() {
+         .buttons2 = 0,
+         .lt = 0,
+         .rt = 0,
+-        .lx = GAMEPAD_JOYSTICK_MID,
+-        .ly = GAMEPAD_JOYSTICK_MID,
+-        .rx = GAMEPAD_JOYSTICK_MID,
+-        .ry = GAMEPAD_JOYSTICK_MID,
+         ._reserved = { },
+     };
+ 
+@@ -274,9 +270,6 @@ bool __not_in_flash_func(XInputDriver::process)(Gamepad * gamepad) {
+     USBReportScheduler &scheduler = USBReportScheduler::getInstance();
+     scheduler.beginInputProcessing();
+ 
+-    Gamepad * processedGamepad = Storage::getInstance().GetProcessedGamepad();
+-    Mask_t values = Storage::getInstance().GetGamepad()->debouncedGpio;
+-
+     xinputReport.buttons1 = 0
+         | (gamepad->pressedUp()    ? XBOX_MASK_UP    : 0)
+         | (gamepad->pressedDown()  ? XBOX_MASK_DOWN  : 0)
+@@ -298,9 +291,9 @@ bool __not_in_flash_func(XInputDriver::process)(Gamepad * gamepad) {
+         | (gamepad->pressedB4() ? XBOX_MASK_Y    : 0)
+     ;
+ 
+-    xinputReport.lx = static_cast<int16_t>(gamepad->state.lx) + INT16_MIN;
++    xinputReport.lx = gamepad->state.lx == GAMEPAD_JOYSTICK_MID ? 0 : gamepad->state.lx + INT16_MIN;
+     xinputReport.ly = static_cast<int16_t>(~gamepad->state.ly) + INT16_MIN;
+-    xinputReport.rx = static_cast<int16_t>(gamepad->state.rx) + INT16_MIN;
++    xinputReport.rx = gamepad->state.rx == GAMEPAD_JOYSTICK_MID ? 0 : gamepad->state.rx + INT16_MIN;
+     xinputReport.ry = static_cast<int16_t>(~gamepad->state.ry) + INT16_MIN;
+ 
+     if (gamepad->hasAnalogTriggers)
+@@ -316,12 +309,14 @@ bool __not_in_flash_func(XInputDriver::process)(Gamepad * gamepad) {
+ 
+     // map to Xinput for special buttons
+     if (deviceType == InputModeDeviceType::INPUT_MODE_DEVICE_TYPE_WHEEL) {
++        const Mask_t values = gamepad->debouncedGpio;
+         // wheel
+-        if (values & buttonSteerLeft->pinMask)      { xinputReport.lx = GAMEPAD_JOYSTICK_MIN; }
+-        if (values & buttonSteerRight->pinMask)     { xinputReport.lx = GAMEPAD_JOYSTICK_MAX; }
++        if (values & buttonSteerLeft->pinMask)      { xinputReport.lx = INT16_MIN; }
++        if (values & buttonSteerRight->pinMask)     { xinputReport.lx = INT16_MAX; }
+         if (values & buttonBrake->pinMask)          { xinputReport.lt = GAMEPAD_TRIGGER_MAX ; }
+         if (values & buttonGas->pinMask)            { xinputReport.rt = GAMEPAD_TRIGGER_MAX ; }
+     } else if (deviceType == InputModeDeviceType::INPUT_MODE_DEVICE_TYPE_GUITAR) {
++        const Mask_t values = gamepad->debouncedGpio;
+         // guitar
+         if (values & buttonFretGreen->pinMask)      { xinputReport.buttons2 |= XBOX_MASK_A; }
+         if (values & buttonFretRed->pinMask)        { xinputReport.buttons2 |= XBOX_MASK_B; }
+@@ -335,9 +330,10 @@ bool __not_in_flash_func(XInputDriver::process)(Gamepad * gamepad) {
+         if (values & buttonFretSoloBlue->pinMask)   { xinputReport.buttons1 |= XBOX_MASK_LS; xinputReport.buttons2 |= XBOX_MASK_X; }
+         if (values & buttonFretSoloOrange->pinMask) { xinputReport.buttons1 |= XBOX_MASK_LS; xinputReport.buttons2 |= XBOX_MASK_LB; }
+         
+-        if (values & buttonWhammy->pinMask)         { xinputReport.rx = GAMEPAD_JOYSTICK_MAX; }
+-        if (values & buttonTilt->pinMask)           { xinputReport.ry = GAMEPAD_JOYSTICK_MAX; }
++        if (values & buttonWhammy->pinMask)         { xinputReport.rx = INT16_MAX; }
++        if (values & buttonTilt->pinMask)           { xinputReport.ry = INT16_MAX; }
+     } else if (deviceType == InputModeDeviceType::INPUT_MODE_DEVICE_TYPE_DRUM) {
++        const Mask_t values = gamepad->debouncedGpio;
+         // drum
+         if (values & buttonDrumPadRed->pinMask)     { xinputReport.buttons1 |= XBOX_MASK_RS; xinputReport.buttons2 |= XBOX_MASK_B; }
+         if (values & buttonDrumPadBlue->pinMask)    { xinputReport.buttons1 |= XBOX_MASK_RS; xinputReport.buttons2 |= XBOX_MASK_X; }
+@@ -385,6 +381,7 @@ bool __not_in_flash_func(XInputDriver::process)(Gamepad * gamepad) {
+ 
+     //---------------
+     if (memcmp(xinput_out_buffer, featureBuffer, XINPUT_OUT_SIZE) != 0) { // check if new write to xinput_out_buffer from xinput_xfer_callback
++        Gamepad * processedGamepad = Storage::getInstance().GetProcessedGamepad();
+         memcpy(featureBuffer, xinput_out_buffer, XINPUT_OUT_SIZE);
+         switch (featureBuffer[0]) {
+             case 0x00:
+@@ -513,6 +510,9 @@ bool XInputDriver::vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_co
+             tud_control_xfer(rhport, request, tud_buffer, len);
+         }
+     } else if (request->bmRequestType_bit.direction == TUSB_DIR_OUT) {
++        if (request->bRequest == XSM360_AUTH_KEEPALIVE && request->wLength == 0) {
++            return stage != CONTROL_STAGE_SETUP || tud_control_status(rhport, request);
++        }
+         if ((request->bRequest != XSM360_INIT_AUTH || request->wLength != X360_AUTHLEN_CONSOLE_INIT) &&
+             (request->bRequest != XSM360_VERIFY_AUTH || request->wLength != X360_AUTHLEN_CHALLENGE)) {
+             return false;
+diff --git a/src/gamepad.cpp b/src/gamepad.cpp
+index 7e7479bd..9c3d8d3a 100644
+--- a/src/gamepad.cpp
++++ b/src/gamepad.cpp
+@@ -21,7 +21,7 @@ uint32_t getMillis() {
+ 	return to_ms_since_boot(get_absolute_time());
+ }
+ 
+-uint64_t getMicro() {
++uint64_t __not_in_flash_func(getMicro)() {
+ 	return to_us_since_boot(get_absolute_time());
+ }
+ 
+@@ -205,6 +205,12 @@ void Gamepad::setup()
+ 	hotkeys[13] = hotkeyOptions.hotkey14;
+ 	hotkeys[14] = hotkeyOptions.hotkey15;
+ 	hotkeys[15] = hotkeyOptions.hotkey16;
++
++	commonHotkeyButtons = UINT32_MAX;
++	for (const HotkeyEntry &hotkey : hotkeys) {
++		if (hotkey.action != HOTKEY_NONE)
++			commonHotkeyButtons &= hotkey.buttonsMask;
++	}
+ }
+ 
+ /**
+@@ -267,7 +273,7 @@ void Gamepad::reinit()
+ 	this->setup();
+ }
+ 
+-void Gamepad::process()
++void __not_in_flash_func(Gamepad::process)()
+ {
+ 	// NOTE: Inverted X/Y-axis must run before SOCD and Dpad processing
+ 	if (options.invertXAxis) {
+@@ -335,9 +341,12 @@ void Gamepad::process()
+ 	}
+ }
+ 
+-void Gamepad::read()
++void __not_in_flash_func(Gamepad::read)()
+ {
+-	Mask_t values = Storage::getInstance().GetGamepad()->debouncedGpio;
++	Mask_t values = debouncedGpio;
++	// Only Bank 0 pins participate in debouncing.
++	if constexpr (NUM_BANK0_GPIOS <= 32)
++		values = static_cast<uint32_t>(values);
+ 
+ 	// Get the midpoint value for the current mode
+ 	uint16_t joystickMid = GAMEPAD_JOYSTICK_MID;
+@@ -345,11 +354,10 @@ void Gamepad::read()
+ 		joystickMid = DriverManager::getInstance().getDriver()->GetJoystickMidValue();
+ 	}
+ 
+-	state.aux = 0
+-		| (values & mapButtonFn->pinMask)   ? mapButtonFn->buttonMask : 0;
++	state.aux = (values != 0 && (values & mapButtonFn->pinMask)) ? mapButtonFn->buttonMask : 0;
+ 
+-	state.dpad = 0
+-		| ((values & mapDpadUp->pinMask)       ? mapDpadUp->buttonMask              : 0)
++	state.dpad = values == 0 ? 0 :
++		  ((values & mapDpadUp->pinMask)       ? mapDpadUp->buttonMask              : 0)
+ 		| ((values & mapDpadDown->pinMask)     ? mapDpadDown->buttonMask            : 0)
+ 		| ((values & mapDpadLeft->pinMask)     ? mapDpadLeft->buttonMask            : 0)
+ 		| ((values & mapDpadRight->pinMask)    ? mapDpadRight->buttonMask           : 0)
+@@ -359,8 +367,8 @@ void Gamepad::read()
+ 		| ((values & mapDigitalRight->pinMask) ? (mapDigitalRight->buttonMask << 4) : 0)
+ 	;
+ 
+-	state.buttons = 0
+-		| ((values & mapButtonB1->pinMask)  ? mapButtonB1->buttonMask  : 0)
++	state.buttons = values == 0 ? 0 :
++		  ((values & mapButtonB1->pinMask)  ? mapButtonB1->buttonMask  : 0)
+ 		| ((values & mapButtonB2->pinMask)  ? mapButtonB2->buttonMask  : 0)
+ 		| ((values & mapButtonB3->pinMask)  ? mapButtonB3->buttonMask  : 0)
+ 		| ((values & mapButtonB4->pinMask)  ? mapButtonB4->buttonMask  : 0)
+@@ -446,10 +454,15 @@ void Gamepad::read()
+ 	state.rt = 0;
+ }
+ 
+-void Gamepad::hotkey() {
++void __not_in_flash_func(Gamepad::hotkey)() {
+ 	if (options.lockHotkeys)
+ 		return;
+ 
++	if (!pressedButton(commonHotkeyButtons)) {
++		lastAction = HOTKEY_NONE;
++		return;
++	}
++
+ 	// Look for a hot-key
+ 	bool hasHotkey = false;
+ 	for(int i = 0; i < 16; i++) {
+diff --git a/src/gp2040.cpp b/src/gp2040.cpp
+index 315221f9..19f3d451 100644
+--- a/src/gp2040.cpp
++++ b/src/gp2040.cpp
+@@ -16,6 +16,7 @@
+ #include "addonmanager.h"
+ #include "types.h"
+ #include "usbhostmanager.h"
++#include "lite_profiler.h"
+ 
+ // Inputs for Core0
+ #include "addons/analog.h"
+@@ -106,30 +107,66 @@ void GP2040::setup() {
+ 	adc_init();
+ 
+ 	// Setup Add-ons
++#if !defined(GP2040_LITE_MINIMAL)
+ 	addons.LoadUSBAddon(new KeyboardHostAddon());
++#endif
+ 	addons.LoadUSBAddon(new GamepadUSBHostAddon());
++#if !defined(GP2040_LITE_MINIMAL)
+ 	addons.LoadAddon(new AnalogInput());
++#endif
++#if !defined(GP2040_LITE_MINIMAL)
+ 	HETriggerAddon* heTrigger = new HETriggerAddon();
+ 	if (addons.LoadAddon(heTrigger))
+ 		heTriggerAddon = heTrigger;
++#endif
+ 	addons.LoadAddon(new BootselButtonAddon());
++#if !defined(GP2040_LITE_MINIMAL)
+ 	addons.LoadAddon(new DualDirectionalInput());
++#endif
++#if !defined(GP2040_LITE_MINIMAL)
+ 	addons.LoadAddon(new FocusModeAddon());
++#endif
++#if !defined(GP2040_LITE_MINIMAL)
+ 	addons.LoadAddon(new I2CAnalog1115Input());
++#endif
++#if !defined(GP2040_LITE_MINIMAL)
+ 	addons.LoadAddon(new I2CAnalog1219Input());
++#endif
++#if !defined(GP2040_LITE_MINIMAL)
+ 	addons.LoadAddon(new SPIAnalog1256Input());
++#endif
++#if !defined(GP2040_LITE_MINIMAL)
+ 	addons.LoadAddon(new WiiExtensionInput());
++#endif
++#if !defined(GP2040_LITE_MINIMAL)
+ 	addons.LoadAddon(new SNESpadInput());
++#endif
++#if !defined(GP2040_LITE_MINIMAL)
+ 	addons.LoadAddon(new SliderProfileInput());
++#endif
++#if !defined(GP2040_LITE_MINIMAL)
+ 	addons.LoadAddon(new TiltInput());
++#endif
++#if !defined(GP2040_LITE_MINIMAL)
+ 	addons.LoadAddon(new RotaryEncoderInput());
++#endif
++#if !defined(GP2040_LITE_MINIMAL)
+ 	addons.LoadAddon(new PCF8575Addon());
++#endif
++#if !defined(GP2040_LITE_MINIMAL)
+ 	addons.LoadAddon(new TG16padInput());
++#endif
+ 
+ 	// Input override addons
++#if !defined(GP2040_LITE_MINIMAL)
+ 	addons.LoadAddon(new ReverseInput());
++#endif
++#if !defined(GP2040_LITE_MINIMAL)
+ 	addons.LoadAddon(new TurboInput()); // Turbo overrides button states and should be close to the end
++#endif
++#if !defined(GP2040_LITE_MINIMAL)
+ 	addons.LoadAddon(new InputMacro());
++#endif
+ 
+ 	// Use the old method of selecting input mode via mapped button, i.e. AFTER initializing GPIO
+ 	// pins with the currently active profile. Calling this even if the GPIO-mapped selection is
+@@ -153,6 +190,9 @@ void GP2040::setup() {
+ 	// Setup USB Driver
+ 	DriverManager::getInstance().setup(inputMode);
+ 
++	// GP2040-lite Phase 1 profiler (Gemini design, Muse integration)
++	lite_prof::init(DriverManager::getInstance().isConfigMode(), static_cast<uint16_t>(inputMode), time_us_32(), GAMEPAD_MASK_S2);
++
+ 	if (inputMode != INPUT_MODE_CONFIG) {
+ 		bool inputModeChanged = inputMode != gamepadOptions.inputMode;
+ 		if (inputModeChanged) gamepad->setInputMode(inputMode);
+@@ -223,7 +263,7 @@ void GP2040::deinitializeStandardGpio() {
+  * and to simplify this method, non-button GPIO IS NOT PRESENT in this result. Use gpio_get_all directly
+  * instead, if you don't want debounced data.
+  */
+-void GP2040::debounceGpioGetAll() {
++void __not_in_flash_func(GP2040::debounceGpioGetAll)() {
+ 	Mask_t rawGpios = Storage::getInstance().getPressedGpios();
+ 	Mask_t pressedGpios = rawGpios & buttonGpios;
+ 	Gamepad* gamepad = Storage::getInstance().GetGamepad();
+@@ -281,6 +321,7 @@ void __not_in_flash_func(GP2040::run)() {
+ 	}
+ 
+ 	while (1) { // LOOP
++		lite_prof::loop_begin(time_us_32());
+ 		this->getReinitGamepad(gamepad);
+ 
+ 		memcpy(&prevState, &gamepad->state, sizeof(GamepadState));
+@@ -291,9 +332,11 @@ void __not_in_flash_func(GP2040::run)() {
+ 		gamepad->read();
+ 
+ 		checkRawState(prevState, gamepad->state);
++		lite_prof::mark_scan_done(time_us_32());
+ 
+ 		// Process USB Host on Core0
+ 		USBHostManager::getInstance().process();
++		lite_prof::mark_usb_host_done(time_us_32());
+ 
+ 		// Config Loop (Web-Config skips Core0 add-ons)
+ 		if (configMode == true) {
+@@ -309,8 +352,10 @@ void __not_in_flash_func(GP2040::run)() {
+ 
+ 		// Pre-Process add-ons for MPGS
+ 		addons.PreprocessAddons();
++		lite_prof::mark_preprocess_done(time_us_32());
+ 
+ 		gamepad->process(); // process through MPGS
++		lite_prof::mark_gamepad_proc_done(time_us_32());
+ 
+ 		// (Post) Process for add-ons
+ 		addons.ProcessAddons();
+@@ -322,6 +367,7 @@ void __not_in_flash_func(GP2040::run)() {
+ 
+ 		// Copy Processed Gamepad for Core1 (race condition otherwise)
+ 		memcpy(&processedGamepad->state, &gamepad->state, sizeof(GamepadState));
++		lite_prof::mark_host_addon_done(time_us_32());
+ 
+ 		// USB function input steps. Buttons they take are hidden from the
+ 		// input driver and restored after it.
+@@ -331,8 +377,17 @@ void __not_in_flash_func(GP2040::run)() {
+ 		if (inputSteps)
+ 			usbFunctions.processInputs(gamepad);
+ 
++		// GP2040-lite v4 experimental: Minimum Pulse Hold, applied to the
++		// post-SOCD/hotkey state right before the driver consumes it. The
++		// physical state is restored afterwards so post-processing and the
++		// next loop iteration keep seeing raw input.
++		const uint32_t physButtons = gamepad->state.buttons;
++		gamepad->state.buttons = lite_prof::apply_min_pulse_hold(time_us_32(), physButtons);
++		const uint32_t outButtons = gamepad->state.buttons;
++
+ 		// Process Input Driver
+ 		bool processed = inputDriver->process(gamepad);
++		gamepad->state.buttons = physButtons;
+ 		if (inputSteps) {
+ 			gamepad->state.buttons = buttons;
+ 			gamepad->state.dpad = dpad;
+@@ -340,6 +395,7 @@ void __not_in_flash_func(GP2040::run)() {
+ 
+ 		// TinyUSB Task update
+ 		tud_task();
++		lite_prof::mark_driver_done(time_us_32(), outButtons | (static_cast<uint32_t>(gamepad->state.dpad) << 24), processed);
+ 
+ 		// USB function per-pass work, after tud_task()
+ 		if (usbFunctions.hasActiveFunctions())
+@@ -350,6 +406,7 @@ void __not_in_flash_func(GP2040::run)() {
+ 
+ 		// Check if we have a pending save
+ 		checkSaveRebootState();
++		lite_prof::loop_end(time_us_32());
+ 	}
+ }
+ 
+@@ -571,7 +628,7 @@ void GP2040::RebootHotkeys::process(Gamepad* gamepad, bool configMode) {
+ 	}
+ }
+ 
+-void GP2040::checkRawState(const GamepadState& prevState, const GamepadState& currState) {
++void __not_in_flash_func(GP2040::checkRawState)(const GamepadState& prevState, const GamepadState& currState) {
+     // buttons pressed
+     if ((
+         ((currState.aux & ~prevState.aux) != 0) ||
+@@ -591,7 +648,7 @@ void GP2040::checkRawState(const GamepadState& prevState, const GamepadState& cu
+     }
+ }
+ 
+-void GP2040::checkProcessedState(const GamepadState& prevState, const GamepadState& currState) {
++void __not_in_flash_func(GP2040::checkProcessedState)(const GamepadState& prevState, const GamepadState& currState) {
+     // buttons pressed
+     if ((
+         ((currState.aux & ~prevState.aux) != 0) ||
+diff --git a/src/lite_profiler.cpp b/src/lite_profiler.cpp
+new file mode 100644
+index 00000000..3d280bdd
+--- /dev/null
++++ b/src/lite_profiler.cpp
+@@ -0,0 +1,430 @@
++#include "lite_profiler.h"
++#include <cstdio>
++#include <cstring>
++#if __has_include("pico/time.h")
++#include "pico/time.h"
++#endif
++
++namespace lite_prof {
++namespace {
++
++LITE_PROF_UNINIT PersistentStore store;
++
++bool active_ = false;
++uint32_t t_loop_start_ = 0;
++uint32_t t_scan_done_ = 0;
++uint32_t t_addon_done_ = 0;
++uint32_t t_driver_done_ = 0;
++
++uint32_t last_event_us_ = 0;
++uint32_t prev_call_mask_ = 0;
++uint32_t tap_last_us_ = 0;
++uint32_t tap_count_ = 0;
++uint32_t sync_tap_mask_ = 0;
++uint32_t last_other_input_us_ = 0;
++uint32_t last_mask_ = 0;
++uint32_t last_sent_mask_ = 0;
++uint32_t pending_since_us_ = 0;
++bool     pending_report_ = false;
++// v4 sub-section marks (host_addon breakdown) and SOF phase tracking
++uint32_t t_usb_host_done_ = 0;
++uint32_t t_preprocess_done_ = 0;
++uint32_t t_gamepad_proc_done_ = 0;
++uint8_t  sub_marks_ = 0; // bit0 usb_host, bit1 preprocess, bit2 gamepad_proc
++uint32_t last_sof_us_ = 0;
++// v4 experimental Minimum Pulse Hold state (low 16 button bits)
++uint32_t pulse_pressed_at_us_[16] = {0};
++uint32_t pulse_hold_until_us_[16] = {0};
++bool     pulse_holding_[16] = {false};
++uint32_t pulse_prev_raw_ = 0;
++
++constexpr uint32_t BIN_UPPER_US[HIST_BINS - 1] = {
++    50, 100, 150, 200, 300, 400, 500, 750,
++    1000, 1500, 2000, 3000, 5000, 10000, 20000
++};
++
++LITE_PROF_HOT uint8_t bin_index(uint32_t us) {
++    for (uint8_t i = 0; i < HIST_BINS - 1; ++i) {
++        if (us < BIN_UPPER_US[i]) return i;
++    }
++    return HIST_BINS - 1;
++}
++
++LITE_PROF_HOT void record_stat(SectionStats& s, uint32_t us) {
++    s.sum_us += us;
++    s.count++;
++    if (us < s.min_us) s.min_us = us;
++    if (us > s.max_us) s.max_us = us;
++    s.hist[bin_index(us)]++;
++}
++
++LITE_PROF_HOT uint16_t clamp_u16(uint32_t v) {
++    return v > 0xFFFFu ? 0xFFFFu : static_cast<uint16_t>(v);
++}
++
++// Anomaly-only ring. dt_us stores the absolute elapsed time since session
++// boot so the timestamp survives wraps of the main event ring.
++void push_anomaly(uint32_t now_us, uint32_t buttons_mask, uint8_t kind,
++                  uint8_t flags, uint16_t aux_us, uint16_t driver_us, uint16_t total_us) {
++    EventRecord& r = store.anomaly_ring[store.anomaly_head];
++    r.dt_us = now_us - store.session_boot_us;
++    r.buttons_mask = buttons_mask;
++    r.kind = kind;
++    r.flags = flags;
++    r.aux_us = aux_us;
++    r.driver_us = driver_us;
++    r.total_us = total_us;
++    store.anomaly_head = (store.anomaly_head + 1) % ANOMALY_CAP;
++    if (store.anomaly_count < ANOMALY_CAP) store.anomaly_count++;
++}
++
++LITE_PROF_HOT void push_event(uint32_t now_us, uint32_t mask, uint8_t kind, uint8_t flags, uint16_t aux_us, uint16_t driver_us, uint16_t total_us) {
++    EventRecord& r = store.ring[store.ring_head];
++    r.dt_us = now_us - last_event_us_;
++    r.buttons_mask = mask;
++    r.total_us = total_us;
++    r.driver_us = driver_us;
++    r.kind = kind;
++    r.flags = flags;
++    r.aux_us = aux_us;
++    store.ring_head = (store.ring_head + 1) % EVENT_CAP;
++    if (store.ring_count < EVENT_CAP) store.ring_count++;
++    last_event_us_ = now_us;
++}
++
++void clear_stats(SectionStats& s) {
++    std::memset(&s, 0, sizeof(s));
++    s.min_us = 0xFFFFFFFFu;
++}
++
++} // namespace
++
++void reset(uint16_t input_mode, uint32_t now_us) {
++    // Preserve the Minimum Pulse Hold setting across resets when the store
++    // was valid: init() calls reset() on every gamepad boot, and the WebUI
++    // reset endpoint does too, so restoring the default here made the
++    // ON/OFF API impossible to carry into actual gameplay (found in the
++    // 2026-12-04 playtest). First initialization still gets the default.
++    const bool was_valid = (store.magic == MAGIC && store.version == VERSION);
++    const uint32_t saved_min_pulse_us =
++        was_valid ? store.min_pulse_us : MIN_PULSE_DEFAULT_US;
++    std::memset(&store, 0, sizeof(store));
++    store.magic = MAGIC;
++    store.version = VERSION;
++    store.input_mode = input_mode;
++    store.session_boot_us = now_us;
++    clear_stats(store.scan);
++    clear_stats(store.host_addon);
++    clear_stats(store.driver);
++    clear_stats(store.total);
++    clear_stats(store.send_wait);
++    clear_stats(store.sof_phase);
++    clear_stats(store.usb_host);
++    clear_stats(store.gamepad_proc);
++    clear_stats(store.addons_c0);
++    store.min_pulse_us = saved_min_pulse_us;
++    std::memset(pulse_pressed_at_us_, 0, sizeof(pulse_pressed_at_us_));
++    std::memset(pulse_hold_until_us_, 0, sizeof(pulse_hold_until_us_));
++    std::memset(pulse_holding_, 0, sizeof(pulse_holding_));
++    pulse_prev_raw_ = 0;
++    last_event_us_ = now_us;
++    last_mask_ = 0;
++    last_sent_mask_ = 0;
++    pending_since_us_ = now_us;
++    pending_report_ = false;
++    prev_call_mask_ = 0;
++    tap_last_us_ = 0;
++    tap_count_ = 0;
++    last_other_input_us_ = 0;
++}
++
++void init(bool config_mode, uint16_t input_mode, uint32_t now_us, uint32_t sync_tap_mask) {
++    sync_tap_mask_ = sync_tap_mask;
++    active_ = !config_mode;
++    if (config_mode) {
++        // Configモード時は既存測定データを破壊せず保持（未初期化時のみ初期化）
++
++        if (store.magic != MAGIC || store.version != VERSION) {
++            // Muse fix: the Gemini source had this body mangled in transit
++            // (a table fragment). Initialize the store on first use.
++            reset(input_mode, now_us);
++        }
++        return;
++    }
++    reset(input_mode, now_us);
++}
++
++LITE_PROF_HOT void loop_begin(uint32_t now_us) {
++    if (!active_) return;
++    t_loop_start_ = now_us;
++    sub_marks_ = 0;
++}
++
++LITE_PROF_HOT void mark_sof(uint32_t now_us) {
++    last_sof_us_ = now_us;
++}
++
++LITE_PROF_HOT void mark_usb_host_done(uint32_t now_us) {
++    if (!active_) return;
++    t_usb_host_done_ = now_us;
++    sub_marks_ |= 1;
++}
++
++LITE_PROF_HOT void mark_preprocess_done(uint32_t now_us) {
++    if (!active_) return;
++    t_preprocess_done_ = now_us;
++    sub_marks_ |= 2;
++}
++
++LITE_PROF_HOT void mark_gamepad_proc_done(uint32_t now_us) {
++    if (!active_) return;
++    t_gamepad_proc_done_ = now_us;
++    sub_marks_ |= 4;
++}
++
++LITE_PROF_HOT void mark_scan_done(uint32_t now_us) {
++    if (!active_) return;
++    t_scan_done_ = now_us;
++    record_stat(store.scan, t_scan_done_ - t_loop_start_);
++}
++
++LITE_PROF_HOT void mark_host_addon_done(uint32_t now_us) {
++    if (!active_) return;
++    t_addon_done_ = now_us;
++    record_stat(store.host_addon, t_addon_done_ - t_scan_done_);
++    // v4: partition the segment when all sub-marks were taken this loop.
++    // addons_c0 = PreprocessAddons + (ProcessAddons..memcpy tail).
++    if (sub_marks_ == 7) {
++        record_stat(store.usb_host, t_usb_host_done_ - t_scan_done_);
++        record_stat(store.gamepad_proc, t_gamepad_proc_done_ - t_preprocess_done_);
++        record_stat(store.addons_c0,
++            (t_preprocess_done_ - t_usb_host_done_) + (now_us - t_gamepad_proc_done_));
++    }
++}
++
++LITE_PROF_HOT void mark_driver_done(uint32_t now_us, uint32_t buttons_mask, bool report_sent) {
++    if (!active_) return;
++    t_driver_done_ = now_us;
++    uint32_t drv_us = t_driver_done_ - t_addon_done_;
++    record_stat(store.driver, drv_us);
++
++    // EV_SYNC_TAP (rev2): 4 taps of the sync button alone (START), edges
++    // 50-400ms apart, with no other input in the preceding 500ms. Any other
++    // input resets the sequence immediately, so gameplay cannot trigger it.
++    if (buttons_mask != 0 && buttons_mask != sync_tap_mask_) {
++        last_other_input_us_ = now_us;
++        tap_count_ = 0;
++    }
++    if (sync_tap_mask_ != 0 && prev_call_mask_ == 0 && buttons_mask == sync_tap_mask_ &&
++        (now_us - last_other_input_us_) >= 500000u) {
++        uint32_t dt = now_us - tap_last_us_;
++        if (tap_count_ > 0 && dt >= 50000u && dt <= 400000u) {
++            tap_count_++;
++        } else {
++            tap_count_ = 1;
++        }
++        tap_last_us_ = now_us;
++        if (tap_count_ >= 4) {
++            uint32_t elapsed = now_us - store.session_boot_us;
++            push_event(now_us, buttons_mask, EV_SYNC_TAP, 0, 0, clamp_u16(drv_us), 0);
++            uint32_t idx = store.sync_tap_total_count++;
++            if (idx < 4) {
++                store.sync_tap_head_us[idx] = elapsed;
++            } else {
++                store.sync_tap_tail_us[(idx - 4) % 28] = elapsed;
++            }
++            tap_count_ = 0;
++        }
++    }
++    prev_call_mask_ = buttons_mask;
++
++    if (buttons_mask != last_mask_) {
++        if (!pending_report_) {
++            pending_since_us_ = now_us;
++            pending_report_ = true;
++        }
++        last_mask_ = buttons_mask;
++        // v4: phase of the change within the 1ms USB frame (needs SOF feed).
++        if (last_sof_us_ != 0) {
++            record_stat(store.sof_phase, (now_us - last_sof_us_) % 1000u);
++        }
++        push_event(now_us, buttons_mask, EV_INPUT_CHANGE, 0, 0, clamp_u16(drv_us), 0);
++    }
++    if (report_sent) {
++        if (pending_report_) {
++            uint32_t lat = now_us - pending_since_us_;
++            record_stat(store.send_wait, lat); // v4: full distribution, not only anomalies
++            if (lat > 1500u) {
++                store.send_anomaly_count++;
++                uint8_t flags = (lat >= 3000u) ? 1 : 0;
++                push_event(now_us, buttons_mask, EV_SEND_ANOMALY, flags, clamp_u16(lat), clamp_u16(drv_us), 0);
++                push_anomaly(now_us, buttons_mask, EV_SEND_ANOMALY, flags, clamp_u16(lat), clamp_u16(drv_us), 0);
++            }
++            pending_report_ = false;
++        }
++        last_sent_mask_ = buttons_mask;
++    } else if (pending_report_ && buttons_mask == last_sent_mask_) {
++        // 送信前に元マスクへ戻った場合は滞留防止のためクリア
++        pending_report_ = false;
++    }
++}
++
++LITE_PROF_HOT void loop_end(uint32_t now_us) {
++    if (!active_) return;
++    uint32_t tot_us = now_us - t_loop_start_;
++    record_stat(store.total, tot_us);
++    if (tot_us > 1000u) {
++        store.loop_spike_count++;
++        push_event(now_us, last_mask_, EV_LOOP_SPIKE, (tot_us >= 3000u) ? 1 : 0, clamp_u16(tot_us), clamp_u16(t_driver_done_ - t_addon_done_), clamp_u16(tot_us));
++        push_anomaly(now_us, last_mask_, EV_LOOP_SPIKE, (tot_us >= 3000u) ? 1 : 0, clamp_u16(tot_us), clamp_u16(t_driver_done_ - t_addon_done_), clamp_u16(tot_us));
++    }
++}
++
++static size_t append_stat_json(char* out, size_t cap, size_t pos, const char* name, const SectionStats& s, bool comma) {
++    uint32_t min_v = (s.count > 0) ? s.min_us : 0;
++    uint32_t mean_v = (s.count > 0) ? static_cast<uint32_t>(s.sum_us / s.count) : 0;
++    int n = std::snprintf(out + pos, (pos < cap) ? (cap - pos) : 0,
++        "\"%s\":{\"count\":%u,\"min\":%u,\"mean\":%u,\"max\":%u,\"hist\":[",
++        name, s.count, min_v, mean_v, s.max_us);
++    if (n > 0) pos += static_cast<size_t>(n);
++    for (uint32_t i = 0; i < HIST_BINS && pos < cap; ++i) {
++        n = std::snprintf(out + pos, cap - pos, "%s%u", (i ? "," : ""), s.hist[i]);
++        if (n > 0) pos += static_cast<size_t>(n);
++    }
++    n = std::snprintf(out + pos, (pos < cap) ? (cap - pos) : 0, "]}%s", comma ? "," : "");
++    if (n > 0) pos += static_cast<size_t>(n);
++    return pos;
++}
++
++size_t format_json(char* out, size_t cap) {
++    if (!out || cap == 0) return 0;
++    if (store.magic != MAGIC) {
++        int n = std::snprintf(out, cap, "{\"valid\":false}");
++        return n > 0 ? static_cast<size_t>(n) : 0;
++    }
++    size_t pos = 0;
++    int n = std::snprintf(out, cap,
++        "{\"valid\":true,\"version\":%u,\"input_mode\":%u,\"boot_us\":%u,"
++        "\"send_anomaly_count\":%u,\"loop_spike_count\":%u,\"ring_count\":%u,"
++        "\"min_pulse_us\":%u,\"min_pulse_hold_count\":%u,",
++        store.version, store.input_mode, store.session_boot_us,
++        store.send_anomaly_count, store.loop_spike_count, store.ring_count,
++        store.min_pulse_us, store.min_pulse_hold_count);
++    if (n > 0) pos += static_cast<size_t>(n);
++    // sync_taps array (rev2): head (first 4) + tail ring (most recent 28),
++    // in chronological order.
++    n = std::snprintf(out + pos, (pos < cap) ? (cap - pos) : 0, "\"sync_taps\":[");
++    if (n > 0) pos += static_cast<size_t>(n);
++    {
++        uint32_t total = store.sync_tap_total_count;
++        uint32_t head_n = total < 4 ? total : 4;
++        bool first_out = true;
++        for (uint32_t i = 0; i < head_n && pos < cap; ++i) {
++            n = std::snprintf(out + pos, cap - pos, "%s%u", (first_out ? "" : ","), store.sync_tap_head_us[i]);
++            if (n > 0) pos += static_cast<size_t>(n);
++            first_out = false;
++        }
++        if (total > 4) {
++            uint32_t tail_total = total - 4;
++            uint32_t tail_n = tail_total < 28 ? tail_total : 28;
++            uint32_t start_idx = (tail_total - tail_n) % 28;
++            for (uint32_t i = 0; i < tail_n && pos < cap; ++i) {
++                n = std::snprintf(out + pos, cap - pos, "%s%u", (first_out ? "" : ","),
++                                  store.sync_tap_tail_us[(start_idx + i) % 28]);
++                if (n > 0) pos += static_cast<size_t>(n);
++                first_out = false;
++            }
++        }
++    }
++    n = std::snprintf(out + pos, (pos < cap) ? (cap - pos) : 0, "],");
++    if (n > 0) pos += static_cast<size_t>(n);
++    // anomalies array (rev2): read from the dedicated anomaly ring, oldest
++    // first, most recent 32. dt_us already holds elapsed since session boot.
++    {
++        uint32_t cnt = store.anomaly_count;
++        uint32_t show = cnt < 32 ? cnt : 32;
++        uint32_t skip = cnt - show;
++        uint32_t start = (cnt < ANOMALY_CAP) ? 0 : store.anomaly_head;
++        n = std::snprintf(out + pos, (pos < cap) ? (cap - pos) : 0, "\"anomalies\":[");
++        if (n > 0) pos += static_cast<size_t>(n);
++        for (uint32_t i = 0; i < show && pos < cap; ++i) {
++            const EventRecord& r = store.anomaly_ring[(start + skip + i) % ANOMALY_CAP];
++            n = std::snprintf(out + pos, cap - pos, "%s{\"t\":%u,\"k\":%u,\"f\":%u,\"d\":%u,\"a\":%u}",
++                              (i ? "," : ""), r.dt_us, r.kind, r.flags, r.driver_us, r.aux_us);
++            if (n > 0) pos += static_cast<size_t>(n);
++        }
++        n = std::snprintf(out + pos, (pos < cap) ? (cap - pos) : 0, "],");
++        if (n > 0) pos += static_cast<size_t>(n);
++    }
++    n = std::snprintf(out + pos, (pos < cap) ? (cap - pos) : 0, "\"sections\":{");
++    if (n > 0) pos += static_cast<size_t>(n);
++    pos = append_stat_json(out, cap, pos, "scan", store.scan, true);
++    pos = append_stat_json(out, cap, pos, "host_addon", store.host_addon, true);
++    pos = append_stat_json(out, cap, pos, "driver", store.driver, true);
++    pos = append_stat_json(out, cap, pos, "total", store.total, true);
++    pos = append_stat_json(out, cap, pos, "send_wait", store.send_wait, true);
++    pos = append_stat_json(out, cap, pos, "sof_phase", store.sof_phase, true);
++    pos = append_stat_json(out, cap, pos, "usb_host", store.usb_host, true);
++    pos = append_stat_json(out, cap, pos, "gamepad_proc", store.gamepad_proc, true);
++    pos = append_stat_json(out, cap, pos, "addons_c0", store.addons_c0, false);
++    n = std::snprintf(out + pos, (pos < cap) ? (cap - pos) : 0, "}}");
++    if (n > 0) pos += static_cast<size_t>(n);
++    return pos < cap ? pos : (cap - 1);
++}
++
++// v4 experimental: Minimum Pulse Hold (Gemini spec 2026-12-04, user-approved
++// as an experimental feature). Operates on the low 16 button bits only;
++// dpad and upper bits pass through untouched.
++LITE_PROF_HOT uint32_t apply_min_pulse_hold(uint32_t now_us, uint32_t buttons) {
++    const uint32_t min_pulse_us = store.min_pulse_us;
++    const uint32_t raw16 = buttons & 0xFFFFu;
++    if (min_pulse_us == 0) {
++        pulse_prev_raw_ = raw16;
++        return buttons;
++    }
++    uint32_t out16 = raw16;
++    for (int bit = 0; bit < 16; ++bit) {
++        const uint32_t mask = 1u << bit;
++        const bool cur = (raw16 & mask) != 0;
++        const bool prev = (pulse_prev_raw_ & mask) != 0;
++        if (cur && !prev) {
++            pulse_pressed_at_us_[bit] = now_us;
++            pulse_holding_[bit] = false;
++        } else if (!cur && prev) {
++            const uint32_t dur = now_us - pulse_pressed_at_us_[bit];
++            if (dur < min_pulse_us) {
++                pulse_hold_until_us_[bit] = pulse_pressed_at_us_[bit] + min_pulse_us;
++                pulse_holding_[bit] = true;
++                store.min_pulse_hold_count++;
++            }
++        }
++        if (pulse_holding_[bit]) {
++            if (cur) {
++                pulse_holding_[bit] = false;
++            } else if (static_cast<int32_t>(now_us - pulse_hold_until_us_[bit]) < 0) {
++                out16 |= mask;
++            } else {
++                pulse_holding_[bit] = false;
++            }
++        }
++    }
++    pulse_prev_raw_ = raw16;
++    return (buttons & ~0xFFFFu) | out16;
++}
++
++void set_min_pulse_us(uint32_t value) { store.min_pulse_us = value; }
++uint32_t get_min_pulse_us() { return store.min_pulse_us; }
++
++} // namespace lite_prof
++
++#if __has_include("pico/time.h")
++// v4: feed SOF timestamps to the profiler for sof_phase stats. This is the
++// TinyUSB application SOF callback (weak in usbd.c); it runs in tud_task
++// context. Note: SOF events are only delivered when a class driver enables
++// them (USBReportScheduler does for XInput); drivers without SOF consumers
++// simply leave sof_phase empty.
++extern "C" void tud_sof_cb(uint32_t frame_count) {
++    (void)frame_count;
++    lite_prof::mark_sof(time_us_32());
++}
++#endif
+diff --git a/src/storagemanager.cpp b/src/storagemanager.cpp
+index 5009bc4d..b4520c78 100644
+--- a/src/storagemanager.cpp
++++ b/src/storagemanager.cpp
+@@ -123,7 +123,7 @@ void Storage::setInvertedPins(const GpioMappings& mappings)
+ 	}
+ }
+ 
+-Mask_t Storage::getPressedGpios() const
++Mask_t __not_in_flash_func(Storage::getPressedGpios)() const
+ {
+ 	return ~gpio_get_all64() ^ invertedPins;
+ }
+@@ -201,7 +201,7 @@ void Storage::SetGamepad(Gamepad * newpad)
+ 	gamepad = newpad;
+ }
+ 
+-Gamepad * Storage::GetGamepad()
++Gamepad * __not_in_flash_func(Storage::GetGamepad)()
+ {
+ 	return gamepad;
+ }
+@@ -211,7 +211,7 @@ void Storage::SetProcessedGamepad(Gamepad * newpad)
+ 	processedGamepad = newpad;
+ }
+ 
+-Gamepad * Storage::GetProcessedGamepad()
++Gamepad * __not_in_flash_func(Storage::GetProcessedGamepad)()
+ {
+ 	return processedGamepad;
+ }
+diff --git a/src/usbhostmanager.cpp b/src/usbhostmanager.cpp
+index 2832584a..5ee3ae20 100644
+--- a/src/usbhostmanager.cpp
++++ b/src/usbhostmanager.cpp
+@@ -38,7 +38,7 @@ void USBHostManager::pushListener(USBListener * usbListener) { // If anything ne
+ }
+ 
+ // Host manager should call tuh_task as fast as possible
+-void USBHostManager::process() {
++void __not_in_flash_func(USBHostManager::process)() {
+     if ( tuh_ready ){
+         tuh_task();
+     }
+diff --git a/src/webconfig.cpp b/src/webconfig.cpp
+index 99bb8ea3..9941e36a 100644
+--- a/src/webconfig.cpp
++++ b/src/webconfig.cpp
+@@ -1,4 +1,6 @@
+ #include "config.pb.h"
++#include "pico/time.h"
++#include "lite_profiler.h"
+ #include "base64.h"
+ #include "hardware/adc.h"
+ #include "addons/analog.h"
+@@ -909,6 +911,38 @@ std::string setGamepadOptions()
+     return serialize_json(doc);
+ }
+ 
++
++std::string getLiteProfile()
++{
++    // GP2040-lite Phase 1: profiler snapshot kept in .uninitialized_data,
++    // so it survives the watchdog reboot into webconfig mode.
++    static char buf[4096];
++    lite_prof::format_json(buf, sizeof(buf));
++    return std::string(buf);
++}
++
++
++std::string getLiteProfileReset()
++{
++    GamepadOptions& gamepadOptions = Storage::getInstance().getGamepadOptions();
++    lite_prof::reset(static_cast<uint16_t>(gamepadOptions.inputMode), time_us_32());
++    return "{\"ok\":true}";
++}
++
++
++std::string getLiteMinPulseOn()
++{
++    lite_prof::set_min_pulse_us(lite_prof::MIN_PULSE_DEFAULT_US);
++    return "{\"ok\":true}";
++}
++
++
++std::string getLiteMinPulseOff()
++{
++    lite_prof::set_min_pulse_us(0);
++    return "{\"ok\":true}";
++}
++
+ std::string getGamepadOptions()
+ {
+     const size_t capacity = JSON_OBJECT_SIZE(500);
+@@ -3586,6 +3620,10 @@ static const std::pair<const char*, HandlerFuncPtr> handlerFuncs[] =
+     { "/api/reboot", reboot },
+     { "/api/getDisplayOptions", getDisplayOptions },
+     { "/api/getGamepadOptions", getGamepadOptions },
++    { "/api/liteProfile", getLiteProfile },
++    { "/api/liteProfileReset", getLiteProfileReset },
++    { "/api/liteMinPulseOn", getLiteMinPulseOn },
++    { "/api/liteMinPulseOff", getLiteMinPulseOff },
+     { "/api/getButtonLayoutDefs", getButtonLayoutDefs },
+     { "/api/getButtonLayouts", getButtonLayouts },
+     { "/api/getLedOptions", getLedOptions },
+diff --git a/tools/lite-benchmark/compare_profiles.py b/tools/lite-benchmark/compare_profiles.py
+new file mode 100644
+index 00000000..b41961a3
+--- /dev/null
++++ b/tools/lite-benchmark/compare_profiles.py
+@@ -0,0 +1,100 @@
++#!/usr/bin/env python3
++"""Compare Before/After /api/liteProfile JSONs and optional SF6InputLogger inputs.csv.
++
++Original: Gemini (gp2040-lite Phase 1, 2026-12-04).
++Muse fixes: `from __future__ import annotations` and the
++`if __name__ == "__main__":` guard were mangled in the shared document.
++"""
++from __future__ import annotations
++
++import argparse
++import json
++from pathlib import Path
++
++import pandas as pd
++
++BIN_BOUNDS = [50, 100, 150, 200, 300, 400, 500, 750, 1000, 1500, 2000, 3000, 5000, 10000, 20000, 50000]
++
++
++def est_percentile(hist: list[int], q: float) -> float:
++    total = sum(hist)
++    if total == 0:
++        return 0.0
++    target = total * q
++    acc = 0
++    for i, c in enumerate(hist):
++        acc += c
++        if acc >= target:
++            return float(BIN_BOUNDS[min(i, len(BIN_BOUNDS) - 1)])
++    return float(BIN_BOUNDS[-1])
++
++
++def pct_diff(before: float, after: float) -> str:
++    # Gemini Phase 1 revision (2026-12-04): compare after rounding to the
++    # displayed precision so float noise does not fake a change.
++    if round(before, 3) == round(after, 3):
++        return "0.0% (同値)"
++    if before == 0:
++        return "N/A"
++    d = ((after - before) / before) * 100.0
++    return f"{d:+.1f}%"
++
++
++def summarize_inputs_csv(path: Path) -> dict | None:
++    if not path or not path.exists():
++        return None
++    df = pd.read_csv(path)
++    ts_col = next((c for c in ("timestamp_ms", "t_ms", "elapsed_ms") if c in df.columns), None)
++    if ts_col is None or len(df) < 2:
++        return None
++    dt = df[ts_col].diff().dropna()
++    return {
++        "events": int(len(df)),
++        "dt_p50_ms": float(dt.quantile(0.50)),
++        "dt_p95_ms": float(dt.quantile(0.95)),
++        "dt_p99_ms": float(dt.quantile(0.99)),
++        "jitter_p99_p50_ms": float(dt.quantile(0.99) - dt.quantile(0.50)),
++    }
++
++
++def main() -> None:
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--before", required=True, type=Path, help="Baseline /api/liteProfile JSON")
++    ap.add_argument("--after", required=True, type=Path, help="Optimized /api/liteProfile JSON")
++    ap.add_argument("--pc-before", type=Path, help="Optional baseline inputs.csv")
++    ap.add_argument("--pc-after", type=Path, help="Optional optimized inputs.csv")
++    args = ap.parse_args()
++
++    b = json.loads(args.before.read_text(encoding="utf-8"))
++    a = json.loads(args.after.read_text(encoding="utf-8"))
++    print("# GP2040-lite Before/After 改善レポート\n")
++    print("| 指標 | Before | After | 変化率 |")
++    print("|---|---:|---:|---:|")
++    for sec in ("total", "scan", "host_addon", "driver",
++                "send_wait", "sof_phase", "usb_host", "gamepad_proc", "addons_c0"):
++        if sec not in a["sections"]:
++            continue
++        if sec not in b["sections"]:
++            as_ = a["sections"][sec]
++            ap99 = est_percentile(as_["hist"], 0.99)
++            print(f"| {sec} mean (us) | (new in v4) | {as_['mean']} | - |")
++            print(f"| {sec} p99上限 (us) | (new in v4) | {ap99:.0f} | - |")
++            print(f"| {sec} max (us) | (new in v4) | {as_['max']} | - |")
++            continue
++        bs, as_ = b["sections"][sec], a["sections"][sec]
++        bp99 = est_percentile(bs["hist"], 0.99)
++        ap99 = est_percentile(as_["hist"], 0.99)
++        print(f"| {sec} mean (us) | {bs['mean']} | {as_['mean']} | {pct_diff(bs['mean'], as_['mean'])} |")
++        print(f"| {sec} p99上限 (us) | {bp99:.0f} | {ap99:.0f} | {pct_diff(bp99, ap99)} |")
++        print(f"| {sec} max (us) | {bs['max']} | {as_['max']} | {pct_diff(bs['max'], as_['max'])} |")
++    print(f"| send_anomaly_count | {b['send_anomaly_count']} | {a['send_anomaly_count']} | {pct_diff(b['send_anomaly_count'], a['send_anomaly_count'])} |")
++    print(f"| loop_spike_count | {b['loop_spike_count']} | {a['loop_spike_count']} | {pct_diff(b['loop_spike_count'], a['loop_spike_count'])} |")
++
++    pc_b, pc_a = summarize_inputs_csv(args.pc_before), summarize_inputs_csv(args.pc_after)
++    if pc_b and pc_a:
++        print("\n## PC側 SF6InputLogger 連携比較")
++        print(f"- jitter (p99-p50): {pc_b['jitter_p99_p50_ms']:.3f} ms -> {pc_a['jitter_p99_p50_ms']:.3f} ms ({pct_diff(pc_b['jitter_p99_p50_ms'], pc_a['jitter_p99_p50_ms'])})")
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/www/src/App.scss b/www/src/App.scss
+index 55f897dc..53394da4 100644
+--- a/www/src/App.scss
++++ b/www/src/App.scss
+@@ -1,6 +1,83 @@
++.cielo-layout {
++	display: flex;
++	min-height: 100vh;
++	background-color: #f4f7fb;
++	color: #1e293b;
++}
++
++.cielo-main {
++	flex: 1;
++	margin-left: 240px;
++	min-width: 0;
++	background-color: #f4f7fb;
++
++	@media (max-width: 767.98px) {
++		margin-left: 0;
++		padding-top: 52px;
++	}
++}
++
+ .body-content {
+-	margin-top: 58px;
+-	padding: 10px 20px;
++	margin-top: 0;
++	padding: 1.5rem 2rem 2.5rem;
++	max-width: 1240px;
++
++	@media (max-width: 767.98px) {
++		padding: 1rem;
++	}
++}
++
++.cielo-page-header {
++	display: flex;
++	align-items: center;
++	justify-content: space-between;
++	margin-bottom: 1.25rem;
++	padding-bottom: 0.75rem;
++	border-bottom: 1px solid #e2e8f0;
++
++	h1 {
++		font-size: 1.35rem;
++		font-weight: 700;
++		margin: 0;
++		color: #0f172a;
++	}
++}
++
++/* 既存 Section / Card を CIELO 風の白角丸カード＋青アクセントバーへ統一 */
++.cielo-main .card {
++	background-color: #ffffff;
++	border: 1px solid #e2e8f0;
++	border-radius: 12px;
++	box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
++	margin-bottom: 1.25rem;
++	overflow: hidden;
++}
++
++.cielo-main .card-header {
++	background-color: #ffffff;
++	border-bottom: 1px solid #f1f5f9;
++	padding: 0.9rem 1.25rem;
++	color: #0f172a;
++	font-size: 1rem;
++
++	strong {
++		display: inline-flex;
++		align-items: center;
++		gap: 0.5rem;
++
++		&::before {
++			content: '';
++			display: inline-block;
++			width: 4px;
++			height: 1.05em;
++			border-radius: 2px;
++			background: linear-gradient(180deg, #0ea5e9 0%, #2563eb 100%);
++		}
++	}
++}
++
++.cielo-main .card-body {
++	padding: 1.15rem 1.25rem;
+ }
+ 
+ .splash-panel + .splash-panel {
+diff --git a/www/src/App.tsx b/www/src/App.tsx
+index 864525d4..ab3d6372 100644
+--- a/www/src/App.tsx
++++ b/www/src/App.tsx
+@@ -15,36 +15,42 @@ import BackupPage from './Pages/BackupPage';
+ import PlaygroundPage from './Pages/PlaygroundPage';
+ import InputMacroAddonPage from './Pages/InputMacroAddonPage';
+ import LedConfigPage from './Pages/LedConfigPage';
++import BootModeMappingPage from './Pages/BootModeMapping';
++import LiteProfilePage from './Pages/LiteProfilePage';
+ 
+ import './App.scss';
+-import BootModeMappingPage from './Pages/BootModeMapping';
+ 
+ const App = () => {
+ 	return (
+ 		<AppContextProvider>
+ 			<Router>
+-				<Navigation />
+-				<div className="body-content container-lg">
+-					<Routes>
+-						<Route path="/" element={<HomePage />} />
+-						<Route path="/settings" element={<SettingsPage />} />
+-						<Route path="/pin-mapping" element={<PinMappingPage />} />
+-						<Route
+-							path="/boot-mode-mapping"
+-							element={<BootModeMappingPage />}
+-						/>
+-						<Route
+-							path="/peripheral-mapping"
+-							element={<PeripheralMappingPage />}
+-						/>
+-						<Route path="/reset-settings" element={<ResetSettingsPage />} />
+-						<Route path="/led-config" element={<LedConfigPage />} />
+-						<Route path="/display-config" element={<DisplayConfigPage />} />
+-						<Route path="/add-ons" element={<AddonsConfigPage />} />
+-						<Route path="/backup" element={<BackupPage />} />
+-						<Route path="/playground" element={<PlaygroundPage />} />
+-						<Route path="/macro" element={<InputMacroAddonPage />} />
+-					</Routes>
++				<div className="cielo-layout">
++					<Navigation />
++					<main className="cielo-main">
++						<div className="body-content container-fluid">
++							<Routes>
++								<Route path="/" element={<HomePage />} />
++								<Route path="/settings" element={<SettingsPage />} />
++								<Route path="/pin-mapping" element={<PinMappingPage />} />
++								<Route path="/lite-profile" element={<LiteProfilePage />} />
++								<Route
++									path="/boot-mode-mapping"
++									element={<BootModeMappingPage />}
++								/>
++								<Route
++									path="/peripheral-mapping"
++									element={<PeripheralMappingPage />}
++								/>
++								<Route path="/reset-settings" element={<ResetSettingsPage />} />
++								<Route path="/led-config" element={<LedConfigPage />} />
++								<Route path="/display-config" element={<DisplayConfigPage />} />
++								<Route path="/add-ons" element={<AddonsConfigPage />} />
++								<Route path="/backup" element={<BackupPage />} />
++								<Route path="/playground" element={<PlaygroundPage />} />
++								<Route path="/macro" element={<InputMacroAddonPage />} />
++							</Routes>
++						</div>
++					</main>
+ 				</div>
+ 			</Router>
+ 		</AppContextProvider>
+diff --git a/www/src/Components/LiteProfilePanel.tsx b/www/src/Components/LiteProfilePanel.tsx
+new file mode 100644
+index 00000000..658cb5e2
+--- /dev/null
++++ b/www/src/Components/LiteProfilePanel.tsx
+@@ -0,0 +1,250 @@
++import { useCallback, useEffect, useState } from 'react';
++import { Alert, Badge, Button, ButtonGroup, Card, Col, Row, Spinner, Table } from 'react-bootstrap';
++import Section from './Section';
++import { baseUrl } from '../Services/WebApi';
++
++interface ProfileSectionStats {
++	count?: number;
++	sum_us?: number;
++	mean_us?: number;
++	min_us?: number;
++	max_us?: number;
++}
++
++interface LiteProfileResponse {
++	valid?: boolean;
++	version?: number;
++	input_mode?: string | number;
++	boot_us?: number;
++	send_anomaly_count?: number;
++	loop_spike_count?: number;
++	ring_count?: number;
++	min_pulse_us?: number;
++	min_pulse_hold_count?: number;
++	sections?: Record<string, ProfileSectionStats>;
++	sync_taps?: unknown[];
++	anomalies?: unknown[];
++}
++
++const SECTION_LABELS: Array<{ key: string; label: string }> = [
++	{ key: 'total', label: 'ループ全体 (total)' },
++	{ key: 'scan', label: '入力スキャン (scan)' },
++	{ key: 'usb_host', label: 'USBホスト処理 (usb_host)' },
++	{ key: 'gamepad_proc', label: 'ゲームパッド処理 (gamepad_proc)' },
++	{ key: 'addons_c0', label: 'アドオン Core0 (addons_c0)' },
++	{ key: 'driver', label: 'ドライバ送信 (driver)' },
++	{ key: 'send_wait', label: '送信待ち (send_wait)' },
++	{ key: 'sof_phase', label: 'SOF位相 (sof_phase)' },
++	{ key: 'host_addon', label: 'ホストアドオン (host_addon)' },
++];
++
++function formatMeanUs(stat?: ProfileSectionStats): string {
++	if (!stat) return '-';
++	if (typeof stat.mean_us === 'number') return stat.mean_us.toFixed(2);
++	if (typeof stat.sum_us === 'number' && typeof stat.count === 'number' && stat.count > 0) {
++		return (stat.sum_us / stat.count).toFixed(2);
++	}
++	return '-';
++}
++
++export default function LiteProfilePanel() {
++	const [profile, setProfile] = useState<LiteProfileResponse | null>(null);
++	const [loading, setLoading] = useState<boolean>(false);
++	const [toggling, setToggling] = useState<boolean>(false);
++	const [error, setError] = useState<string | null>(null);
++	const [statusMsg, setStatusMsg] = useState<string | null>(null);
++
++	const fetchProfile = useCallback(async () => {
++		setLoading(true);
++		setError(null);
++		try {
++			const res = await fetch(`${baseUrl}/api/liteProfile`, { cache: 'no-store' });
++			if (!res.ok) {
++				throw new Error(`HTTP ${res.status}`);
++			}
++			const data: LiteProfileResponse = await res.json();
++			setProfile(data);
++		} catch (e) {
++			const msg = e instanceof Error ? e.message : String(e);
++			setError(`計測API (/api/liteProfile) を取得できませんでした: ${msg}`);
++		} finally {
++			setLoading(false);
++		}
++	}, []);
++
++	useEffect(() => {
++		fetchProfile();
++	}, [fetchProfile]);
++
++	const handleToggleMinPulse = async (enable: boolean) => {
++		setToggling(true);
++		setStatusMsg(null);
++		setError(null);
++		try {
++			const endpoint = enable ? '/api/liteMinPulseOn' : '/api/liteMinPulseOff';
++			const res = await fetch(`${baseUrl}${endpoint}`, { cache: 'no-store' });
++			if (!res.ok) {
++				throw new Error(`HTTP ${res.status}`);
++			}
++			setStatusMsg(enable ? '最小パルス保持 (17ms) を ON にしました。' : '最小パルス保持を OFF にしました。');
++			await fetchProfile();
++		} catch (e) {
++			const msg = e instanceof Error ? e.message : String(e);
++			setError(`最小パルス保持の切替に失敗しました: ${msg}`);
++		} finally {
++			setToggling(false);
++		}
++	};
++
++	const handleReset = async () => {
++		if (!window.confirm('計測カウンタとリングバッファをリセットしますか？')) {
++			return;
++		}
++		setToggling(true);
++		setStatusMsg(null);
++		setError(null);
++		try {
++			const res = await fetch(`${baseUrl}/api/liteProfileReset`, {
++				cache: 'no-store',
++			});
++			if (!res.ok) {
++				throw new Error(`HTTP ${res.status}`);
++			}
++			setStatusMsg('計測カウンタをリセットしました。');
++			await fetchProfile();
++		} catch (e) {
++			const msg = e instanceof Error ? e.message : String(e);
++			setError(`リセットに失敗しました: ${msg}`);
++		} finally {
++			setToggling(false);
++		}
++	};
++
++	const handleDownloadJson = () => {
++		if (!profile) return;
++		const blob = new Blob([JSON.stringify(profile, null, 2)], { type: 'application/json' });
++		const url = URL.createObjectURL(blob);
++		const a = document.createElement('a');
++		const ts = new Date().toISOString().replace(/[:.]/g, '-');
++		a.href = url;
++		a.download = `gp2040-lite-profile-${ts}.json`;
++		document.body.appendChild(a);
++		a.click();
++		document.body.removeChild(a);
++		URL.revokeObjectURL(url);
++	};
++
++	const isMinPulseOn = (profile?.min_pulse_us ?? 0) > 0;
++	const uptimeSec = typeof profile?.boot_us === 'number' ? (profile.boot_us / 1_000_000).toFixed(1) : '-';
++
++	return (
++		<Section title="gp2040-lite 計測・実験パネル">
++			<div className="d-flex flex-wrap gap-2 mb-3 align-items-center">
++				<Button variant="primary" size="sm" onClick={fetchProfile} disabled={loading || toggling}>
++					{loading ? <Spinner animation="border" size="sm" className="me-1" /> : null}
++					計測データを更新
++				</Button>
++				<ButtonGroup size="sm">
++					<Button
++						variant={isMinPulseOn ? 'success' : 'outline-secondary'}
++						onClick={() => handleToggleMinPulse(true)}
++						disabled={loading || toggling}
++					>
++						最小パルス保持 17ms: ON
++					</Button>
++					<Button
++						variant={!isMinPulseOn ? 'secondary' : 'outline-secondary'}
++						onClick={() => handleToggleMinPulse(false)}
++						disabled={loading || toggling}
++					>
++						OFF
++					</Button>
++				</ButtonGroup>
++				<Button variant="outline-info" size="sm" onClick={handleDownloadJson} disabled={!profile}>
++					JSONダウンロード
++				</Button>
++				<Button variant="outline-danger" size="sm" onClick={handleReset} disabled={loading || toggling}>
++					リセット
++				</Button>
++			</div>
++
++			{statusMsg && <Alert variant="success" className="py-2">{statusMsg}</Alert>}
++			{error && <Alert variant="warning" className="py-2">{error}</Alert>}
++
++			{profile && (
++				<>
++					<Row className="g-2 mb-3">
++						<Col xs={6} md={3}>
++							<Card className="h-100">
++								<Card.Body className="py-2 px-3">
++									<div className="small text-muted">稼働時間 / 入力モード</div>
++									<div className="fw-bold">{uptimeSec} 秒 / {String(profile.input_mode ?? '-')}</div>
++								</Card.Body>
++							</Card>
++						</Col>
++						<Col xs={6} md={3}>
++							<Card className="h-100">
++								<Card.Body className="py-2 px-3">
++									<div className="small text-muted">最小パルス保持</div>
++									<div className="fw-bold">
++										<Badge bg={isMinPulseOn ? 'success' : 'secondary'} className="me-1">
++											{isMinPulseOn ? `${profile.min_pulse_us} us` : 'OFF'}
++										</Badge>
++										<span className="small">({profile.min_pulse_hold_count ?? 0} 回)</span>
++									</div>
++								</Card.Body>
++							</Card>
++						</Col>
++						<Col xs={6} md={3}>
++							<Card className="h-100">
++								<Card.Body className="py-2 px-3">
++									<div className="small text-muted">送信異常 / スパイク</div>
++									<div className="fw-bold">
++										{profile.send_anomaly_count ?? 0} / {profile.loop_spike_count ?? 0}
++									</div>
++								</Card.Body>
++							</Card>
++						</Col>
++						<Col xs={6} md={3}>
++							<Card className="h-100">
++								<Card.Body className="py-2 px-3">
++									<div className="small text-muted">記録イベント数</div>
++									<div className="fw-bold">
++										ring: {profile.ring_count ?? 0} / sync: {profile.sync_taps?.length ?? 0}
++									</div>
++								</Card.Body>
++							</Card>
++						</Col>
++					</Row>
++
++					{profile.sections && (
++						<Table striped bordered hover size="sm" responsive className="mb-0">
++							<thead>
++								<tr>
++									<th>計測区間</th>
++									<th className="text-end">回数</th>
++									<th className="text-end">平均 (us)</th>
++									<th className="text-end">最大 (us)</th>
++								</tr>
++							</thead>
++							<tbody>
++								{SECTION_LABELS.map(({ key, label }) => {
++									const stat = profile.sections?.[key];
++									if (!stat) return null;
++									return (
++										<tr key={key}>
++											<td>{label}</td>
++											<td className="text-end">{stat.count?.toLocaleString() ?? '-'}</td>
++											<td className="text-end">{formatMeanUs(stat)}</td>
++											<td className="text-end">{stat.max_us ?? '-'}</td>
++										</tr>
++									);
++								})}
++							</tbody>
++						</Table>
++					)}
++				</>
++			)}
++		</Section>
++	);
++}
+diff --git a/www/src/Components/Navigation.jsx b/www/src/Components/Navigation.jsx
+index 3085f778..8118eb97 100644
+--- a/www/src/Components/Navigation.jsx
++++ b/www/src/Components/Navigation.jsx
+@@ -1,5 +1,5 @@
+ import { useContext, useState } from 'react';
+-import { Nav, NavDropdown, Navbar, Button, Modal } from 'react-bootstrap';
++import { Button, Modal } from 'react-bootstrap';
+ import { NavLink } from 'react-router-dom';
+ import { useTranslation } from 'react-i18next';
+ import { AppContext } from '../Contexts/AppContext';
+@@ -8,7 +8,6 @@ import { saveButtonLabels } from '../Services/Storage';
+ import { BUTTONS } from '../Data/Buttons';
+ import './Navigation.scss';
+ import WebApi from '../Services/WebApi';
+-import ColorScheme from './ColorScheme';
+ import LanguageSelector from './LanguageSelector';
+ 
+ const BOOT_MODES = {
+@@ -19,9 +18,11 @@ const BOOT_MODES = {
+ 
+ const Navigation = () => {
+ 	const { buttonLabels, setButtonLabels } = useContext(AppContext);
++	const { t } = useTranslation('');
+ 
+ 	const [show, setShow] = useState(false);
+-	const [isRebooting, setIsRebooting] = useState(null); // null because we want the button to assume untouched state
++	const [isRebooting, setIsRebooting] = useState(null);
++	const [mobileOpen, setMobileOpen] = useState(false);
+ 
+ 	const handleClose = () => setShow(false);
+ 	const handleShow = () => {
+@@ -43,108 +44,105 @@ const Navigation = () => {
+ 		setButtonLabels({ buttonLabelType: e.target.value });
+ 	};
+ 
+-	const { t } = useTranslation('');
++	const closeMobile = () => setMobileOpen(false);
+ 
+-	// eventKey prop is required on NavLink components in order for mobile menu
+-	// to autoclose, so just auto increment as we build the menu
+-	let eventKey = 0;
++	const navClass = ({ isActive }) =>
++		`cielo-nav-item${isActive ? ' active' : ''}`;
+ 
+ 	return (
+-		<Navbar collapseOnSelect expand="md" fixed="top">
+-			<Navbar.Brand title={`GP2040-CE ${t('Navigation:home-label')}`}>
+-				<Nav.Link as={NavLink} to="/" eventKey={eventKey++}>
+-					<img
+-						src="images/logo.png"
+-						className="title-logo"
+-						alt="GP2040-CE logo"
+-					/>
+-				</Nav.Link>
+-			</Navbar.Brand>
+-			<Navbar.Toggle aria-controls="responsive-navbar-nav" />
+-			<Navbar.Collapse id="basic-navbar-nav">
+-				<Nav className="me-auto nav-menu">
+-					<Nav.Link as={NavLink} to="/settings" eventKey={eventKey++}>
+-						{t('Navigation:settings-label')}
+-					</Nav.Link>
+-					<NavDropdown title={t('Navigation:config-label')}>
+-						<NavDropdown.Item
+-							as={NavLink}
+-							eventKey={eventKey++}
+-							to="/pin-mapping"
+-						>
+-							{t('Navigation:pin-mapping-label')}
+-						</NavDropdown.Item>
+-						<NavDropdown.Item
+-							as={NavLink}
+-							eventKey={eventKey++}
+-							to="/boot-mode-mapping"
+-						>
+-							{t('Navigation:boot-mode-mapping-label')}
+-						</NavDropdown.Item>
+-						<NavDropdown.Item
+-							as={NavLink}
+-							eventKey={eventKey++}
+-							to="/peripheral-mapping"
+-						>
+-							{t('Navigation:peripheral-mapping-label')}
+-						</NavDropdown.Item>
++		<>
++			{/* モバイル用ヘッダー（デスクトップでは非表示） */}
++			<div className="cielo-mobile-bar d-md-none">
++				<button
++					type="button"
++					className="btn btn-sm btn-outline-light"
++					onClick={() => setMobileOpen((prev) => !prev)}
++					aria-label="メニューを開く"
++				>
++					☰ メニュー
++				</button>
++				<span className="cielo-mobile-title">gp2040-lite</span>
++				<button
++					type="button"
++					className="btn btn-sm btn-primary"
++					onClick={handleShow}
++				>
++					{t('Navigation:reboot-label')}
++				</button>
++			</div>
+ 
+-						<NavDropdown.Item
+-							as={NavLink}
+-							eventKey={eventKey++}
+-							to="/led-config"
+-						>
+-							{t('Navigation:led-config-label')}
+-						</NavDropdown.Item>
++			{mobileOpen && (
++				<div
++					className="cielo-sidebar-backdrop d-md-none"
++					onClick={closeMobile}
++				/>
++			)}
+ 
+-						<NavDropdown.Item
+-							as={NavLink}
+-							eventKey={eventKey++}
+-							to="/display-config"
+-						>
+-							{t('Navigation:display-config-label')}
+-						</NavDropdown.Item>
+-						<NavDropdown.Item as={NavLink} eventKey={eventKey++} to="/add-ons">
+-							{t('Navigation:add-ons-label')}
+-						</NavDropdown.Item>
+-						<NavDropdown.Item as={NavLink} eventKey={eventKey++} to="/macro">
+-							{t('Navigation:macro-label')}
+-						</NavDropdown.Item>
+-						<NavDropdown.Item as={NavLink} eventKey={eventKey++} to="/backup">
+-							{t('Navigation:backup-label')}
+-						</NavDropdown.Item>
+-						<NavDropdown.Item
+-							as={NavLink}
+-							eventKey={eventKey++}
+-							to="/reset-settings"
+-						>
+-							<span className="reset-settings-link">
+-								{t('Navigation:resetSettings-label')}
+-							</span>
+-						</NavDropdown.Item>
+-					</NavDropdown>
+-					<NavDropdown title={t('Navigation:links-label')}>
+-						<NavDropdown.Item href="https://gp2040-ce.info/" target="_blank">
+-							{t('Navigation:docs-label')}
+-						</NavDropdown.Item>
+-						<NavDropdown.Item
+-							href="https://github.com/OpenStickCommunity/GP2040-CE"
+-							target="_blank"
+-						>
+-							{t('Navigation:github-label')}
+-						</NavDropdown.Item>
+-					</NavDropdown>
+-				</Nav>
+-				<Nav className="navbar-actions">
+-					<Button variant="success" onClick={handleShow}>
+-						{t('Navigation:reboot-label')}
+-					</Button>
+-					<ColorScheme />
+-					<LanguageSelector />
+-					<div className="navbar-label-select">
++			<aside className={`cielo-sidebar${mobileOpen ? ' open' : ''}`}>
++				<div className="cielo-brand">
++					<div className="cielo-brand-icon" aria-hidden="true">
++						🎮
++					</div>
++					<div>
++						<div className="cielo-brand-name">gp2040-lite</div>
++						<div className="cielo-brand-sub">Web Configurator</div>
++					</div>
++				</div>
++
++				<nav className="cielo-nav-scroll" aria-label="メインメニュー">
++					<NavLink to="/" end className={navClass} onClick={closeMobile}>
++						ダッシュボード
++					</NavLink>
++
++					<div className="cielo-nav-group">設定</div>
++					<NavLink to="/settings" className={navClass} onClick={closeMobile}>
++						メイン設定
++					</NavLink>
++					<NavLink to="/pin-mapping" className={navClass} onClick={closeMobile}>
++						ボタン設定
++					</NavLink>
++					<NavLink to="/lite-profile" className={navClass} onClick={closeMobile}>
++						計測・実験
++					</NavLink>
++					<NavLink to="/add-ons" className={navClass} onClick={closeMobile}>
++						アドオン設定
++					</NavLink>
++
++					<div className="cielo-nav-group">表示</div>
++					<NavLink to="/display-config" className={navClass} onClick={closeMobile}>
++						ディスプレイ設定
++					</NavLink>
++					<NavLink to="/led-config" className={navClass} onClick={closeMobile}>
++						LED設定
++					</NavLink>
++
++					<div className="cielo-nav-group">その他</div>
++					<NavLink to="/backup" className={navClass} onClick={closeMobile}>
++						バックアップ・復元
++					</NavLink>
++					<NavLink to="/boot-mode-mapping" className={navClass} onClick={closeMobile}>
++						起動モード
++					</NavLink>
++					<NavLink to="/peripheral-mapping" className={navClass} onClick={closeMobile}>
++						周辺機器
++					</NavLink>
++					<NavLink
++						to="/reset-settings"
++						className={({ isActive }) =>
++							`cielo-nav-item cielo-nav-danger${isActive ? ' active' : ''}`
++						}
++						onClick={closeMobile}
++					>
++						システム初期化
++					</NavLink>
++				</nav>
++
++				<div className="cielo-sidebar-footer">
++					<div className="cielo-footer-controls">
++						<LanguageSelector />
+ 						<FormSelect
+ 							name="buttonLabels"
+-							className="form-select"
++							className="form-select form-select-sm cielo-label-select"
+ 							value={buttonLabels.buttonLabelType}
+ 							onChange={updateButtonLabels}
+ 						>
+@@ -158,8 +156,14 @@ const Navigation = () => {
+ 							))}
+ 						</FormSelect>
+ 					</div>
+-				</Nav>
+-			</Navbar.Collapse>
++					<Button
++						className="cielo-reboot-btn w-100"
++						onClick={handleShow}
++					>
++						{t('Navigation:reboot-label')} / モード切替
++					</Button>
++				</div>
++			</aside>
+ 
+ 			<Modal show={show} onHide={handleClose}>
+ 				<Modal.Header closeButton>
+@@ -203,7 +207,7 @@ const Navigation = () => {
+ 					</Button>
+ 				</Modal.Footer>
+ 			</Modal>
+-		</Navbar>
++		</>
+ 	);
+ };
+ 
+diff --git a/www/src/Components/Navigation.scss b/www/src/Components/Navigation.scss
+index 12c843fc..07258c1c 100644
+--- a/www/src/Components/Navigation.scss
++++ b/www/src/Components/Navigation.scss
+@@ -1,66 +1,169 @@
+-$nav-outer-margin: 0.75rem;
++.cielo-sidebar {
++	position: fixed;
++	top: 0;
++	left: 0;
++	bottom: 0;
++	width: 240px;
++	background: linear-gradient(180deg, #161d2e 0%, #0f1624 100%);
++	color: #cbd5e1;
++	display: flex;
++	flex-direction: column;
++	z-index: 1040;
++	box-shadow: 2px 0 12px rgba(15, 23, 42, 0.16);
++	transition: transform 0.2s ease;
++}
++
++.cielo-brand {
++	display: flex;
++	align-items: center;
++	gap: 0.75rem;
++	padding: 1.15rem 1rem 1rem;
++	border-bottom: 1px solid rgba(255, 255, 255, 0.08);
++}
++
++.cielo-brand-icon {
++	width: 36px;
++	height: 36px;
++	border-radius: 10px;
++	background: linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%);
++	display: flex;
++	align-items: center;
++	justify-content: center;
++	font-size: 1.1rem;
++	box-shadow: 0 2px 8px rgba(37, 99, 235, 0.45);
++}
++
++.cielo-brand-name {
++	color: #f8fafc;
++	font-weight: 700;
++	font-size: 0.98rem;
++	line-height: 1.2;
++}
++
++.cielo-brand-sub {
++	color: #94a3b8;
++	font-size: 0.72rem;
++}
+ 
+-.nav {
+-	padding-bottom: 1.5rem;
++.cielo-nav-scroll {
++	flex: 1;
++	overflow-y: auto;
++	padding: 0.75rem 0.75rem 1rem;
++	display: flex;
++	flex-direction: column;
++	gap: 0.2rem;
+ }
+ 
+-nav.navbar {
+-	padding: 0;
+-	background-color: white;
+-	box-shadow: 0 1px 2px 0 #0000001a;
++.cielo-nav-group {
++	font-size: 0.72rem;
++	font-weight: 600;
++	color: #64748b;
++	padding: 0.75rem 0.65rem 0.25rem;
++	letter-spacing: 0.03em;
++}
++
++.cielo-nav-item {
++	display: flex;
++	align-items: center;
++	padding: 0.55rem 0.85rem;
++	border-radius: 10px;
++	color: #cbd5e1;
++	text-decoration: none;
++	font-size: 0.88rem;
++	font-weight: 500;
++	transition: background 0.15s ease, color 0.15s ease;
+ 
+-	.navbar-brand {
+-		margin-right: $nav-outer-margin;
++	&:hover {
++		background: rgba(255, 255, 255, 0.07);
++		color: #ffffff;
+ 	}
+ 
+-	.navbar-toggler {
+-		margin-right: $nav-outer-margin;
++	&.active {
++		background: linear-gradient(90deg, #0ea5e9 0%, #2563eb 100%);
++		color: #ffffff;
++		font-weight: 600;
++		box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
+ 	}
+ 
+-	.navbar-actions {
+-		margin-right: $nav-outer-margin;
+-		column-gap: 0.5rem;
+-		align-items: center;
+-		flex-direction: row-reverse;
++	&.cielo-nav-danger {
++		color: #fca5a5;
+ 
+-		.dropdown-menu {
+-			position: absolute;
++		&.active {
++			background: linear-gradient(90deg, #ef4444 0%, #dc2626 100%);
++			color: #ffffff;
+ 		}
+ 	}
++}
+ 
+-	.reset-settings-link {
+-		color: #ff0000;
++.cielo-sidebar-footer {
++	padding: 0.75rem;
++	border-top: 1px solid rgba(255, 255, 255, 0.08);
++	display: flex;
++	flex-direction: column;
++	gap: 0.6rem;
++}
++
++.cielo-footer-controls {
++	display: flex;
++	gap: 0.4rem;
++	align-items: center;
++
++	.cielo-label-select {
++		background-color: #1e293b;
++		color: #e2e8f0;
++		border-color: rgba(255, 255, 255, 0.14);
++		font-size: 0.78rem;
+ 	}
+ }
+-[data-bs-theme="dark"] {
+-	nav.navbar {
+-		background-color: #242526;
++
++.cielo-reboot-btn {
++	background: linear-gradient(90deg, #2563eb 0%, #0ea5e9 100%);
++	border: none;
++	border-radius: 10px;
++	font-weight: 600;
++	font-size: 0.88rem;
++	padding: 0.55rem 0.75rem;
++	box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
++
++	&:hover {
++		opacity: 0.94;
+ 	}
+ }
+ 
+-.title-logo {
+-	height: 40px;
+-	margin: 0.25rem 0rem 0.25rem $nav-outer-margin;
++.cielo-mobile-bar {
++	position: fixed;
++	top: 0;
++	left: 0;
++	right: 0;
++	height: 52px;
++	background: #161d2e;
++	color: #f8fafc;
++	display: flex;
++	align-items: center;
++	justify-content: space-between;
++	padding: 0 0.85rem;
++	z-index: 1030;
++	box-shadow: 0 2px 8px rgba(15, 23, 42, 0.2);
++}
++
++.cielo-mobile-title {
++	font-weight: 700;
++	font-size: 0.95rem;
++}
++
++.cielo-sidebar-backdrop {
++	position: fixed;
++	inset: 0;
++	background: rgba(15, 23, 42, 0.55);
++	z-index: 1035;
+ }
+ 
+ @media (max-width: 767.98px) {
+-	nav.navbar {
+-		.navbar-actions {
+-			margin-top: 1rem;
+-			margin-bottom: 1rem;
+-		}
++	.cielo-sidebar {
++		transform: translateX(-100%);
+ 
+-		.nav-link {
+-			margin-left: $nav-outer-margin;
+-		}
+-		.nav-menu {
+-			.dropdown-menu {
+-				background-color: transparent;
+-				border: none;
+-				.dropdown-item {
+-					padding-left: 1.5rem;
+-				}
+-			}
++		&.open {
++			transform: translateX(0);
+ 		}
+ 	}
+ }
+diff --git a/www/src/Locales/ja-JP/Addons/AbsoluteAnalog.jsx b/www/src/Locales/ja-JP/Addons/AbsoluteAnalog.jsx
+new file mode 100644
+index 00000000..fda91350
+--- /dev/null
++++ b/www/src/Locales/ja-JP/Addons/AbsoluteAnalog.jsx
+@@ -0,0 +1,15 @@
++export default {
++	'header-text': 'アナログ絶対値',
++	'desc-text':
++		'端子割り当てページ、又は設定のホットキー設定にて各GPIO端子に各アナログの絶対値を指定可能になります。指定された端子やホットキーが押下されている間、特定のアナログスティックは指定されたアナログ値に固定されます。設定画面のドットを動かすか、又は-255から255までの値を入力してください。各値はXとYの値を指定し、0で軸の中央に設定されます。複数の割り当てが有効になった場合、値の最大値が優先されます。また端子割り当てよりもホットキーの入力が優先されます',
++	'entry-label': 'アナログ絶対値{{index}}',
++	'stick-label': 'スティック',
++	'stick-left-label': '左スティック',
++	'stick-right-label': '右スティック',
++	'x-label': 'X (-255 左 / +255 右)',
++	'y-label': 'Y (-255 上 / +255 下)',
++	'pad-up-label': '上',
++	'pad-down-label': '下',
++	'pad-left-label': '左',
++	'pad-right-label': '右',
++};
+diff --git a/www/src/Locales/ja-JP/Addons/HETrigger.jsx b/www/src/Locales/ja-JP/Addons/HETrigger.jsx
+index 86e7cdf6..9d3e7e3b 100644
+--- a/www/src/Locales/ja-JP/Addons/HETrigger.jsx
++++ b/www/src/Locales/ja-JP/Addons/HETrigger.jsx
+@@ -32,9 +32,34 @@ export default {
+ 	'voltage-table-pressed-text': '最大押下',
+ 	'voltage-table-polarity-text': '極性',
+ 	'voltage-table-rapid-trigger-text': 'ラピッドトリガー',
+-	'voltage-table-release-text': 'ラピッドトリガー判定値',
+-	'voltage-table-noise-text': 'ラピッドトリガーノイズ除去',
++	'voltage-table-press-sensitivity-text': 'RT 押下',
++	'voltage-table-release-sensitivity-text': 'RT 戻り',
++	'voltage-table-continuous-text': '連続 RT',
++	'voltage-table-noise-text': 'ヒステリシス',
+ 	'voltage-table-disabled-label': '(無効)',
++	'voltage-table-enabled-label': '有効',
++	'voltage-table-off-label': '無効',
++	'voltage-table-na-label': 'N/A',
++	'voltage-table-separate-text': '個別 RT',
++	'voltage-table-edit-label': 'テーブル編集',
++	'voltage-table-unsaved-text': '{{count}}個のトリガーが未保存',
++	'voltage-table-discard-button': '未保存の変更を破棄',
++	'voltage-table-discard-confirm':
++		'編集中のみ保存のトリガー設定や調整知を破棄します。よろしいですか？',
++	'direct-label': '直接',
++	'quick-calibration-button': 'クイック調整 ⚡',
++	'quick-calibration-header-text': 'クイック調整',
++	'quick-calibration-instructions':
++		'すべてのボタンが未押下状態で開いてください。各ボタンを下死点まで押下してから離してください。ボタンの可動範囲が記録され緑になります。' +
++		'すべて完了したら完了ボタンを推してください。緑になったボタンのみ更新されます。作動点については同様の値が保持されます。' +
++		'完了後には必ず押下判定値保存ボタンを押してください。',
++	'quick-calibrated-count': '{{total}} 中 {{count}} 個調整完了',
++	'quick-no-triggers': 'ADC端子にトリガーが有効なマルチプレクサ端子がありません',
++	'quick-read-error': 'ホールセンサトリガーの値を読み込めませんでした。',
++	'quick-cancel-button': 'キャンセル',
++	'quick-finish-button': '完了',
++	'switch-travel-label': 'スイッチストローク変換(mm)',
++	'switch-travel-placeholder': '例：4.0',
+ 	'overwrite-all-warning': '全ボタンに反映',
+ 	'overwrite-confirm': '全ボタン設定反映確認',
+ 	'next-calibration-text': '次へ',
+@@ -47,8 +72,27 @@ export default {
+ 	'pressed-text': '押下！',
+ 	'idle-input-text': '未押下電圧',
+ 	'activation-input-text': '押下判定電圧',
+-	'rapid-trigger-threshold-input-text': 'ラピッドトリガー作動値',
+-	'rapid-trigger-noise-input-text': 'ラピッドトリガーノイズ除去',
++	'actuation-point-text': '作動点',
++	'rapid-trigger-description':
++		'ラピッドトリガーは固定の作動点ではなく押下方向と戻り方向のそれぞれのストローク量で押下状態を判定します。連続ラピッドトリガーを有効にしない限りは一定の作動点以下でのみ稼働します。',
++	'rt-sensitivity-input-text': 'ラピッドトリガー感度',
++	'rt-sensitivity-description':
++		'ボタンが未押下判定になるために必要な戻り方向のストローク量、または押下方向で押下判定になるまでのストローク量。値が少ない程判定しやすくなります。',
++	'rt-press-sensitivity-input-text': '押下方向感度',
++	'rt-press-sensitivity-description':
++		'ラピッドトリガーリリース後に再度押下判定するために必要な押下ストローク量',
++	'rt-release-sensitivity-input-text': '戻り方向感度',
++	'rt-release-sensitivity-description':
++		'押下判定解除に必要な戻り方向のストローク量',
++	'rt-separate-sensitivity-label': '押下／戻り方向個別感度設定',
++	'rt-separate-sensitivity-description':
++		'押下方向と戻り方向で個別の感度を設定します。',
++	'rt-continuous-label': '連続ラピッドトリガー',
++	'rt-continuous-description':
++		'作動点未満でも完全にボタンがリリースされるまでラピッドトリガー判定を有効にします。',
++	'hysteresis-input-text': 'ヒステリシス',
++	'hysteresis-description':
++		'チャタリング除去に設定するヒステリシス値。ラピッドトリガーの最低感度にもなるため、センサーのノイズ値よりは大きく設定してください。',
+ 	'pressed-input-text': '最大押下電圧',
+ 	'activation-reading-text': '押下判定電圧値:',
+ 	'calibrate-all-button': '全センサの調整 🧲',
+diff --git a/www/src/Locales/ja-JP/Addons/Rotary.jsx b/www/src/Locales/ja-JP/Addons/Rotary.jsx
+index bf683ee2..31c4dfa2 100644
+--- a/www/src/Locales/ja-JP/Addons/Rotary.jsx
++++ b/www/src/Locales/ja-JP/Addons/Rotary.jsx
+@@ -19,4 +19,5 @@ export default {
+ 	'encoder-mode-dpad-x': '十字キー左右',
+ 	'encoder-mode-dpad-y': '十字キー上下',
+ 	'encoder-mode-volume': 'ボリューム (キーボード限定)',
++	'encoder-mode-turntable': 'ターンテーブル',
+ };
+diff --git a/www/src/Locales/ja-JP/AddonsConfig.jsx b/www/src/Locales/ja-JP/AddonsConfig.jsx
+index fa7240b3..82029635 100644
+--- a/www/src/Locales/ja-JP/AddonsConfig.jsx
++++ b/www/src/Locales/ja-JP/AddonsConfig.jsx
+@@ -63,24 +63,35 @@ export default {
+ 	'turbo-header-text': '連射機能',
+ 	'turbo-led-pin-label': '連射LED端子',
+ 	'turbo-available-pins-text': '利用可能ADC端子: {{pins}}',
+-	'turbo-shmup-dial-pin-label': '連射ダイアル (ADCのみ)',
++	'turbo-shmup-dial-pin-label': 'ADC連射ダイアル端子',
++	'turbo-dial-label': 'ADC連射ダイアル',
+ 	'turbo-shot-count-label': '連射速度',
++	'turbo-hold-to-clear-label': '長押しでクリア',
++	'turbo-hold-to-clear-time-label': '長押し時間 (秒)',
+ 	'turbo-shmup-mode-label': 'SHMUP モード',
+-	'turbo-shmup-always-on-1-label': '連射常に有効 1',
+-	'turbo-shmup-always-on-2-label': '連射常に有効 2',
+-	'turbo-shmup-always-on-3-label': '連射常に有効 3',
+-	'turbo-shmup-always-on-4-label': '連射常に有効 4',
+-	'turbo-shmup-button-1-label': 'チャージボタン 1 端子',
+-	'turbo-shmup-button-2-label': 'チャージボタン 2 端子',
+-	'turbo-shmup-button-3-label': 'チャージボタン 3 端子',
+-	'turbo-shmup-button-4-label': 'チャージボタン 4 端子',
++	'turbo-shmup-description':
++		'SHMUP モードは常時連射ボタンを設定可能にし、必要に応じて特定のGPIO端子をチャージ用ボタンとして割り当てる事が可能です。',
++	'turbo-shmup-always-on-1-label': '常時連射 #1',
++	'turbo-shmup-always-on-2-label': '常時連射 #2',
++	'turbo-shmup-always-on-3-label': '常時連射 #3',
++	'turbo-shmup-always-on-4-label': '常時連射 #4',
++	'turbo-shmup-button-1-label': '常時連射 #1\nチャージ用GPIO端子',
++	'turbo-shmup-button-2-label': '常時連射 #2\nチャージ用GPIO端子',
++	'turbo-shmup-button-3-label': '常時連射 #3\nチャージ用GPIO端子',
++	'turbo-shmup-button-4-label': '常時連射 #4\nチャージ用GPIO端子',
+ 	'turbo-shmup-button-mask-1-label': 'チャージボタン 1 割り当て',
+ 	'turbo-shmup-button-mask-2-label': 'チャージボタン 2 割り当て',
+ 	'turbo-shmup-button-mask-3-label': 'チャージボタン 3 割り当て',
+ 	'turbo-shmup-button-mask-4-label': 'チャージボタン 4 割り当て',
+ 	'turbo-shmup-mix-mode-label': '同時優先モード',
++	'turbo-led-label': '連射 LED',
+ 	'turbo-led-type-label': '連射LEDタイプ',
+ 	'turbo-led-type-label-off': 'オフ',
++	'turbo-toggle-header': '連射切り替えGPIO',
++	'turbo-toggle-description':
++		'連射切り替え用GPIOを最大8個設定できます。切り替えがONの間は指定のボタンは連射状態になります。指定のGPIOをオフにすることで連射がオフにできます。',
++	'turbo-toggle-pin-label': '切り替え {{index}} GPIO端子',
++	'turbo-toggle-button-label': '切り替え {{index}} ボタン',
+ 	'input-reverse-header-text': '入力反転',
+ 	'input-reverse-led-pin-label': '入力キーLED端子反転',
+ 	'input-reverse-action-up-label': '上方向反転',
+@@ -130,6 +141,28 @@ export default {
+ 	'snes-extension-data-pin-label': 'Data 端子',
+ 	'snes-extension-desc-header': 'スーパーファミコン拡張マッピング',
+ 	'focus-mode-header-text': 'フォーカスモード設定',
++	'host-lighting-header-text': 'ホスト照明制御設定',
++	'host-lighting-sub-header-text':
++		'照明制御機能をもつホスト側アプリ用。XInput、キーボード、汎用HIDおよびSInputモードのUSBインターフェースを利用しホストからRGB(W) LEDを制御します。オンボードの照明アニメーションはアプリからの制御が停止次第再開します。この機能を利用する場合、簡易照明アドオンは不要です。',
++	'host-lighting-xinput-mode-label': 'XInput 照明制御',
++	'host-lighting-xinput-mode-off': '無効 (標準設定, ゲームコンソール向け)',
++	'host-lighting-xinput-mode-on': '常時有効 (PC専用設定)',
++	'host-lighting-xinput-mode-auto': '自動 (ホスト自動判定)',
++	'host-lighting-xinput-mode-help':
++		'XInputがホスト照明制御機能サポート状態をどう応答するかの設定です。無効にすることで一般的なコンソール用コントローラーと同様の挙動になります。常時有効のばあい、ホスト照明制御機能有りを起動時から常にレポートするため、ＰＣ専用の設定となります。自動にすることで、ホストがＰＣであることを判別でき次第照明制御機能が有効であることを報告します。キーボード、汎用HIDおよびSInputモードでは常時有効となります。',
++	'host-lighting-allow-keyboard-mapping-changes-label':
++		'ホスト照明制御アプリにキーボードのキーマップ変更を許可する。',
++	'host-lighting-allow-keyboard-mapping-changes-help':
++		'変更は現在有効な入力プロファイルにのみ適用されます。',
++	'lighting-report-header-text': '簡易照明制御設定',
++	'lighting-report-sub-header-text':
++		'汎用HIDの出力でデバイスの照明を制御するソフトウェア向けの設定です。赤、緑、青それぞれの輝度値をXInput、キーボード、汎用HIDおよびSInputモードの各照明チャンネルに設定します。ボード側は指定された値をUSBのサスペンドやリセットまで保持しつづけます。この機能を利用する場合、ホスト照明制御アドオンは不要です。',
++	'lighting-report-xinput-mode-label': 'XInput 照明',
++	'lighting-report-xinput-mode-off': '無効 (標準設定, ゲームコンソール向け)',
++	'lighting-report-xinput-mode-on': '常時有効 (PC専用設定)',
++	'lighting-report-xinput-mode-auto': '自動 (ホスト自動判定)',
++	'lighting-report-xinput-mode-help':
++		'XInputがホスト照明制御機能サポート状態をどう応答するかの設定です。無効にすることで一般的なコンソール用コントローラーと同様の挙動になります。常時有効のばあい、ホスト照明制御機能有りを起動時から常にレポートするため、ＰＣ専用の設定となります。自動にすることで、ホストがＰＣであることを判別でき次第照明制御機能が有効であることを報告します。キーボード、汎用HIDおよびSInputモードでは常時有効となります。',
+ 	'keyboard-host-header-text': 'キーボードホスト設定',
+ 	'keyboard-host-sub-header-text':
+ 		'以下のフォームでボタンとキーの割り当てを設定してください',
+@@ -142,6 +175,10 @@ export default {
+ 	'keyboard-host-mouse-movement-none': '無し',
+ 	'keyboard-host-mouse-movement-left-analog': '左アナログ',
+ 	'keyboard-host-mouse-movement-right-analog': '右アナログ',
++	'keyboard-host-boot-delay-label': '起動入力モードにキーボードを利用',
++	'keyboard-host-boot-delay-help':
++		'キーボードによる入力モード指定やWeb Config立ち上げをさせるためキーボードの立ち上げを電源投入後に待つ設定をします。キーボードが立ち上がり次第、または最大待ち時間後、起動処理が進みます。USB HUB経由接続のキーボード等は立ち上がりまで時間がかかる場合があります。',
++	'keyboard-host-boot-delay-ms-label': '最大待ち時間 (ms)',
+ 	'pin-config-moved-to-core-text':
+ 		'注：このAdd-onに関する端子設定は <0>端子割り当て設定ページ</0> に移動しました。',
+ 	'input-history-length-label': '履歴数（文字数）',
+diff --git a/www/src/Locales/ja-JP/BackupPage.jsx b/www/src/Locales/ja-JP/BackupPage.jsx
+index ac8bddd7..dcd79bb5 100644
+--- a/www/src/Locales/ja-JP/BackupPage.jsx
++++ b/www/src/Locales/ja-JP/BackupPage.jsx
+@@ -14,6 +14,7 @@ export default {
+ 	'api-macros-text': 'マクロボタン割り当て',
+ 	'api-pins-text': '端子割り当て',
+ 	'api-profiles-text': 'プロファイルボタン割り当て',
++	'api-profileKeyboard-text': 'プロファイル キーボードマッピング',
+ 	'api-addons-text': 'アドオン',
+ 	'api-heTrigger-text': 'ホールセンサボタン',
+ 	'api-splash-text': 'スプラッシュ画像',
+diff --git a/www/src/Locales/ja-JP/Components.jsx b/www/src/Locales/ja-JP/Components.jsx
+index 371f080a..cd6b3403 100644
+--- a/www/src/Locales/ja-JP/Components.jsx
++++ b/www/src/Locales/ja-JP/Components.jsx
+@@ -18,5 +18,6 @@ export default {
+ 	},
+ 	'keyboard-mapper': {
+ 		'key-header': 'キー',
++		'send-key-header': 'キー送信',
+ 	},
+ };
+diff --git a/www/src/Locales/ja-JP/DisplayConfig.jsx b/www/src/Locales/ja-JP/DisplayConfig.jsx
+index 4e6ee8ab..d03b9e2f 100644
+--- a/www/src/Locales/ja-JP/DisplayConfig.jsx
++++ b/www/src/Locales/ja-JP/DisplayConfig.jsx
+@@ -10,8 +10,12 @@ export default {
+ 		'layout-header': 'レイアウト設定',
+ 		'mode-header': 'モード設定',
+ 		'button-layout-header': 'ボタンレイアウト',
++		'custom-layout-header': 'カスタムレイアウト (上級者向け)',
+ 		'status-layout-header': 'ステータスバーレイアウト',
+ 		'history-layout-header': '入力履歴レイアウト',
++		'splash-image-header': 'スプラッシュイメージ',
++		'splash-text-header': 'スプラッシュ文',
++		'display-saver-header': 'スクリーンセイバー',
+ 	},
+ 	table: {
+ 		header:
+@@ -30,10 +34,29 @@ export default {
+ 		'button-layout-label': 'ボタンレイアウト（左）',
+ 		'button-layout-right-label': 'ボタンレイアウト（右）',
+ 		'button-layout-orientation': 'ボタンレイアウト',
++		'custom-layout-description':
++			'カスタムレイアウトをJSON配列要素として入力してください。フォーマットの詳細仕様についてはドキュメントを確認してください。',
++		'custom-layout-preview-tip':
++			'コントローラの {{button}} 押下でライブプレビューを切り替えてください',
++		'custom-layout-left-label': 'カスタムレイアウトコード（左）',
++		'custom-layout-right-label': 'カスタムレイアウトコード（右）',
++		'custom-layout-element-count': '{{count}} 個の要素処理完了',
++		'custom-layout-empty': 'カスタムレイアウトは設定されていません',
++		'custom-layout-format-button': 'フォーマット',
+ 		'splash-mode-label': 'スプラッシュモード',
+ 		'splash-duration-label': 'スプラッシュ表示時間 (秒, 0=常時)',
++		'splash-text-lines-label': 'スプラッシュ文章',
++		'splash-text-duration-label':
++			'スプラッシュ文表示時間（秒, 0で常時表示）',
++		'splash-text-line-label': '{{line}}行目',
++		'splash-text-help':
++			'1行あたり最大 {{max}} 文字で中央寄せ表示します。',
++		'splash-text-preview-help':
++			'Web Configモード中{{button}}押下でプレビューできます。',
+ 		'display-saver-timeout-label':
+ 			'スクリーンセーバータイムアウト時間 (分, 0=無効)',
++		'display-saver-timeout-short-label':
++			'スクリーンセーバータイムアウト時間 (分, 0=無効)',
+ 		'screen-saver-mode-label': 'スクリーンセーバーモード',
+ 		'inverted-label': '白黒反転',
+ 		'power-management-header': '電源管理',
+@@ -52,6 +75,10 @@ export default {
+ 		},
+ 		'splash-modes': {
+ 			enabled: '有効 (カスタムスプラッシュ)',
++			'image-only': '有効 (スプラッシュイメージのみ)',
++			'text-only': '有効 (スプラッシュ文のみ)',
++			'image-then-text': '有効 (スプラッシュイメージ → 文)',
++			'text-then-image': '有効 (スプラッシュ文 → イメージ)',
+ 			'close-in': 'ロゴズームイン',
+ 			'close-in-custom': 'ロゴズームインカスタム',
+ 			disabled: '無効',
+diff --git a/www/src/Locales/ja-JP/Index.jsx b/www/src/Locales/ja-JP/Index.jsx
+index a87da86b..ceae3e45 100644
+--- a/www/src/Locales/ja-JP/Index.jsx
++++ b/www/src/Locales/ja-JP/Index.jsx
+@@ -15,6 +15,7 @@ import Rotary from './Addons/Rotary';
+ import PCF8575 from './Addons/PCF8575';
+ import ReactiveLED from './Addons/ReactiveLED';
+ import HETrigger from './Addons/HETrigger';
++import AbsoluteAnalog from './Addons/AbsoluteAnalog';
+ import InputMacroAddon from './InputMacroAddon';
+ import LayoutConfig from './LayoutConfig';
+ import Proto from './Proto/Index';
+@@ -44,4 +45,5 @@ export default {
+ 	Proto,
+ 	HETrigger,
+ 	BootModeMapping,
++	AbsoluteAnalog,
+ };
+diff --git a/www/src/Locales/ja-JP/LayoutConfig.jsx b/www/src/Locales/ja-JP/LayoutConfig.jsx
+index 88d4be3c..4b6cd571 100644
+--- a/www/src/Locales/ja-JP/LayoutConfig.jsx
++++ b/www/src/Locales/ja-JP/LayoutConfig.jsx
+@@ -38,6 +38,7 @@ export default {
+ 			BUTTON_LAYOUT_BOARD_DEFINED_ALT5_A: 'ボード専用設定５',
+ 			BUTTON_LAYOUT_BOARD_DEFINED_ALT6_A: 'ボード専用設定６',
+ 			BUTTON_LAYOUT_BOARD_DEFINED_ALT7_A: 'ボード専用設定７',
++			BUTTON_LAYOUT_CUSTOM_DEFINED_A: 'カスタム',
+ 		},
+ 		right: {
+ 			BUTTON_LAYOUT_ARCADE: 'アーケード',
+@@ -82,6 +83,7 @@ export default {
+ 			BUTTON_LAYOUT_BOARD_DEFINED_ALT5_B: 'ボード専用設定５',
+ 			BUTTON_LAYOUT_BOARD_DEFINED_ALT6_B: 'ボード専用設定６',
+ 			BUTTON_LAYOUT_BOARD_DEFINED_ALT7_B: 'ボード専用設定７',
++			BUTTON_LAYOUT_CUSTOM_DEFINED_B: 'カスタム',
+ 		},
+ 	},
+ };
+diff --git a/www/src/Locales/ja-JP/PinMapping.jsx b/www/src/Locales/ja-JP/PinMapping.jsx
+index 79590cee..3b9898e9 100644
+--- a/www/src/Locales/ja-JP/PinMapping.jsx
++++ b/www/src/Locales/ja-JP/PinMapping.jsx
+@@ -19,6 +19,10 @@ export default {
+ 		'プロファイルの変更ホットキーに設定しているボタンや方向キーの設定変更は、現在のプロファイル選択状況がわからなくなる原因となるため非推奨です。',
+ 	'profile-copy-base': 'Baseプロファイルをコピー',
+ 	'pin-inversion-label': '端子入力反転',
++	'profile-socd-mode-label': 'SOCDクリーナモード',
++	'profile-socd-mode-global': 'グローバル設定を利用',
++	'profile-socd-mode-description':
++		'このプロファイルが有効な間利用。ただしSOCDスライダーの設定値が優先されます。',
+ 	'pin-inversion-tooltip':
+ 		'端子横にチェックボックスを表示します。チェックをつけた端子はアクティブハイ判定となり、端子入力が＋状態で押下判定となります。',
+ 	'pin-invert-label': 'GP{{pin}}反転',
+@@ -30,6 +34,22 @@ export default {
+ 		BUTTON_PRESS_DOWN: '下',
+ 		BUTTON_PRESS_LEFT: '左',
+ 		BUTTON_PRESS_RIGHT: '右',
++		BUTTON_PRESS_B1: 'B1',
++		BUTTON_PRESS_B2: 'B2',
++		BUTTON_PRESS_B3: 'B3',
++		BUTTON_PRESS_B4: 'B4',
++		BUTTON_PRESS_L1: 'L1',
++		BUTTON_PRESS_R1: 'R1',
++		BUTTON_PRESS_L2: 'L2',
++		BUTTON_PRESS_R2: 'R2',
++		BUTTON_PRESS_S1: 'S1（セレクト）',
++		BUTTON_PRESS_S2: 'S2（スタート）',
++		BUTTON_PRESS_A1: 'A1（補助1）',
++		BUTTON_PRESS_A2: 'A2（補助2）',
++		BUTTON_PRESS_L3: 'L3',
++		BUTTON_PRESS_R3: 'R3',
++		BUTTON_PRESS_A3: 'A3（補助3）',
++		BUTTON_PRESS_A4: 'A4（補助4）',
+ 		BUTTON_PRESS_FN: 'ファンクション(FN)',
+ 		BUTTON_PRESS_DDI_UP: 'DDI 上',
+ 		BUTTON_PRESS_DDI_DOWN: 'DDI 下',
+@@ -88,5 +108,14 @@ export default {
+ 		MENU_NAVIGATION_SELECT: 'メニューセレクト',
+ 		MENU_NAVIGATION_BACK: 'メニュー戻る',
+ 		MENU_NAVIGATION_TOGGLE: 'メニュートグル',
++		ABSOLUTE_ANALOG_1: 'アナログ絶対値 1',
++		ABSOLUTE_ANALOG_2: 'アナログ絶対値 2',
++		ABSOLUTE_ANALOG_3: 'アナログ絶対値 3',
++		ABSOLUTE_ANALOG_4: 'アナログ絶対値 4',
++		ABSOLUTE_ANALOG_5: 'アナログ絶対値 5',
++		ABSOLUTE_ANALOG_6: 'アナログ絶対値 6',
++		ABSOLUTE_ANALOG_7: 'アナログ絶対値 7',
++		ABSOLUTE_ANALOG_8: 'アナログ絶対値 8',
++		ABSOLUTE_ANALOG_9: 'アナログ絶対値 9',
+ 	},
+ };
+diff --git a/www/src/Locales/ja-JP/Proto/GpioAction.jsx b/www/src/Locales/ja-JP/Proto/GpioAction.jsx
+index 467cd38a..952e8c95 100644
+--- a/www/src/Locales/ja-JP/Proto/GpioAction.jsx
++++ b/www/src/Locales/ja-JP/Proto/GpioAction.jsx
+@@ -6,6 +6,22 @@ export default {
+ 	BUTTON_PRESS_DOWN: '下',
+ 	BUTTON_PRESS_LEFT: '左',
+ 	BUTTON_PRESS_RIGHT: '右',
++	BUTTON_PRESS_B1: 'B1',
++	BUTTON_PRESS_B2: 'B2',
++	BUTTON_PRESS_B3: 'B3',
++	BUTTON_PRESS_B4: 'B4',
++	BUTTON_PRESS_L1: 'L1',
++	BUTTON_PRESS_R1: 'R1',
++	BUTTON_PRESS_L2: 'L2',
++	BUTTON_PRESS_R2: 'R2',
++	BUTTON_PRESS_S1: 'S1（セレクト）',
++	BUTTON_PRESS_S2: 'S2（スタート）',
++	BUTTON_PRESS_A1: 'A1（補助1）',
++	BUTTON_PRESS_A2: 'A2（補助2）',
++	BUTTON_PRESS_L3: 'L3',
++	BUTTON_PRESS_R3: 'R3',
++	BUTTON_PRESS_A3: 'A3（補助3）',
++	BUTTON_PRESS_A4: 'A4（補助4）',
+ 	BUTTON_PRESS_FN: 'ファンクション(FN)',
+ 	BUTTON_PRESS_DDI_UP: 'DDI 上',
+ 	BUTTON_PRESS_DDI_DOWN: 'DDI 下',
+@@ -124,4 +140,13 @@ export default {
+ 	SUSTAIN_PROFILE_SLIDER_POSITION_6: 'プロフィールスライダーポジション 6',
+ 	SUSTAIN_PROFILE_SLIDER_POSITION_7: 'プロフィールスライダーポジション 7',
+ 	SUSTAIN_PROFILE_SLIDER_POSITION_8: 'プロフィールスライダーポジション 8',
++	ABSOLUTE_ANALOG_1: 'アナログ絶対値 1',
++	ABSOLUTE_ANALOG_2: 'アナログ絶対値 2',
++	ABSOLUTE_ANALOG_3: 'アナログ絶対値 3',
++	ABSOLUTE_ANALOG_4: 'アナログ絶対値 4',
++	ABSOLUTE_ANALOG_5: 'アナログ絶対値 5',
++	ABSOLUTE_ANALOG_6: 'アナログ絶対値 6',
++	ABSOLUTE_ANALOG_7: 'アナログ絶対値 7',
++	ABSOLUTE_ANALOG_8: 'アナログ絶対値 8',
++	ABSOLUTE_ANALOG_9: 'アナログ絶対値 9',
+ };
+diff --git a/www/src/Locales/ja-JP/SettingsPage.jsx b/www/src/Locales/ja-JP/SettingsPage.jsx
+index 28723991..761e18a2 100644
+--- a/www/src/Locales/ja-JP/SettingsPage.jsx
++++ b/www/src/Locales/ja-JP/SettingsPage.jsx
+@@ -21,6 +21,9 @@ export default {
+ 	},
+ 	'input-mode-group': {
+ 		primary: '主要入力モード',
++		sony: 'ソニーモード',
++		nintendo: '任天堂モード',
++		microsoft: 'マイクロソフトモード',
+ 		mini: 'Mini/Classic コンソールモード',
+ 	},
+ 	'boot-input-mode-label': '起動時入力モード',
+@@ -50,6 +53,18 @@ export default {
+ 		'first-win': '先入力優先',
+ 		off: '無効',
+ 	},
++	'advanced-socd-description':
++		'各スロットの各軸毎にルール設定。有効化されたスロットは上記のSOCDクリーナモードリストに表示され、ホットキーかGPIO端子に割り当て可能になります。スロットが有効な場合、二重の軸入力はニュートラル判定となります。',
++	'advanced-socd-enabled-label': 'SOCD詳細設定',
++	'advanced-socd-name-label': '名称',
++	'advanced-socd-up-down-label': '上下同時',
++	'advanced-socd-left-right-label': '左右同時',
++	'advanced-socd-action-label': 'カスタムSOCD: {{name}}',
++	'advanced-socd-axis-neutral': 'ニュートラル',
++	'advanced-socd-axis-last-win': '後入力優先',
++	'advanced-socd-axis-first-win': '先入力優先',
++	'advanced-socd-axis-off': 'クリーナ無効',
++	'advanced-socd-axis-up-priority': '上優先',
+ 	'profile-label': 'プロファイル',
+ 	'debounce-delay-label': 'チャタリング除去ディレイ(ミリ秒)',
+ 	'mini-menu-gamepad-input':
+@@ -71,6 +86,8 @@ export default {
+ 		stock: '標準',
+ 		'purple-green': '紫 / 緑',
+ 		'blue-yellow': '青 / 黄',
++		'legendary-left': '伝説40周年 左',
++		'legendary-right': '伝説40周年 右',
+ 		custom: 'カスタム',
+ 	},
+ 	'switch2-pro-joycon2-color-parts': {
+@@ -84,6 +101,7 @@ export default {
+ 		'Switch 2上でこのコントローラを何色で表示するかを設定します。',
+ 	'switch2-pro-color-presets': {
+ 		stock: '標準',
++		legendary: '伝説40周年',
+ 		gp2040: 'GP2040-CE',
+ 		custom: 'カスタム',
+ 	},
+@@ -92,6 +110,11 @@ export default {
+ 		buttons: 'ボタン',
+ 		highlight: 'ハイライト',
+ 		'main-body': '本体',
++		'left-shoulder': '左ショルダー',
++		'right-shoulder': '右ショルダー',
++		sticks: 'アナログスティック',
++		'left-ring': '左リング',
++		'right-ring': '右リング',
+ 	},
+ 	'ps4-id-mode-label': '識別モード',
+ 	'ps4-id-mode-explanation-text':
+@@ -102,6 +125,19 @@ export default {
+ 		'hat-only': 'ハットのみ',
+ 		'buttons-only': 'ボタンのみ',
+ 	},
++	'keyboard-interface-label': 'キーボードインターフェース',
++	'keyboard-interface-text':
++		"コントローラとキーボード入力の混在設定用。キーボードをこのモードのコントローラーの入力にあたるXInput、汎用HIDおよびSInputと同時に利用可能にします。キーボード入力送信のキー送信ボタン等はコントローラ側として扱われます。",
++	'keyboard-interface-xinput-mode-label': 'XInput キーボード',
++	'keyboard-interface-xinput-mode-options': {
++		off: '無効 (標準設定, ゲームコンソール向け)',
++		on: '常時有効 (PC専用設定)',
++		auto: '自動 (ホスト自動判定)',
++	},
++	'keyboard-interface-xinput-mode-help':
++		'XInputがホスト照明制御機能サポート状態をどう応答するかの設定です。無効にすることで一般的なコンソール用コントローラーと同様の挙動になります。常時有効のばあい、ホスト照明制御機能有りを起動時から常にレポートするため、ＰＣ専用の設定となります。自動にすることで、ホストがＰＣであることを判別でき次第照明制御機能が有効であることを報告します。キーボード、汎用HIDおよびSInputモードでは常時有効となります。',
++	'keyboard-interface-send-key-text':
++		'コントローラボタン入力の代わりにキー入力を送信するべき設定を各ボタンに設定します。未設定のボタンはコントローラのボタンとして動作します。D-Padモードを左アナログ、又は右アナログスティックとして指定している場合、各方向ボタンはコントローラー側として処理されキー入力送信は行われません。',
+ 	'switch-pro-controller-type-label': 'コントローラ種別',
+ 	'switch-pro-controller-type-options': {
+ 		pro: 'プロコントローラ',
+@@ -116,38 +152,15 @@ export default {
+ 		'このコントローラをSwitchが何色で表示するかを設定します。',
+ 	'switch-pro-color-presets': {
+ 		stock: '標準',
++		splat: 'スプラ',
++		xblade: 'ゼノ',
++		'legendary-tears': '伝説',
+ 		custom: 'カスタム',
+ 	},
+-	'switch2-pro-identity-label': 'コントローラ種別',
+-	'switch2-pro-identity-options': {
+-		pro2: 'Switch 2 Pro コントローラー',
+-		gamecube: 'GameCube コントローラー',
+-	},
+ 	'switch2-pro-gamecube-no-options':
+ 		'GameCubeコントローラモードに追加の設定はありません。',
+ 	'switch2-pro-joycon2-experimental-warning':
+ 		'<strong>注意:</strong> {{mode}} モードは実験機能です。大抵の場合においては他のSwitch 2 Pro コントローラー等のコントローラ種別を選択することを推奨します。このモードを試したい場合はNintendo Switch 2のコントローラー接続画面でペアリングボタンを押してJoy-Con 2が水平状態で表示されたことを確認ください。この作業はSwtich 2がスリープから復帰する毎に実施する必要が有ります。メイン画面でペアリングしてしまうとJoy-Conが縦状態でペアリングされボタンのマッピングが正しく動作しません。',
+-	'switch2-pro-joycon2-color-explanation':
+-		'このコントローラをSwitchが何色で表示するかを設定します。',
+-	'switch2-pro-joycon2-color-presets': {
+-		stock: '標準',
+-		'purple-green': '紫 / 緑',
+-		'blue-yellow': '青 / 黄',
+-		custom: 'カスタム',
+-	},
+-	'switch2-pro-joycon2-color-parts': {
+-		body: '本体',
+-		buttons: 'ボタン',
+-		accent: 'アクセント',
+-		stick: 'スティック',
+-	},
+-	'switch2-pro-color-label': 'コントローラ表示色',
+-	'switch2-pro-color-explanation':
+-		'このコントローラをSwitch 2が何色で表示するかを設定します。',
+-	'switch2-pro-color-presets': {
+-		stock: '標準',
+-		custom: 'カスタム',
+-	},
+ 	'switch-pro-joycon-single-note':
+ 		"Joy-Con単体での利用の場合は、「持ちかた/順番を変える」に行きSL+SR ({{buttons}}) を押下してください。この操作は {{mode}} とJoy-Con (L + R)モードを切替える毎に実施が必要です",
+ 	'switch-pro-joycon-single-warning':
+@@ -162,6 +175,22 @@ export default {
+ 		grey: '標準グレー',
+ 		neon: '標準ネオン',
+ 		white: '白 (OLED)',
++		black: '黒',
++		blue: '青',
++		'neon-yellow': 'ネオンイエロー',
++		'neon-green-pink': 'ネオングリーン / ネオンピンク',
++		'neon-purple-orange': 'ネオンパープル / ネオンオレンジ',
++		'pastel-pink-yellow': 'パステルピンク / パステルイエロー',
++		'pastel-purple-green': 'パステルパープル / パステルグリーン',
++		'animal-x': 'あつまれ',
++		monster: 'モンハン',
++		'plumber-red': '配管工の赤',
++		'plumber-red-blue': '配管工の赤青',
++		fort: 'フォトナ',
++		'legendary-sword': '伝説 剣',
++		'legendary-tears': '伝説',
++		splat: 'スプラ 青 / 黄色',
++		pocket: 'ポケ 朱 / 紫',
+ 		custom: 'カスタム',
+ 	},
+ 	'switch-pro-color-parts': {
+@@ -174,18 +203,12 @@ export default {
+ 		'right-body': '右本体',
+ 		'right-buttons': '右ボタン',
+ 	},
+-	'switch2-pro-color-parts': {
+-		'face-plate': 'フェースプレート',
+-		buttons: 'ボタン',
+-		highlight: 'ハイライト',
+-		'main-body': '本体',
+-	},
+ 	'ps4-id-mode-options': {
+ 		console: 'コンソール',
+ 		emulation: 'リモート/エミュレーション',
+ 	},
+ 	'ps5-mode-explanation-text':
+-		'PS5モードはGP2040-CEコントローラを認証済みPS5互換アケコンとして動作させることができます。',
++		'PS5モードはGP2040-CEコントローラを認証済みPS5互換コントローラとして動作させることができます。',
+ 	'ps5-mode-warning-text':
+ 		'<span>⏳ 警告 ⏳:</span> 認証無しの場合8分でPS5はタイムアウトして切断します.',
+ 	'ps5-usb-host-mode-text':
+@@ -270,6 +293,15 @@ export default {
+ 		'rs-down': '右スティック下',
+ 		'rs-left': '右スティック左',
+ 		'rs-right': '右スティック右',
++		'absolute-analog-1': 'アナログ絶対値 1',
++		'absolute-analog-2': 'アナログ絶対値 2',
++		'absolute-analog-3': 'アナログ絶対値 3',
++		'absolute-analog-4': 'アナログ絶対値 4',
++		'absolute-analog-5': 'アナログ絶対値 5',
++		'absolute-analog-6': 'アナログ絶対値 6',
++		'absolute-analog-7': 'アナログ絶対値 7',
++		'absolute-analog-8': 'アナログ絶対値 8',
++		'absolute-analog-9': 'アナログ絶対値 9',
+ 	},
+ 	'forced-setup-mode-label': '強制セットアップモード',
+ 	'forced-setup-mode-options': {
+diff --git a/www/src/Pages/HomePage.tsx b/www/src/Pages/HomePage.tsx
+index 72cb269f..dcfe7e9c 100644
+--- a/www/src/Pages/HomePage.tsx
++++ b/www/src/Pages/HomePage.tsx
+@@ -1,10 +1,34 @@
+ import { useEffect } from 'react';
+ import { useTranslation } from 'react-i18next';
+-import { ProgressBar } from 'react-bootstrap';
++import { Card, Col, ProgressBar, Row } from 'react-bootstrap';
++import { NavLink } from 'react-router-dom';
+ 
+ import useSystemStats from '../Store/useSystemStats';
+ import Section from '../Components/Section';
+ 
++const QUICK_LINKS = [
++	{
++		to: '/settings',
++		title: 'メイン設定（入力モード・SOCD・デバウンス）',
++		desc: 'プロファイル1＝XInput（PC用）／プロファイル2＝Generic HID（アーケード用）の切替、SOCDニュートラル、デバウンス時間を設定します。',
++	},
++	{
++		to: '/pin-mapping',
++		title: 'ボタン設定（ピン割り当て）',
++		desc: '各ボタンのGPIOピン割り当てとプロファイル別の配置を確認・変更します。',
++	},
++	{
++		to: '/lite-profile',
++		title: '計測・実験（LiteProfile）',
++		desc: 'ループ処理時間、最小パルス保持 (17ms) の切替、JSON取得を行います。',
++	},
++	{
++		to: '/backup',
++		title: 'バックアップ・復元',
++		desc: '現在の設定をファイルへ保存、または保存済み設定から復元します。',
++	},
++];
++
+ export default function HomePage() {
+ 	const { t } = useTranslation('');
+ 	const {
+@@ -33,8 +57,32 @@ export default function HomePage() {
+ 	}
+ 	return (
+ 		<div>
+-			<h1>{t('HomePage:header-text')}</h1>
+-			<p>{t('HomePage:sub-header-text')}</p>
++			<div className="cielo-page-header">
++				<h1>ダッシュボード</h1>
++			</div>
++
++			<Section title="クイックナビゲーション">
++				<Row className="g-3">
++					{QUICK_LINKS.map((item) => (
++						<Col key={item.to} xs={12} md={6}>
++							<Card className="h-100">
++								<Card.Body className="d-flex flex-column justify-content-between">
++									<div>
++										<Card.Title className="h6">{item.title}</Card.Title>
++										<Card.Text className="small text-muted">{item.desc}</Card.Text>
++									</div>
++									<div>
++										<NavLink to={item.to} className="btn btn-sm btn-outline-primary">
++											開く
++										</NavLink>
++									</div>
++								</Card.Body>
++							</Card>
++						</Col>
++					))}
++				</Row>
++			</Section>
++
+ 			<Section title={t('HomePage:system-stats-header-text')}>
+ 				<div>
+ 					<strong className="system-text">{t('HomePage:version-text')}</strong>
+diff --git a/www/src/Pages/LiteProfilePage.tsx b/www/src/Pages/LiteProfilePage.tsx
+new file mode 100644
+index 00000000..75d2369c
+--- /dev/null
++++ b/www/src/Pages/LiteProfilePage.tsx
+@@ -0,0 +1,12 @@
++import LiteProfilePanel from '../Components/LiteProfilePanel';
++
++export default function LiteProfilePage() {
++	return (
++		<div>
++			<div className="cielo-page-header">
++				<h1>計測・実験</h1>
++			</div>
++			<LiteProfilePanel />
++		</div>
++	);
++}
+diff --git a/www/src/Pages/PinMapping.tsx b/www/src/Pages/PinMapping.tsx
+index 8d1db209..f368d84d 100644
+--- a/www/src/Pages/PinMapping.tsx
++++ b/www/src/Pages/PinMapping.tsx
+@@ -460,6 +460,15 @@ const PinSection = memo(function PinSection({
+ 				<br />
+ 				{t(`PinMapping:profile-pins-warning`)}
+ 			</div>
++			<Alert variant="info" className="mb-3">
++				<strong>5.6E Passthrough 基板の標準ピン配置（基板設定の初期値）：</strong>
++				<div className="small mt-1">
++					方向（左: GP16 / 右: GP17 / 下: GP18 / 上: GP19）、アクション（B1: GP8 / B2: GP7 / B3: GP12 / B4: GP11 / L1: GP9 / R1: GP10 / L2: GP5 / R2: GP6）、補助（セレクト S1: GP15 / スタート S2: GP13 / L3: GP21 / R3: GP22 / A1: GP14 / A2: GP20）※実機の現在の割り当ては下の表が正です。
++				</div>
++				<div className="small mt-1">
++					OLED画面の見た目確認は <NavLink to="/display-config">ディスプレイ設定</NavLink>、入力モード変更は <NavLink to="/settings">設定</NavLink> へ移動できます。
++				</div>
++			</Alert>
+ 			<Section
+ 				title={t('PinMapping:profile-pin-mapping-title', {
+ 					profileLabel,
+diff --git a/www/src/Pages/SettingsPage.jsx b/www/src/Pages/SettingsPage.jsx
+index 37ebf53b..9091e5c2 100644
+--- a/www/src/Pages/SettingsPage.jsx
++++ b/www/src/Pages/SettingsPage.jsx
+@@ -1,5 +1,5 @@
+ import { useContext, useEffect, useState } from 'react';
+-import { Button, Form, Modal, Nav, Row, Col, Tab } from 'react-bootstrap';
++import { Alert, Button, Form, Modal, Nav, Row, Col, Tab } from 'react-bootstrap';
+ import { Formik, useFormikContext } from 'formik';
+ import { NavLink } from 'react-router-dom';
+ import * as yup from 'yup';
+@@ -2885,6 +2885,15 @@ export default function SettingsPage() {
+ 			{({ handleSubmit, handleChange, values, errors, setFieldValue }) =>
+ 				console.log('errors', errors) || (
+ 					<div>
++						<Alert variant="info" className="mb-3">
++							<strong>gp2040-lite 設定ガイド：</strong>
++							<ul className="mb-0 mt-1 small">
++								<li><strong>入力モード：</strong>プロファイル1は <strong>XInput</strong>（PC用）、プロファイル2は <strong>Generic HID</strong>（アーケードの DirectInput 用）です。</li>
++								<li><strong>SOCDクリーナー：</strong>格闘ゲーム大会準拠は <strong>Neutral（ニュートラル）</strong> です。</li>
++								<li><strong>デバウンス時間：</strong>通常は <strong>0〜5 ms</strong>（チャタリング発生時のみ数値を上げてください）。</li>
++								<li>変更後は各タブ下部の <strong>「保存 (Save)」</strong> を必ず押してください。</li>
++							</ul>
++						</Alert>
+ 						<Form noValidate onSubmit={handleSubmit}>
+ 							<Tab.Container activeKey={activeTab} onSelect={setActiveTab}>
+ 								<Row>
+diff --git a/www/src/i18n.jsx b/www/src/i18n.jsx
+index 55bbbe27..4e1a58b3 100644
+--- a/www/src/i18n.jsx
++++ b/www/src/i18n.jsx
+@@ -15,14 +15,14 @@ i18n
+ 	.use(LanguageDetector)
+ 	.use(initReactI18next)
+ 	.init({
+-		debug: true,
+-		fallbackLng: 'en',
++		debug: false,
++		fallbackLng: ['ja-JP', 'en'],
+ 		returnEmptyString: false,
+ 		interpolation: {
+ 			escapeValue: true,
+ 		},
+ 		detection: {
+-			order: ['localStorage', 'navigator'],
++			order: ['localStorage'],
+ 		},
+ 		resources: {
+ 			en,

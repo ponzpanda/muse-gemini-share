@@ -1,0 +1,162 @@
+{
+ "schema": "exchange/1",
+ "kind": "task",
+ "task_id": "gp2040-lite-20261214-01",
+ "from": "claude",
+ "to": "gemini",
+ "project": "gp2040-lite",
+ "created_at": "2026-12-14T02:51:00+09:00",
+ "summary_ja": "gp2040-lite全システム（軽量化ファーム＋計測基盤＋短パルス保持＋UI＋運用）の独立レビュー依頼。\n入力はinputs記載の全ファイルのみ。SHA-256照合してから審査すること。\n結果はreplies/gp2040-lite/へexchange/1の.result.jsonで返し、改善提案を優先順位付きで含めること。",
+ "objective": "開発経緯を知らない第三者として、制約・実装（上流差分パッチ）・実測・未検証事項の整合性を審査し、致命的/重大/軽微/意見の重大度付き指摘、検証すべき主張への判定、優先順位付き改善提案（期待効果・リスク・検証方法）を返す",
+ "inputs": [
+  {
+   "path": "projects/gp2040-lite-src/README.md",
+   "sha256": "a4977803991ecba619f412295fa40ee2ce754d95f9ce53b173fc0c69299a68be"
+  },
+  {
+   "path": "projects/gp2040-lite-src/STATUS-2026-12-14.md",
+   "sha256": "25322b7453b3512b7e11d3c1cadedefcd2629f8503e7e760bc92aa09263588fc"
+  },
+  {
+   "path": "projects/gp2040-lite-src/data/inputs-20261204-173048.csv",
+   "sha256": "b1b618561b378f2cccc431a280cf6f689efeb069c1e762054567b571b9c9ec4e"
+  },
+  {
+   "path": "projects/gp2040-lite-src/data/lite-profile-20261204-1.json",
+   "sha256": "b220dc48aae7b64463cbc9a094875de23373e543a6f4715a7a260f49fcb20a4f"
+  },
+  {
+   "path": "projects/gp2040-lite-src/data/lite-profile-20261204-2.json",
+   "sha256": "37b8a5f2ef05ab60998b49b4311896e8bc9225f84af1c28868d416b5469af954"
+  },
+  {
+   "path": "projects/gp2040-lite-src/data/lite-profile-20261204-3-ui-round1.json",
+   "sha256": "88edf8876f00de17ed514f4d17c756dae4536a209d34e4ed081f1822c9a0e720"
+  },
+  {
+   "path": "projects/gp2040-lite-src/data/lite-profile-20261204-4-debounce0.json",
+   "sha256": "ee66727b426d108c5e53d2fe02fba68cb161d649921eb6aae6152eed2542406b"
+  },
+  {
+   "path": "projects/gp2040-lite-src/data/lite-profile-20261204-5-pulseoff.json",
+   "sha256": "2a4aff682c19cedc03820e42f709dab7cd85f6ba33b3c8731826b85454200c30"
+  },
+  {
+   "path": "projects/gp2040-lite-src/data/lite-profile-20261204-6-pulseoff-true.json",
+   "sha256": "7301733b6f200ef32fe75515f2e996af8e60efcbc19fbfe3bfb45f24c87c186b"
+  },
+  {
+   "path": "projects/gp2040-lite-src/data/lite-profile-20261205-7-pulseoff-fixed.json",
+   "sha256": "99ef8b3885856b51db983f03403c7130e22b09d7e464dbc93102d7ebcbda99c9"
+  },
+  {
+   "path": "projects/gp2040-lite-src/data/lite-profile-20261205-8-pulseoff-clean.json",
+   "sha256": "b51567761c5cc6e23f86fdccc5db94e7571b1e5246c4cf2f14c39e5fdceb2b90"
+  },
+  {
+   "path": "projects/gp2040-lite-src/data/meta-20261204-173048.json",
+   "sha256": "905e75953f524cf36821715203733f2ecac593af408c83f372030cd05a4b51a1"
+  },
+  {
+   "path": "projects/gp2040-lite-src/docs/2026-12-04-static-inventory.md",
+   "sha256": "e895facae4d5e107d2f9571a4a04712ad156b7cb4f0aa5c33b875fdbb079ead6"
+  },
+  {
+   "path": "projects/gp2040-lite-src/docs/2026-12-05-playtest-results-for-review.md",
+   "sha256": "2e11cac19a586d70e59401aafddc784cd4042294a30cf1171ba9fb968c3dd833"
+  },
+  {
+   "path": "projects/gp2040-lite-src/docs/research-8k-boards-2026-12-04.md",
+   "sha256": "26d6e2fbc2cfd2665a7d129b7c19a53d9e7269880a6944e163210c4df3e0874f"
+  },
+  {
+   "path": "projects/gp2040-lite-src/patch/commits.txt",
+   "sha256": "428c4990959d0c293cd1afaed56904aaebce0498675e75a342e1ad7db5413f45"
+  },
+  {
+   "path": "projects/gp2040-lite-src/patch/diffstat.txt",
+   "sha256": "56d577831a4eb931b19e4e13b119f67b6b56c30ba0b7befcc3b0bdf6b4bc988c"
+  },
+  {
+   "path": "projects/gp2040-lite-src/patch/lite-vs-upstream-0ae800d.patch",
+   "sha256": "9abd5b09e28e4bc8e7e1f60b00ac9dee1a8677f29b6c376d1f41e141af87f027"
+  },
+  {
+   "path": "projects/gp2040-lite-src/src/App.tsx",
+   "sha256": "8c67ef21e1e9223f1d501c1be7524a48d9b527bbfc2bc3e2ae6450fb20f48778"
+  },
+  {
+   "path": "projects/gp2040-lite-src/src/BoardConfig.h",
+   "sha256": "0579e5861ac8c807ec386e42323f5ddf05cc4c5f1c0e3a1fc27d413bba935fbe"
+  },
+  {
+   "path": "projects/gp2040-lite-src/src/HomePage.tsx",
+   "sha256": "4b0a34b8996e6bcc184d364ed32b76d59b1eb3eaefa30863231e09ea16e7c326"
+  },
+  {
+   "path": "projects/gp2040-lite-src/src/LiteProfilePage.tsx",
+   "sha256": "87d6dea32bbbb7aa81eeb7fd25a4419f40b4a2c40938dddef65794ae5b7d3cf3"
+  },
+  {
+   "path": "projects/gp2040-lite-src/src/LiteProfilePanel.tsx",
+   "sha256": "d37377c06f06fabc85bfd7c57ef57e0519e357678cb47c10f096635dc70d7044"
+  },
+  {
+   "path": "projects/gp2040-lite-src/src/Navigation.jsx",
+   "sha256": "2781c4ea689c49734be0343cfc84e5ea49e0862dee715cd2e4db27c3d52951f0"
+  },
+  {
+   "path": "projects/gp2040-lite-src/src/compare_profiles.py",
+   "sha256": "09b4cc155af31588892cb9fef5536250f4a1a136518035eacfdafdcddce60fa3"
+  },
+  {
+   "path": "projects/gp2040-lite-src/src/i18n.jsx",
+   "sha256": "09cec00f66156a17d84a7a0245403d2e40ffb3aac37b2b608bfe7c66e148b176"
+  },
+  {
+   "path": "projects/gp2040-lite-src/src/lite_profiler.cpp",
+   "sha256": "4f48cdcbc68c6ec5768cf9c2f89f7ceeeb4e97302316a929f0b2e76735194eba"
+  },
+  {
+   "path": "projects/gp2040-lite-src/src/lite_profiler.h",
+   "sha256": "6057b6ca79bbbd7c9da4c56577980c772ee6dd81db0a62c909031dfdbf9900b1"
+  }
+ ],
+ "claims_to_verify": [
+  "total平均28us→17usの改善は実在し、軽量化＋スケジューラ取り込み＋RAM実行化で説明できる（計測アーティファクトではない）",
+  "設定互換は維持されている（proto差分なし、既存バックアップ・プロファイル切替・ホットキー・CUSTOM_BUTTON_COMBOが壊れていない）",
+  "GP2040_LITE_MINIMALの除外（16モード・アドオン18種）は維持4モード（XInput/Generic HID/PS5パススルー/設定）の動作を壊さない",
+  "Minimum Pulse Holdは17ms未満のボタン押下だけを延長し方向キーに触れず、OFF時は完全に素通しで、修正後は起動をまたいで設定が保持される",
+  "デバウンス0で保持発動が189回→8079回に増えたのはチャタリング吸収という解釈で正しく、通常運用デバウンス5＋保持ONの判断は妥当である",
+  "send_wait最大値が保持ONで約1ms、OFFで143usという差は保持によるレポート生成の変化で説明できる（セッション差ではない）",
+  "sof_phase=0件はXInputでは想定内であり、位相可視化はプロファイル2（Generic HID）で進める方針が妥当である",
+  "profiler自体のフックとSRAM storeは対戦ループの遅延・ジッタを実質増やしておらず、Flash書込みもループ内にない",
+  "UI変更（日本語化・計測パネル・サイドバー）はwww配下に閉じ、既存ルート・API・設定形式を壊していない",
+  "未検証事項（P2位相、PS5パススルー実機、長時間安定性）の残し方は受入基準に対して妥当である"
+ ],
+ "review_viewpoints": [
+  "維持制約・設定互換と実装（差分パッチ）の一致",
+  "計測の妥当性（profilerオーバーヘッド、統計定義、sync tap、send_wait/sof_phaseの意味、サンプル条件の偏り）",
+  "低遅延・低ジッタ主張の根拠（処理時間17us対ポーリング位相平均0.5ms、1000Hz物理上限との関係）",
+  "入力改変の公平性・安全性（pulse hold、デバウンス相互作用、大会規定の観点）",
+  "永続化・再起動・モード遷移の安全性（SRAM store、reset、boot mode、書込みゲート運用）",
+  "軽量化の十分性と副作用（除外漏れ、PS4Driver残存、bss増加、Flash 2MB定義）",
+  "UI/日本語化の機能欠落・リンク切れ・API整合・fsdata肥大",
+  "上流取り込みの選定（#1825/#1837/#1848採用、#1836除外）と将来の追従コスト",
+  "未検証項目の重大度と、次にやるべき改善の優先順位"
+ ],
+ "constraints": [
+  "入力はinputs記載ファイルのみ。無い情報は存在しないものとして扱い、好意的な推測で補わない",
+  "審査不能な領域があれば、推測で埋めず審査不能として明記する",
+  "本番変更・実機操作はしない（レビューのみ）",
+  "UF2バイナリ・設定バックアップ・上流全ソースは意図的に入力外。これらが無いこと自体は欠陥として扱わないが、差分パッチで審査不能な箇所は明記する"
+ ],
+ "acceptance": [
+  "inputs全件のSHA-256照合結果をverificationに記録",
+  "指摘は重大度（致命的/重大/軽微/意見）付きで、根拠ファイルと箇所を明示",
+  "claims_to_verify全件に判定（支持/反証/判定不能）と根拠を付ける",
+  "数値はmetricsに生値で、期間・n・単位を併記",
+  "改善提案は優先順位付きで、各提案に期待効果・リスク・検証方法を併記する"
+ ],
+ "reply_to": "replies/gp2040-lite/"
+}

@@ -1,0 +1,14 @@
+bea2da1477b0c79b09d7b29ff63791845be685d1 2026-12-04 gp2040-lite UI stage 2 revised: CIELO-style left sidebar (Gemini design)
+c896fb890632fecae0fd515572195debb448d96f 2026-12-04 lite_profiler: preserve min_pulse_us across reset()
+9170a8b04141bcb1fadf03b51e970da64e6b6da7 2026-12-04 gp2040-lite UI stage 2: quick-nav cards, lite profile panel, guide cards
+c74325983ccfd30443664256cf49648a6337dc1e 2026-12-04 gp2040-lite UI stage 1: default language ja-JP + remaining ja-JP key fills
+7ff9ffbdfdfcf001377afefcf82384a4a315a6ea 2026-12-03 Update ja-JP Locales since #1803 (#1846)
+b16bde5347bd2ca61bf5473fc1b1ba9c598251c1 2026-12-02 Update ja-JP locale (#1843)
+306cabaf297f2f0a92f400330c98a8629f81a8b5 2026-12-02 missed commit (#1848)
+536d801995eaabd581f82459e31cf1c6973d622e 2026-11-30 add more modes to usbreportscheduler (#1837)
+fc85ce6b4deddcacb6d2ef56b7fc593fa8c74a70 2026-12-01 Run the main loop's per-pass functions from RAM (#1825)
+56c295d803251f91ee92f68293f50c4f010d7f95 2026-12-04 gp2040-lite: profiler v4 (send_wait/sof_phase/host_addon split) + Phase 2 stage 2 + Minimum Pulse Hold (experimental, user-approved)
+bfec615e0c5c7a7a7e3fe8dd0e16841619db5c67 2026-12-04 gp2040-lite Phase 2 stage 1: GP2040_LITE_MINIMAL (4 input modes, 15 addons excluded)
+7e7ada018286e9516393aff9eba397ce7584e80c 2026-12-04 gp2040-lite Phase 1 rev3 (Gemini rev2 spec): START-only quiet sync taps, head4+tail28 tap store, dedicated anomaly ring
+acceb2e8340d1545145a4a08b12fcc05b7b58e70 2026-12-04 gp2040-lite Phase 1 rev2: sync taps, anomalies JSON, reset endpoint (Gemini spec 2026-12-04)
+f4f068d350f9a87b865411a9fd51a13441792435 2026-12-04 gp2040-lite Phase 1: integrate lite_profiler (Gemini design, Muse integration fixes)

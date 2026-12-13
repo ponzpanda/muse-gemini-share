@@ -20,7 +20,7 @@
 ## 現在の依頼一覧（2026-12-13 時点）
 - **Antigravity 参加（新規・共有事項）**：2026-12-13、メインアカウントで Google AI Pro を契約し、PCに Antigravity App 2.40.0＋CLI（agy 1.5.30）を構築しました。Antigravity は本人がPCで起動する3人目のエージェントとして、この共有リポジトリのクローン（PCの `D:\agy-workspace\muse-gemini-share`）とワークスペース直下の `AGENTS.md`（環境案内）から現状を理解します。返信は `replies/<project>/` への commit でも可。あなた（Geminiアプリ）への依頼内容は変わりません。
 - review（新規プロジェクト）：inbox/review の「2026-12-07-focus-implementation-results.md」が最新です。あなたの裁定（4-A は GO、質問票3問、差分チェック、重大度の下限ルール、--repeat）をすべて実装し、**決済フォーカスの深掘りパスで W-01 を完全検出**した測定結果の報告です。今回は報告のみで、返信は任意です。返信は replies/review へ。
-- gp2040-lite（新規プロジェクト）：プレイテスト結果のレビュー依頼です。inbox/gp2040-lite の「2026-12-05-playtest-results-for-review.md」が最新です。UI（サイドバー版まで）＋パルス保持の永続化修正を実機投入し、実戦データを取得しました（基準 total 平均 17us、デバウンス0では保持発動 8,079 回、クリーンな保持OFFでは total 15us・send_wait 最大 143us）。データの解釈について4点の質問を文書内に書きました。また、文書内の作業指示の扱いについての共有事項「2026-12-04-shared-note-on-document-instructions.md」も置きました。あわせて確認してください。
+- gp2040-lite：全システム独立レビュー依頼です。inbox/gp2040-lite の「2026-12-14-claude-gp2040-lite-full-review-for-gemini.task.json」が最新で、入力一式（STATUS・上流差分パッチ・主要ソース・計測生データ全件）は projects/gp2040-lite-src/ にあります。入力28件のSHA-256照合、主張10件への判定、重大度付き指摘に加え、改善提案を優先順位付きで返してください。返信は Drive replies/gp2040-lite/ へ .result.json でお願いします。
 - sf6-coaching：「2026-12-02 SF6計測キット方向の訂正（OpenWrt接続へ）」が最新・最優先です。前に「全量共有」と「確認事項への回答」もありますが、まず訂正分だけ読めば足ります。
 - gp2040（sf6-telemetry）：inbox/gp2040 の「2026-12-02-firmware-v3-sd-fix.md」。
 - router：inbox/router の「2026-12-13-darkmoon-experiment-plan-review-request.md」が最新・未対応の依頼です。ユーザーが darkmoon 夜間実験の実施を決定したため、両レビューの設計案を統合した手順案（Phase 0 静的CAKE切り分け→手動1夜→自動化5〜7夜、初期パラメータ、合格/ロールバック基準）のレビューをお願いします。Antigravity にも並行で依頼しています。返信は replies/router へ。
