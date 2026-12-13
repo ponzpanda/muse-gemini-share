@@ -103,6 +103,9 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
     private int latchDelaySec = 7;
     private long lastLatchSettledMs = 0L;
     private int latchGrade = 0; // 4:金 3:銀 2:銅 1:緑 0:赤
+    // v4.18: 通知Tier。GOLD_SUSTAINED=上位Tier (従来の持続確認GOLD)、BASELINE=主役Tier (旧メインルール)
+    private String latchReason = "GOLD_SUSTAINED";
+    private boolean latchIsBaseline = false;
     private static final class ShadowPending {
         String reason, dir;
         double prob1m, prob5m, anchorPrice;
@@ -775,8 +778,9 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
             if (won) wins++; else losses++;
             SimpleDateFormat jstFmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
             jstFmt.setTimeZone(TimeZone.getTimeZone("Asia/Tokyo"));
-            String csvRow = String.format(Locale.US, "%s,%s,%.2f,%.2f,%s",
-                    jstFmt.format(new Date(now)), latchDir, latchAnchorPrice, p1.price, won ? "WIN" : "LOSS");
+            String csvRow = String.format(Locale.US, "%s,%s,%.2f,%.2f,%s,%s",
+                    jstFmt.format(new Date(now)), latchDir, latchAnchorPrice, p1.price, won ? "WIN" : "LOSS",
+                    latchIsBaseline ? "BASE" : "GOLD");
             String existingCsv = prefs.getString(SettingsActivity.KEY_HISTORY_CSV, "");
             String minKey = jstFmt.format(new Date(now)).substring(0, 16);
             String anchorStr = String.format(Locale.US, "%.2f", latchAnchorPrice);
@@ -808,7 +812,7 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
                         .putLong("last_latch_settled_ms", now)
                         .apply();
                 lastLatchSettledMs = now;
-                postIngestLog("log", "GOLD_SUSTAINED", latchDir, latchProbPct, latchProb5mPct, latchAnchorPrice, livePrice, won);
+                postIngestLog("log", latchReason, latchDir, latchProbPct, latchProb5mPct, latchAnchorPrice, livePrice, won);
             }
             lastResultBanner = String.format(Locale.US, "前回結果: %s (%s $%,.2f → $%,.2f)",
                     won ? "○ 的中" : "× 不的中", latchDir, latchAnchorPrice, livePrice);
@@ -823,6 +827,9 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
         boolean boostedHit1m = mtfBoostOn && liveGrade >= 4 && p1.winProbPct >= effectiveThreshold && sustained2m; // v4.17.1: boost path also respects the user threshold setting
         boolean strictNonExhHit = (p1.winProbPct >= effectiveThreshold) && !isExhausted && mtfAgreeLive && sustained2m;
         boolean liveHit1m = strictNonExhHit || boostedHit1m;
+        // v4.18: BASELINE (主役Tier) = 旧メインルール。1分>=56% + 5分>=53% + 同方向 + 非出尽くし (持続確認なし、Worker の baseline 記録と同一定義)
+        boolean baselineHit = p1.winProbPct >= 56.0 && p5.winProbPct >= 53.0
+                && p5.direction.equals(p1.direction) && !isExhausted;
         boolean cooldownPassed = (now - lastLatchSettledMs) >= 180000L;
 
         // Resolve pending shadow logs (+7s anchor -> +67s virtual settlement)
@@ -876,7 +883,7 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
         // v4.17: Evaluate & trigger on 00s closed-bar boundary only (matching Worker baseline)
         if (isFresh00sBoundary) {
             lastEvaluatedClosedOpenMs = lastClosedCandle.openTimeMs;
-            boolean willFireReal = !latchActive && liveHit1m && cooldownPassed && (targetMode == 0 || targetMode == 1);
+            boolean willFireReal = !latchActive && (liveHit1m || baselineHit) && cooldownPassed && (targetMode == 0 || targetMode == 1);
             if (!willFireReal && p1.winProbPct >= 56.0 && (now - lastShadowMs) >= 60000L && shadowPendings.size() < 10) {
                 String reason = null;
                 if (latchActive || !cooldownPassed) reason = "cooldown";
@@ -901,7 +908,10 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
                 }
             }
 
-            if (!latchActive && liveHit1m && cooldownPassed && (targetMode == 0 || targetMode == 1)) {
+            if (!latchActive && (liveHit1m || baselineHit) && cooldownPassed && (targetMode == 0 || targetMode == 1)) {
+                // v4.18: GOLD 条件を満たせば上位Tier、そうでなければ BASELINE (主役Tier)
+                latchIsBaseline = !liveHit1m;
+                latchReason = latchIsBaseline ? "BASELINE" : "GOLD_SUSTAINED";
                 latchDelaySec = prefs.getInt(SettingsActivity.KEY_ENTRY_DELAY_SEC, 7);
                 latchActive = true;
                 latchDir = p1.direction;
@@ -913,9 +923,9 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
                 latchStartMs = now;
                 latchTargetMs = now + (latchDelaySec + 60L) * 1000L;
                 pinchAlertedThisLatch = false;
-                triggerHapticsAndSound(4);
+                triggerHapticsAndSound(latchIsBaseline ? 2 : 4);
                 if (!isInPictureInPictureMode()) {
-                    slotEffectView.playHit(4, p1.direction, p1.winProbPct);
+                    slotEffectView.playHit(latchIsBaseline ? 2 : 4, p1.direction, p1.winProbPct);
                 }
             }
         }
@@ -1032,9 +1042,15 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
                         lockRem, hmsFmt.format(new Date(latchTargetMs)),
                         p1.direction, p1.winProbPct, livePrice));
             } else {
-                tierBadge1m.setText(String.format(Locale.US, "★ サキヨミ同期 残 %ds", remSec));
-                tierBadge1m.setTextColor(0xFF2D2204);
-                tierBadge1m.setBackground(roundedBg(0xFFFACC15, 16, 0));
+                if (latchIsBaseline) {
+                    tierBadge1m.setText(String.format(Locale.US, "BASELINE 同期 残 %ds", remSec));
+                    tierBadge1m.setTextColor(0xFF1E293B);
+                    tierBadge1m.setBackground(roundedBg(0xFFCBD5E1, 16, 0));
+                } else {
+                    tierBadge1m.setText(String.format(Locale.US, "★ サキヨミ同期 残 %ds", remSec));
+                    tierBadge1m.setTextColor(0xFF2D2204);
+                    tierBadge1m.setBackground(roundedBg(0xFFFACC15, 16, 0));
+                }
                 latchInfoView.setText(String.format(Locale.US,
                         "確定基準 $%,.2f (+%ds) → 判定 %s\n現在ライブ: %s %.1f%% | 差 %+.2f (%s)",
                         latchAnchorPrice, latchDelaySec,
@@ -1048,7 +1064,7 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
             tierBadge1m.setTextColor(gText[activeGrade]);
             tierBadge1m.setBackground(roundedBg(gBg[activeGrade], 16, gStroke[activeGrade]));
             String prefix = lastResultBanner.isEmpty() ? "" : (lastResultBanner + "\n");
-            latchInfoView.setText(prefix + String.format(Locale.US, "%.1f%%以上で固定。5m合意時は遅れても優位維持", thresholdPct));
+            latchInfoView.setText(prefix + String.format(Locale.US, "GOLD: %.1f%%以上で固定 / BASELINE: 1分56%%+5分53%%合意でも通知", thresholdPct));
             latchInfoView.setTextColor(0xFFCBD5E1);
             unlockBtn.setVisibility(View.GONE);
         }
@@ -1099,7 +1115,9 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
         if (prefs.getBoolean(SettingsActivity.KEY_VIB, true)) {
             Vibrator vib = getVibrator();
             if (vib != null && vib.hasVibrator()) {
-                long[] pat = new long[]{0, 80, 60, 120, 60, 200};
+                // v4.18: 上位Tier (GOLD) は従来の強いパターン、主役Tier (BASELINE) は短い2連
+                long[] pat = tier >= 4 ? new long[]{0, 80, 60, 120, 60, 200}
+                                       : new long[]{0, 70, 50, 70};
                 vib.vibrate(VibrationEffect.createWaveform(pat, -1));
             }
         }
