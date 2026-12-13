@@ -1,0 +1,911 @@
+diff --git a/projects/sakiyomi-src/worker.js b/projects/sakiyomi-src/worker.js
+--- a/projects/sakiyomi-src/worker.js
++++ b/projects/sakiyomi-src/worker.js
+@@ -1,9 +1,9 @@
+ /**
+- * Sakiyomi BTC Alert Worker (v4.16.2 Unified)
++ * Sakiyomi BTC Alert Worker (v4.17.4 Unified)
+  * - Cron (* * * * *): Evaluates 1m (9 features) & 5m (7 features) calibrated L2 models
+  *   using unified 300-candle window (Coinbase primary on CF Workers -> Kraken fallback)
+  * - Quiet Hours (JST 00:00 - 07:00): Evaluates & logs 24/7, suppresses ntfy notifications only
+- * - Heartbeat (/heartbeat, /heartbeat?off=1): Throttles KV writes (min 90s interval) to stay well within free tier (1,000 writes/day)
++ * - Heartbeat (/heartbeat, /heartbeat?off=1): Throttles KV writes (min 280s interval) to stay well within free tier (1,000 writes/day)
+  * - Main rule (v4.14, user decision 2026-12-04): EXP_GOLD only — 1m>=57.5% & 5m>=54.0% & same direction & non-exhausted. Old rule (1m>=56% & 5m>=53%) continues as baseline shadow recording only.
+  * - Signal Audit Log: Batches daily logs into `log_YYYY-MM-DD` (30-day TTL), auto-resolves outcomes, exports via /logs and /logs.csv
+  * - Endpoints: /api (JSON), /view (HTML monitor), /heartbeat, /logs, /logs.csv, /test
+@@ -67,22 +67,28 @@
+     if (path === "/ingest" && request.method === "POST") {
+       try {
+         const body = await request.json();
+-        const kind = body && body.kind === "shadow" ? "shadow_" : "log_";
+-        if (getKV(env) && body && body.dir) {
++        if (!body || (body.dir !== "UP" && body.dir !== "DOWN")) {
++          return jsonResp({ ok: false, error: "invalid dir" }, 400);
++        }
++        const kind = body.kind === "shadow" ? "shadow_" : "log_";
++        const epochMs = (typeof body.epochMs === "number" && Number.isFinite(body.epochMs) && body.epochMs > 0)
++          ? body.epochMs : Date.now();
++        const entryDate = new Date(epochMs);
++        if (getKV(env)) {
+           await appendDailyKV(env, kind, {
+-            ts: body.ts || new Date().toISOString(),
+-            epochMs: body.epochMs || Date.now(),
+-            jst: body.jst || getJstTimestampStr(),
+-            tf: body.tf || "1m",
+-            reason: body.reason || "",
++            ts: typeof body.ts === "string" && body.ts ? sanitizeCsvField(body.ts, 40) : entryDate.toISOString(),
++            epochMs,
++            jst: typeof body.jst === "string" && body.jst ? sanitizeCsvField(body.jst, 32) : getJstTimestampStr(entryDate),
++            tf: body.tf === "5m" ? "5m" : "1m",
++            reason: sanitizeCsvField(body.reason, 64),
+             dir: body.dir,
+-            tier: body.tier || "",
+-            prob1m: body.prob1m ?? "",
+-            prob5m: body.prob5m ?? "",
+-            price: body.price ?? "",
+-            exitPrice: body.exitPrice ?? "",
+-            won: body.won,
+-            source: body.source || "client"
++            tier: sanitizeCsvField(body.tier, 32),
++            prob1m: toFiniteNumOrNull(body.prob1m),
++            prob5m: toFiniteNumOrNull(body.prob5m),
++            price: toFiniteNumOrNull(body.price),
++            exitPrice: toFiniteNumOrNull(body.exitPrice),
++            won: typeof body.won === "boolean" ? body.won : null,
++            source: sanitizeCsvField(body.source, 64) || "client"
+           });
+         }
+         return jsonResp({ ok: true, stored: kind });
+@@ -244,6 +250,25 @@
+   return h >= START || h < END;
+ }
+ 
++function toFiniteNumOrNull(v) {
++  if (v === null || v === undefined || v === "") return null;
++  const n = Number(v);
++  return Number.isFinite(n) ? n : null;
++}
++
++function sanitizeCsvField(v, maxLen = 64) {
++  if (typeof v !== "string") return "";
++  return v.replace(/[\r\n,]/g, " ").trim().slice(0, maxLen);
++}
++
++function escapeHtml(s) {
++  return String(s ?? "")
++    .replace(/&/g, "&amp;")
++    .replace(/</g, "&lt;")
++    .replace(/>/g, "&gt;")
++    .replace(/"/g, "&quot;");
++}
++
+ function getKV(env) {
+   return env.SAKIYOMI_KV || env.ALERT_KV || null;
+ }
+@@ -268,12 +293,10 @@
+ async function runCronCheck(env, forceTest) {
+   const quietHours = !forceTest && isQuietHoursJst();
+ 
+-  const evalRes = await evaluateCurrent(env);
++  const { evalRes, candles: settleCandles } = await evaluateWithCandles(env);
+   if (!evalRes.ok) return evalRes;
+ 
+   if (!forceTest && getKV(env)) {
+-    let settleCandles = null;
+-    try { settleCandles = (await fetchCandles300()).candles; } catch (_) {}
+     await resolvePendingLogs(env, settleCandles, "log_");
+     await resolvePendingLogs(env, settleCandles, "shadow_");
+     await resolvePendingLogs(env, settleCandles, "baseline_");
+@@ -286,7 +309,6 @@
+   // クールダウン・本命ログ記録は常時実行する。通知は ENABLE_NTFY=false で
+   // 送信されないため二重通知にはならない。旧仕様の早期リターンは、アプリ生存時に
+   // サーバー側の条件成立がどこにも記録されない盲点を作っていた。
+-  const appAlive = !forceTest && await isAppAlive(env);
+ 
+   const p1 = evalRes.pred1m;
+   const p5 = evalRes.pred5m;
+@@ -372,7 +394,9 @@
+ }
+ 
+ async function appendDailyKV(env, prefix, entry) {
+-  const key = `${prefix}${getJstDateStr()}`;
++  const entryDate = (typeof entry.epochMs === "number" && Number.isFinite(entry.epochMs))
++    ? new Date(entry.epochMs) : new Date();
++  const key = `${prefix}${getJstDateStr(entryDate)}`;
+   let arr = [];
+   try {
+     const raw = await getKV(env).get(key);
+@@ -431,8 +455,10 @@
+       const item = arr[i];
+       if (item.won !== null && item.won !== undefined) continue;
+       const waitMs = item.tf === "5m" ? 300000 : 60000;
++      if (typeof item.price !== "number" || !Number.isFinite(item.price)) continue;
+       if (item.epochMs && (now - item.epochMs) >= waitMs && (now - item.epochMs) <= waitMs + 600000) {
+         const targetOpen = Math.floor((item.epochMs + waitMs - 60000) / 60000) * 60000;
++        if (targetOpen + 60000 > now) continue; // settlement candle has not closed yet
+         const exitPrice = closeByOpen.get(targetOpen);
+         if (exitPrice === undefined) continue; // settlement candle not available yet; retry next run
+         item.exitPrice = exitPrice;
+@@ -469,42 +495,50 @@
+ 
+ // v4.15.2 (plan A): cooldown for baseline/exp recording is checked against the
+ // last stored entry instead of a separate cd_ KV key, saving one write per record.
+-async function lastEntryEpochMs(env, prefix, dir) {
+-  const kv = getKV(env);
+-  if (!kv) return 0;
+-  try {
+-    const raw = await kv.get(`${prefix}${getJstDateStr()}`);
+-    if (!raw) return 0;
+-    const arr = JSON.parse(raw);
+-    if (!Array.isArray(arr)) return 0;
+-    for (let i = arr.length - 1; i >= 0; i--) {
+-      if (arr[i].dir === dir && arr[i].epochMs) return arr[i].epochMs;
+-    }
+-  } catch (_) {}
+-  return 0;
+-}
+-
+-// v4.17.3: last entry epoch for one specific exp rule tag + direction (own cooldown).
+-async function lastRuleEpochMs(env, prefix, ruleTag, dir) {
++// Checks today JST first, falling back to yesterday JST across 00:00 JST midnight.
++async function lastEntryEpochMs(env, prefix, dir, tf = null) {
+   const kv = getKV(env);
+   if (!kv) return 0;
+   const now = Date.now();
+-  let last = 0;
+   for (let d = 0; d <= 1; d++) {
+     try {
+       const raw = await kv.get(`${prefix}${getJstDateStr(new Date(now - d * 86400000))}`);
+       if (!raw) continue;
+       const arr = JSON.parse(raw);
+       if (!Array.isArray(arr)) continue;
++      for (let i = arr.length - 1; i >= 0; i--) {
++        const x = arr[i];
++        if (!x || x.dir !== dir || !x.epochMs) continue;
++        if (tf && (x.tf || "1m") !== tf) continue;
++        return x.epochMs;
++      }
++    } catch (_) {}
++  }
++  return 0;
++}
++
++// v4.17.3: last entry epoch for one specific exp rule tag + direction (own cooldown).
++async function lastRuleEpochMs(env, prefix, ruleTag, dir) {
++  const kv = getKV(env);
++  if (!kv) return 0;
++  const now = Date.now();
++  for (let d = 0; d <= 1; d++) {
++    try {
++      const raw = await kv.get(`${prefix}${getJstDateStr(new Date(now - d * 86400000))}`);
++      if (!raw) continue;
++      const arr = JSON.parse(raw);
++      if (!Array.isArray(arr)) continue;
++      let last = 0;
+       for (const x of arr) {
+         if (x && x.dir === dir && typeof x.reason === "string" &&
+             x.reason.split("+").includes(ruleTag) && x.epochMs) {
+           if (x.epochMs > last) last = x.epochMs;
+         }
+       }
++      if (last > 0) return last;
+     } catch (_) {}
+   }
+-  return last;
++  return 0;
+ }
+ 
+ async function recordBaseline00sShadow(env, evalRes) {
+@@ -605,7 +639,7 @@
+   if (matchedRules.length === 0) return;
+ 
+   const ruleTag = matchedRules.join("+");
+-  const lastExp = await lastEntryEpochMs(env, "exp_", p1.direction);
++  const lastExp = await lastEntryEpochMs(env, "exp_", p1.direction, "1m");
+   if (lastExp && (Date.now() - lastExp) < CONFIG.COOLDOWN_SEC * 1000) return;
+ 
+   await appendDailyKV(env, "exp_", {
+@@ -624,7 +658,7 @@
+   });
+ }
+ 
+-async function evaluateCurrent(env) {
++async function evaluateWithCandles(env) {
+   try {
+     const { candles, source } = await fetchCandles300();
+     const pred1m = analyzeCandles(candles, true);
+@@ -633,23 +667,31 @@
+     const sustained2m = (prevPred1m.direction === pred1m.direction && prevPred1m.winProbPct >= 55.0);
+     const appAlive = await isAppAlive(env);
+     return {
+-      ok: true,
+-      version: VERSION,
+-      timestamp: new Date().toISOString(),
+-      jstTime: getJstTimestampStr(),
+-      quietHoursActive: isQuietHoursJst(),
+-      source,
+-      appAlive,
+-      thresholdPct: CONFIG.THRESHOLD_PCT,
+-      sustained2m,
+-      mtfBoostHit: isGoldHit(pred1m, pred5m, sustained2m),
+-      pred1m,
+-      prevPred1m,
+-      pred5m
++      candles,
++      evalRes: {
++        ok: true,
++        version: VERSION,
++        timestamp: new Date().toISOString(),
++        jstTime: getJstTimestampStr(),
++        quietHoursActive: isQuietHoursJst(),
++        source,
++        appAlive,
++        thresholdPct: CONFIG.THRESHOLD_PCT,
++        sustained2m,
++        mtfBoostHit: isGoldHit(pred1m, pred5m, sustained2m),
++        pred1m,
++        prevPred1m,
++        pred5m
++      }
+     };
+   } catch (err) {
+-    return { ok: false, error: err.message };
+-  }
++    return { candles: null, evalRes: { ok: false, error: err.message } };
++  }
++}
++
++async function evaluateCurrent(env) {
++  const { evalRes } = await evaluateWithCandles(env);
++  return evalRes;
+ }
+ 
+ async function fetchCandles300() {
+@@ -680,6 +722,7 @@
+     t: Number(c[0]) * 1000,
+     o: parseFloat(c[1]), h: parseFloat(c[2]), l: parseFloat(c[3]), c: parseFloat(c[4]), v: parseFloat(c[6])
+   }));
++  if (candles.length < 65) throw new Error("Kraken insufficient candles");
+   return { candles, source: "Kraken" };
+ }
+ 
+@@ -796,11 +839,13 @@
+ }
+ 
+ function renderHtml(data) {
+-  if (!data.ok) return `<html><body><h2>Error: ${data.error}</h2></body></html>`;
++  if (!data.ok) return `<html><body><h2>Error: ${escapeHtml(data.error)}</h2></body></html>`;
+   const p1 = data.pred1m;
+   const p5 = data.pred5m;
++  const ver = escapeHtml(data.version || VERSION);
++  const src = escapeHtml(data.source);
+   const c1 = (p1.winProbPct >= CONFIG.THRESHOLD_PCT || data.mtfBoostHit) ? "#34d399" : "#fb7185";
+   const is5mGold = p5.winProbPct >= 58.0 && data.pred1m.direction === p5.direction && data.pred1m.winProbPct >= 55.0;
+   const c5 = is5mGold ? "#facc15" : "#fb7185";
+-  return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="20"><title>Sakiyomi BTC Monitor v4.13</title></head><body style="background:#0b0f19;color:#f1f5f9;font-family:sans-serif;padding:20px;max-width:520px;margin:auto;"><h2>Sakiyomi BTC Worker v4.13 (${data.source})</h2><p>Price: $${p1.price.toLocaleString("en-US")} | AppAlive: ${data.appAlive} | QuietHours: ${data.quietHoursActive ? "ON(休止中)" : "OFF"}</p><div style="padding:16px;border-radius:14px;border:1px solid ${c1};margin-bottom:12px;"><div>1m Main ${data.mtfBoostHit ? "(MTF拡張ヒット)" : ""}</div><strong style="font-size:28px;color:${c1};">${p1.direction} ${p1.winProbPct}%</strong></div><div style="padding:16px;border-radius:14px;border:1px solid ${c5};"><div>5m Sub</div><strong style="font-size:24px;color:${c5};">${p5.direction} ${p5.winProbPct}%</strong></div><p style="margin-top:14px;"><a href="/logs.csv?days=7" style="color:#60a5fa;">直近7日間の実戦ログCSVをダウンロード</a></p></body></html>`;
+-}
++  return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="20"><title>Sakiyomi BTC Monitor v${ver}</title></head><body style="background:#0b0f19;color:#f1f5f9;font-family:sans-serif;padding:20px;max-width:520px;margin:auto;"><h2>Sakiyomi BTC Worker v${ver} (${src})</h2><p>Price: $${p1.price.toLocaleString("en-US")} | AppAlive: ${data.appAlive} | QuietHours: ${data.quietHoursActive ? "ON(休止中)" : "OFF"}</p><div style="padding:16px;border-radius:14px;border:1px solid ${c1};margin-bottom:12px;"><div>1m Main ${data.mtfBoostHit ? "(MTF拡張ヒット)" : ""}</div><strong style="font-size:28px;color:${c1};">${p1.direction} ${p1.winProbPct}%</strong></div><div style="padding:16px;border-radius:14px;border:1px solid ${c5};"><div>5m Sub</div><strong style="font-size:24px;color:${c5};">${p5.direction} ${p5.winProbPct}%</strong></div><p style="margin-top:14px;"><a href="/logs.csv?days=7" style="color:#60a5fa;">直近7日間の実戦ログCSVをダウンロード</a></p></body></html>`;
++}
+diff --git a/projects/sakiyomi-src/app/src/app/muse/sakiyomi/MainActivity.java b/projects/sakiyomi-src/app/src/app/muse/sakiyomi/MainActivity.java
+--- a/projects/sakiyomi-src/app/src/app/muse/sakiyomi/MainActivity.java
++++ b/projects/sakiyomi-src/app/src/app/muse/sakiyomi/MainActivity.java
+@@ -197,6 +197,7 @@
+         requestWindowFeature(Window.FEATURE_NO_TITLE);
+         super.onCreate(savedInstanceState);
+         appVersionName = resolveAppVersionName();
++        hmsFmt.setTimeZone(TimeZone.getTimeZone("Asia/Tokyo"));
+         prefs = getSharedPreferences(SettingsActivity.PREFS, MODE_PRIVATE);
+         lastLatchSettledMs = prefs.getLong("last_latch_settled_ms", 0L);
+         lastShadowMs = prefs.getLong("last_shadow_ms", 0L);
+@@ -624,6 +625,15 @@
+         }
+     }
+ 
++    @Override
++    protected void onDestroy() {
++        stopStreamingAndHeartbeat();
++        if (slotEffectView != null) {
++            slotEffectView.skip();
++        }
++        super.onDestroy();
++    }
++
+     private void startStreamingAndHeartbeat() {
+         if (!isStreamingActive) {
+             isStreamingActive = true;
+@@ -669,9 +679,17 @@
+         return FALLBACK_VERSION_NAME;
+     }
+ 
++    private static String escapeJsonStr(String s) {
++        if (s == null) return "";
++        return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ").replace("\r", " ");
++    }
++
+     private void postIngestLog(String kind, String reason, String dir, double prob1m, double prob5m,
+                                double price, double exitPrice, boolean won) {
+-        final String ver = appVersionName;
++        final String ver = escapeJsonStr(appVersionName);
++        final String safeKind = escapeJsonStr(kind);
++        final String safeReason = escapeJsonStr(reason);
++        final String safeDir = escapeJsonStr(dir);
+         new Thread(() -> {
+             HttpURLConnection conn = null;
+             try {
+@@ -684,8 +702,10 @@
+                 conn.setReadTimeout(4000);
+                 String payload = String.format(Locale.US,
+                         "{\"kind\":\"%s\",\"reason\":\"%s\",\"dir\":\"%s\",\"prob1m\":%.1f,\"prob5m\":%.1f,\"price\":%.2f,\"exitPrice\":%.2f,\"won\":%s,\"source\":\"android_v%s\"}",
+-                        kind, reason, dir, prob1m, prob5m, price, exitPrice, won ? "true" : "false", ver);
+-                conn.getOutputStream().write(payload.getBytes("UTF-8"));
++                        safeKind, safeReason, safeDir, prob1m, prob5m, price, exitPrice, won ? "true" : "false", ver);
++                try (java.io.OutputStream os = conn.getOutputStream()) {
++                    os.write(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8));
++                }
+                 conn.getResponseCode();
+             } catch (Exception ignored) {
+             } finally {
+@@ -715,9 +735,11 @@
+ 
+     @Override
+     public void onCandlesUpdated(List<ModelEngine.Candle> candles, String source) {
+-        this.latestCandles = candles;
+-        this.latestSource = source;
+-        uiHandler.post(this::refreshRoundAndReeval);
++        uiHandler.post(() -> {
++            this.latestCandles = candles;
++            this.latestSource = source;
++            refreshRoundAndReeval();
++        });
+     }
+ 
+     @Override
+@@ -1053,7 +1075,7 @@
+         if (latchActive) {
+             int remSec = (int) Math.max(0L, (latchTargetMs - now + 999L) / 1000L);
+             double diff = livePrice - latchAnchorPrice;
+-            boolean winningNow = ("UP".equals(latchDir) && diff >= 0) || ("DOWN".equals(latchDir) && diff < 0);
++            boolean winningNow = ("UP".equals(latchDir) && diff > 0) || ("DOWN".equals(latchDir) && diff < 0);
+ 
+             if (!latchAnchorLocked) {
+                 int lockRem = (int) Math.max(1L, ((latchStartMs + latchDelaySec * 1000L) - now + 999L) / 1000L);
+diff --git a/projects/sakiyomi-src/app/src/app/muse/sakiyomi/SettingsActivity.java b/projects/sakiyomi-src/app/src/app/muse/sakiyomi/SettingsActivity.java
+--- a/projects/sakiyomi-src/app/src/app/muse/sakiyomi/SettingsActivity.java
++++ b/projects/sakiyomi-src/app/src/app/muse/sakiyomi/SettingsActivity.java
+@@ -3,6 +3,8 @@
+ import android.app.Activity;
+ import android.content.Intent;
+ import android.content.SharedPreferences;
++import android.content.pm.PackageInfo;
++import android.content.pm.PackageManager;
+ import android.graphics.Insets;
+ import android.graphics.Typeface;
+ import android.graphics.drawable.GradientDrawable;
+@@ -11,6 +13,7 @@
+ import android.view.Gravity;
+ import android.view.Window;
+ import android.view.WindowInsets;
++import android.view.WindowInsetsController;
+ import android.widget.Button;
+ import android.widget.LinearLayout;
+ import android.widget.ScrollView;
+@@ -58,9 +61,15 @@
+ 
+         ScrollView scroll = new ScrollView(this);
+         scroll.setBackgroundColor(0xFF0B0F19);
+-        // Edge-to-edge (targetSdk 35): keep content clear of status/nav bars,
++        // Edge-to-edge (targetSdk 35/36): keep content clear of status/nav bars,
+         // same handling as MainActivity.setupEdgeToEdge.
+         if (Build.VERSION.SDK_INT >= 30) {
++            WindowInsetsController wic = getWindow().getInsetsController();
++            if (wic != null) {
++                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
++                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
++                wic.setSystemBarsAppearance(0, mask);
++            }
+             scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+                 Insets bars = insets.getInsets(
+                         WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+@@ -88,7 +97,7 @@
+         header.addView(backBtn);
+ 
+         TextView title = new TextView(this);
+-        title.setText("設定 (v4.2 チャンス拡張)");
++        title.setText("設定 (v" + resolveAppVersionName() + ")");
+         title.setTextSize(18);
+         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+         title.setTextColor(0xFFF8FAFC);
+@@ -104,14 +113,14 @@
+                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+         scLp.topMargin = dp(16);
+ 
+-        swCard.addView(makeSwitch("当たり効果音", KEY_SOUND, true));
++        swCard.addView(makeSwitch("当たり効果音 (v4.17以降はバイブ専用)", KEY_SOUND, true));
+         swCard.addView(makeSwitch("バイブレーション", KEY_VIB, true));
+         swCard.addView(makeSwitch("画面切替時に自動でPiP小窓化", KEY_AUTO_PIP, true));
+-        swCard.addView(makeSwitch("チャンス拡張 (55.5%+5m合意を許可・推奨)", KEY_MTF_BOOST, true));
++        swCard.addView(makeSwitch("チャンス拡張 (現行: GOLD 57.5%+5m 54% / BASE 56%+5m 53%)", KEY_MTF_BOOST, true));
+         swCard.addView(makeSwitch("深夜休止モード (0:00〜7:00は自動停止)", KEY_QUIET_HOURS, true));
+         root.addView(swCard, scLp);
+ 
+-        root.addView(buildSectionLabel("単独発動しきい値（チャンス拡張ON時は55.5%+5m合意も発動）"));
++        root.addView(buildSectionLabel("GOLD発動しきい値（現行v4.18は下限57.5%固定）"));
+         LinearLayout tRow = new LinearLayout(this);
+         tRow.setOrientation(LinearLayout.HORIZONTAL);
+         float[] tVals = {57.5f, 56.0f, 55.0f};
+@@ -262,6 +271,23 @@
+         setContentView(scroll);
+     }
+ 
++    private String resolveAppVersionName() {
++        try {
++            PackageInfo pi;
++            if (Build.VERSION.SDK_INT >= 33) {
++                pi = getPackageManager().getPackageInfo(
++                        getPackageName(), PackageManager.PackageInfoFlags.of(0));
++            } else {
++                pi = getPackageManager().getPackageInfo(getPackageName(), 0);
++            }
++            if (pi != null && pi.versionName != null && !pi.versionName.isEmpty()) {
++                return pi.versionName;
++            }
++        } catch (Exception ignored) {
++        }
++        return "4.18.1";
++    }
++
+     private Switch makeSwitch(String label, String key, boolean defVal) {
+         Switch sw = new Switch(this);
+         sw.setText(label);
+diff --git a/projects/sakiyomi-src/app/src/app/muse/sakiyomi/BinanceClient.java b/projects/sakiyomi-src/app/src/app/muse/sakiyomi/BinanceClient.java
+--- a/projects/sakiyomi-src/app/src/app/muse/sakiyomi/BinanceClient.java
++++ b/projects/sakiyomi-src/app/src/app/muse/sakiyomi/BinanceClient.java
+@@ -13,12 +13,16 @@
+ import java.io.InputStreamReader;
+ import java.io.OutputStream;
+ import java.net.HttpURLConnection;
++import java.net.InetSocketAddress;
++import java.net.Socket;
+ import java.net.URL;
+ import java.nio.charset.StandardCharsets;
+ import java.security.SecureRandom;
+ import java.util.ArrayList;
+ import java.util.List;
+-
++import java.util.concurrent.atomic.AtomicInteger;
++
++import javax.net.ssl.HttpsURLConnection;
+ import javax.net.ssl.SSLSocket;
+ import javax.net.ssl.SSLSocketFactory;
+ 
+@@ -38,23 +42,26 @@
+     private final Listener listener;
+     private final List<ModelEngine.Candle> candles = new ArrayList<>();
+     private final SecureRandom rng = new SecureRandom();
++    private final AtomicInteger sessionGen = new AtomicInteger(0);
+     private volatile boolean running = false;
+     private Thread workerThread;
+-    private SSLSocket activeSocket;
++    private volatile SSLSocket activeSocket;
+ 
+     public BinanceClient(Listener listener) {
+         this.listener = listener;
+     }
+ 
+-    public void start() {
++    public synchronized void start() {
+         if (running) return;
+         running = true;
+-        workerThread = new Thread(this::runLoop, "btc-ws-client");
++        final int gen = sessionGen.incrementAndGet();
++        workerThread = new Thread(() -> runLoop(gen), "btc-ws-client");
+         workerThread.start();
+     }
+ 
+-    public void stop() {
++    public synchronized void stop() {
+         running = false;
++        sessionGen.incrementAndGet();
+         final SSLSocket s = activeSocket;
+         activeSocket = null;
+         if (s != null) {
+@@ -64,30 +71,41 @@
+         }
+         if (workerThread != null) {
+             workerThread.interrupt();
+-        }
+-    }
+-
+-    private void runLoop() {
++            workerThread = null;
++        }
++    }
++
++    private boolean isActiveSession(int gen) {
++        return running && sessionGen.get() == gen;
++    }
++
++    private void runLoop(int gen) {
+         int backoffMs = 1500;
+-        while (running) {
++        while (isActiveSession(gen)) {
++            boolean wsEstablished = false;
+             try {
+                 listener.onStatus("履歴データ取得中...");
+                 String restSrc = loadInitialHistory();
++                if (!isActiveSession(gen)) break;
+                 synchronized (candles) {
+                     listener.onCandlesUpdated(new ArrayList<>(candles), restSrc);
+                 }
+-                backoffMs = 1500;
+ 
+                 // Connect WebSocket (primary: data-stream.binance.vision, secondary: stream.binance.com)
+-                boolean ok = streamWebSocket("data-stream.binance.vision", 443, "/ws/btcusdt@kline_1m", "Binance WS");
+-                if (!ok && running) {
+-                    streamWebSocket("stream.binance.com", 9443, "/ws/btcusdt@kline_1m", "Binance WS(9443)");
++                wsEstablished = streamWebSocket(gen, "data-stream.binance.vision", 443, "/ws/btcusdt@kline_1m", "Binance WS");
++                if (!wsEstablished && isActiveSession(gen)) {
++                    wsEstablished = streamWebSocket(gen, "stream.binance.com", 9443, "/ws/btcusdt@kline_1m", "Binance WS(9443)");
++                }
++                if (wsEstablished) {
++                    backoffMs = 1500;
+                 }
+             } catch (Exception e) {
+-                listener.onError("通信エラー: " + e.getMessage());
+-            }
+-
+-            if (!running) break;
++                if (isActiveSession(gen)) {
++                    listener.onError("通信エラー: " + e.getMessage());
++                }
++            }
++
++            if (!isActiveSession(gen)) break;
+             try {
+                 listener.onStatus("再接続待機 (" + (backoffMs / 1000.0) + "s)...");
+                 Thread.sleep(backoffMs);
+@@ -188,32 +206,42 @@
+ 
+     private String httpGet(String urlStr) throws IOException {
+         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+-        conn.setRequestMethod("GET");
+-        conn.setConnectTimeout(7000);
+-        conn.setReadTimeout(7000);
+-        conn.setRequestProperty("User-Agent", "sakiyomi-btc-app/2.0");
+-        int code = conn.getResponseCode();
+-        if (code < 200 || code >= 300) {
+-            throw new IOException("HTTP " + code);
+-        }
+-        try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+-            StringBuilder sb = new StringBuilder();
+-            String line;
+-            while ((line = br.readLine()) != null) sb.append(line);
+-            return sb.toString();
++        try {
++            conn.setRequestMethod("GET");
++            conn.setConnectTimeout(7000);
++            conn.setReadTimeout(7000);
++            conn.setRequestProperty("User-Agent", "sakiyomi-btc-app/2.0");
++            int code = conn.getResponseCode();
++            if (code < 200 || code >= 300) {
++                throw new IOException("HTTP " + code);
++            }
++            try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
++                StringBuilder sb = new StringBuilder();
++                String line;
++                while ((line = br.readLine()) != null) sb.append(line);
++                return sb.toString();
++            }
+         } finally {
+             conn.disconnect();
+         }
+     }
+ 
+-    private boolean streamWebSocket(String host, int port, String path, String sourceLabel) {
++    private boolean streamWebSocket(int gen, String host, int port, String path, String sourceLabel) {
+         SSLSocket sock = null;
++        boolean receivedKline = false;
+         try {
++            if (!isActiveSession(gen)) return false;
++            Socket plain = new Socket();
++            plain.connect(new InetSocketAddress(host, port), 10000);
+             SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
+-            sock = (SSLSocket) factory.createSocket(host, port);
++            sock = (SSLSocket) factory.createSocket(plain, host, port, true);
+             sock.setSoTimeout(45000);
+             sock.startHandshake();
++            if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(host, sock.getSession())) {
++                throw new IOException("TLS hostname verification failed for " + host);
++            }
+             activeSocket = sock;
++            if (!isActiveSession(gen)) return false;
+ 
+             byte[] keyBytes = new byte[16];
+             rng.nextBytes(keyBytes);
+@@ -241,7 +269,7 @@
+             }
+ 
+             listener.onStatus("リアルタイム接続中 (" + sourceLabel + ")");
+-            while (running) {
++            while (isActiveSession(gen)) {
+                 int b1 = in.read();
+                 if (b1 < 0) break;
+                 int b2 = in.read();
+@@ -280,25 +308,34 @@
+                     sendWsFrame(out, 0xA, payload);
+                 } else if (opcode == 0x1) {
+                     String msg = new String(payload, StandardCharsets.UTF_8);
+-                    handleKlineMessage(msg, sourceLabel);
+-                }
+-            }
+-            return true;
++                    boolean contiguous = handleKlineMessage(msg, sourceLabel);
++                    if (!contiguous) {
++                        // Missing-minute gap detected; break out to reload clean 300-bar REST history
++                        return false;
++                    }
++                    receivedKline = true;
++                }
++            }
++            return receivedKline;
+         } catch (Exception e) {
+-            listener.onError(sourceLabel + " 切断: " + e.getMessage());
+-            return false;
++            if (isActiveSession(gen)) {
++                listener.onError(sourceLabel + " 切断: " + e.getMessage());
++            }
++            return receivedKline;
+         } finally {
+-            activeSocket = null;
++            if (activeSocket == sock) {
++                activeSocket = null;
++            }
+             if (sock != null) {
+                 try { sock.close(); } catch (IOException ignored) {}
+             }
+         }
+     }
+ 
+-    private void handleKlineMessage(String json, String sourceLabel) {
++    private boolean handleKlineMessage(String json, String sourceLabel) {
+         try {
+             JSONObject root = new JSONObject(json);
+-            if (!root.has("k")) return;
++            if (!root.has("k")) return true;
+             JSONObject k = root.getJSONObject("k");
+             long openTime = k.getLong("t");
+             double open = Double.parseDouble(k.getString("o"));
+@@ -316,17 +353,21 @@
+                     ModelEngine.Candle last = candles.get(candles.size() - 1);
+                     if (last.openTimeMs == openTime) {
+                         candles.set(candles.size() - 1, updated);
+-                    } else if (openTime > last.openTimeMs) {
++                    } else if (openTime == last.openTimeMs + 60000L) {
+                         candles.add(updated);
+                         if (candles.size() > 1200) {
+                             candles.remove(0);
+                         }
++                    } else if (openTime > last.openTimeMs + 60000L) {
++                        return false;
+                     }
+                 }
+                 snapshot = new ArrayList<>(candles);
+             }
+             listener.onCandlesUpdated(snapshot, sourceLabel);
++            return true;
+         } catch (Exception ignored) {
++            return true;
+         }
+     }
+ 
+diff --git a/projects/sakiyomi-src/app/src/app/muse/sakiyomi/SlotEffectView.java b/projects/sakiyomi-src/app/src/app/muse/sakiyomi/SlotEffectView.java
+--- a/projects/sakiyomi-src/app/src/app/muse/sakiyomi/SlotEffectView.java
++++ b/projects/sakiyomi-src/app/src/app/muse/sakiyomi/SlotEffectView.java
+@@ -42,6 +42,8 @@
+     private final Random rng = new Random();
+ 
+     private ValueAnimator animator;
++    private LinearGradient cachedReelGradient;
++    private int cachedGradH = -1;
+     private float progress = 0f;
+     private int currentTier = 0;
+     private String direction = "UP";
+@@ -66,8 +68,17 @@
+         borderPaint.setStyle(Paint.Style.STROKE);
+     }
+ 
++    private void cancelAnimator() {
++        if (animator != null) {
++            animator.removeAllUpdateListeners();
++            animator.removeAllListeners();
++            animator.cancel();
++            animator = null;
++        }
++    }
++
+     public void playHit(int tier, String dir, double winProbPct) {
+-        if (animator != null) animator.cancel();
++        cancelAnimator();
+         this.currentTier = tier;
+         this.direction = dir;
+         this.probLabel = String.format(java.util.Locale.US, "%.1f%%", winProbPct);
+@@ -82,16 +93,22 @@
+     }
+ 
+     public void playCancelWarning(String reason) {
+-        if (animator != null) animator.cancel();
++        cancelAnimator();
+         this.currentTier = -1;
+         this.tierLabel = reason;
+         startAnim(2200);
+     }
+ 
+     public void skip() {
+-        if (animator != null) animator.cancel();
++        cancelAnimator();
+         active = false;
+         setVisibility(GONE);
++    }
++
++    @Override
++    protected void onDetachedFromWindow() {
++        skip();
++        super.onDetachedFromWindow();
+     }
+ 
+     private void initParticles(int tier) {
+@@ -203,11 +220,16 @@
+         float[] stopAt = {0.32f, 0.52f, 0.72f};
+         String[] pool = "UP".equals(direction) ? SYMBOLS_UP : SYMBOLS_DOWN;
+ 
++        if (cachedReelGradient == null || cachedGradH != h) {
++            cachedGradH = h;
++            cachedReelGradient = new LinearGradient(0f, topY, 0f, topY + boxH,
++                    0xFF0F172A, 0xFF1E293B, Shader.TileMode.CLAMP);
++        }
++
+         for (int r = 0; r < 3; r++) {
+             float left = startX + r * (boxW + gap);
+             rect.set(left, topY, left + boxW, topY + boxH);
+-            reelPaint.setShader(new LinearGradient(left, topY, left, topY + boxH,
+-                    0xFF0F172A, 0xFF1E293B, Shader.TileMode.CLAMP));
++            reelPaint.setShader(cachedReelGradient);
+             reelPaint.setAlpha(Math.round(245 * fadeAlpha));
+             canvas.drawRoundRect(rect, 24f, 24f, reelPaint);
+             reelPaint.setShader(null);
+diff --git a/projects/sakiyomi-src/discovery-loop/holdout.py b/projects/sakiyomi-src/discovery-loop/holdout.py
+--- a/projects/sakiyomi-src/discovery-loop/holdout.py
++++ b/projects/sakiyomi-src/discovery-loop/holdout.py
+@@ -33,20 +33,22 @@
+ def load_log():
+     if not os.path.exists(LOG):
+         return []
+-    return [json.loads(l) for l in open(LOG) if l.strip()]
++    with open(LOG) as f:
++        return [json.loads(l) for l in f if l.strip()]
+ 
+ 
+ def lineage_root(rule):
+     """results.jsonl の parent チェーンを辿って系統の根 (rule_id) を返す。"""
+     by_id = {}
+     if os.path.exists(S.RESULTS):
+-        for line in open(S.RESULTS):
+-            try:
+-                d = json.loads(line)
+-                if d.get("rule_id"):
+-                    by_id[d["rule_id"]] = d.get("parent")
+-            except Exception:
+-                pass
++        with open(S.RESULTS) as f:
++            for line in f:
++                try:
++                    d = json.loads(line)
++                    if d.get("rule_id"):
++                        by_id[d["rule_id"]] = d.get("parent")
++                except Exception:
++                    pass
+     cur, seen = rule.get("id"), set()
+     while by_id.get(cur) and cur not in seen:
+         seen.add(cur)
+@@ -58,13 +60,14 @@
+     h = S.canonical_hash(rule)
+     verdict = None
+     if os.path.exists(S.RESULTS):
+-        for line in open(S.RESULTS):
+-            try:
+-                d = json.loads(line)
+-                if d.get("rule_hash") == h and d.get("verdict") not in S.SEEN_EXCLUDE_VERDICTS:
+-                    verdict = d.get("verdict")
+-            except Exception:
+-                pass
++        with open(S.RESULTS) as f:
++            for line in f:
++                try:
++                    d = json.loads(line)
++                    if d.get("rule_hash") == h and d.get("verdict") not in S.SEEN_EXCLUDE_VERDICTS:
++                        verdict = d.get("verdict")
++                except Exception:
++                    pass
+     return verdict
+ 
+ 
+@@ -74,19 +77,21 @@
+         return False, f"not discovery_pass (verdict={v})"
+     log = load_log()
+     root = lineage_root(rule)
+-    if len(log) >= TOTAL_CAP:
++    total_used = sum(1 for d in log if d.get("kind") == "query")
++    if total_used >= TOTAL_CAP:
+         return False, "total budget exhausted"
+     used = sum(1 for d in log if d.get("lineage_root") == root and d.get("kind") == "query")
+     if used >= LINEAGE_CAP:
+         return False, f"lineage budget exhausted ({used}/{LINEAGE_CAP})"
+-    return True, f"eligible (total {len(log)}/{TOTAL_CAP}, lineage {used}/{LINEAGE_CAP})"
++    return True, f"eligible (total {total_used}/{TOTAL_CAP}, lineage {used}/{LINEAGE_CAP})"
+ 
+ 
+ def run_query(rule):
+     ok, msg = check_eligible(rule)
+     if not ok:
+         raise SystemExit(f"REFUSED: {msg}")
+-    rows = json.load(open(HOLDOUT))
++    with open(HOLDOUT) as f:
++        rows = json.load(f)
+     t_min, t_max = rows[0][0], rows[-1][0]
+     assert t_min <= RANGE[0] < RANGE[1] <= t_max + 60000, \
+         f"regime boundaries outside data span: data {t_min}..{t_max}, range {RANGE}"
+@@ -135,13 +140,20 @@
+     h = S.canonical_hash(rule)
+     if not any(d.get("rule_hash") == h and d.get("verdict") == "holdout_pass" for d in log):
+         raise SystemExit("REFUSED: rule has not passed holdout")
+-    rows = json.load(open(HOLDOUT))
++    with open(HOLDOUT) as f:
++        rows = json.load(f)
+     feats = F.build_features(rows)
+     res = S.evaluate(feats, rule, strict_time=True)
+     horizon_sec = 60 if rule["tf"] == "1m" else 300
+-    # 発火日 (UTC) ごとに1秒足を取得
++    # 発火日および決済日 (UTC) ごとに1秒足を取得 (23:55〜23:59 UTC の日跨ぎ欠落防止)
+     fires = res["fires"]; ft = res["_fire_t"]; up = res["_up"]
+-    days = sorted({datetime.fromtimestamp(int(t) / 1000, timezone.utc).strftime("%Y-%m-%d") for t in ft})
++    day_set = set()
++    for t in ft:
++        entry_t = int(t) + 60000 + 7000
++        exit_t = entry_t + horizon_sec * 1000
++        for ts_ms in (int(t), entry_t, exit_t):
++            day_set.add(datetime.fromtimestamp(ts_ms / 1000, timezone.utc).strftime("%Y-%m-%d"))
++    days = sorted(day_set)
+     sec_close = {}
+     cache_dir = os.path.join(BASE, "holdout-data", "raw-1s")
+     os.makedirs(cache_dir, exist_ok=True)
+@@ -151,13 +163,13 @@
+         if not os.path.exists(path):
+             url = f"https://data.binance.vision/data/spot/daily/klines/BTCUSDT/1s/BTCUSDT-1s-{day}.zip"
+             urllib.request.urlretrieve(url, path)
+-        z = zipfile.ZipFile(path)
+-        for line in z.read(z.namelist()[0]).decode().splitlines():
+-            if not line or line.startswith("open_time"):
+-                continue
+-            p = line.split(",")
+-            t = int(p[0]); t = t // 1000 if t > 10**15 else t
+-            sec_close[t] = float(p[4])
++        with zipfile.ZipFile(path) as z:
++            for line in z.read(z.namelist()[0]).decode().splitlines():
++                if not line or line.startswith("open_time"):
++                    continue
++                p = line.split(",")
++                t = int(p[0]); t = t // 1000 if t > 10**15 else t
++                sec_close[t] = float(p[4])
+     wins = losses = skipped = 0
+     for e, t0, u in zip(fires, ft, up):
+         entry_t = int(t0) + 60000 + 7000       # 足の確定 (t0+60s) から +7秒
+@@ -193,7 +205,8 @@
+         mode, args = "check", args[1:]
+     elif args[0] == "--gate":
+         mode, args = "gate", args[1:]
+-    rule = json.load(open(args[0]))
++    with open(args[0]) as f:
++        rule = json.load(f)
+     errs = S.precheck(rule, set())
+     if errs:
+         raise SystemExit(f"rule precheck failed: {errs}")
