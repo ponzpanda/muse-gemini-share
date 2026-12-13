@@ -1,0 +1,13 @@
+﻿session folder snapshot: 20261202-090944  (generated 2026-12-07 15:54:06)
+
+dpcisr.txt  43420 bytes  mtime 2026-12-02 09:10:24
+frametime.csv  764268 bytes  mtime 2026-12-02 09:10:17
+hardfaults.txt  26467 bytes  mtime 2026-12-02 09:10:24
+inputlog-stop.txt  4 bytes  mtime 2026-12-02 09:10:19
+inputs.csv  43 bytes  mtime 2026-12-02 09:09:47
+inputs.meta.txt  253 bytes  mtime 2026-12-02 09:10:19
+meta.json  332 bytes  mtime 2026-12-02 09:09:44
+net.csv  10544 bytes  mtime 2026-12-02 09:10:19
+sampler-stop.txt  4 bytes  mtime 2026-12-02 09:10:19
+session.log  859 bytes  mtime 2026-12-02 09:10:25
+system.csv  715 bytes  mtime 2026-12-02 09:10:17

@@ -1,0 +1,156 @@
+﻿===== router_ping.log =====
+size=1973 bytes, lines=39
+--- head 6 ---
+PING 1.1.1.1 (1.1.1.1): 56 data bytes
+64 bytes from 1.1.1.1: seq=0 ttl=55 time=10.376 ms
+64 bytes from 1.1.1.1: seq=1 ttl=55 time=8.017 ms
+64 bytes from 1.1.1.1: seq=2 ttl=55 time=6.824 ms
+64 bytes from 1.1.1.1: seq=3 ttl=55 time=9.826 ms
+64 bytes from 1.1.1.1: seq=4 ttl=55 time=10.307 ms
+--- tail 6 ---
+64 bytes from 1.1.1.1: seq=32 ttl=55 time=8.234 ms
+64 bytes from 1.1.1.1: seq=33 ttl=55 time=8.787 ms
+64 bytes from 1.1.1.1: seq=34 ttl=55 time=6.900 ms
+64 bytes from 1.1.1.1: seq=35 ttl=55 time=8.293 ms
+64 bytes from 1.1.1.1: seq=36 ttl=55 time=9.430 ms
+64 bytes from 1.1.1.1: seq=37 ttl=55 time=8.459 ms
+
+===== router_sqm.log =====
+size=68561 bytes, lines=1110
+--- head 45 ---
+=== TS:1796170448 LOAD:0.15 0.07 0.01 ===
+qdisc htb 1: root refcnt 2 r2q 10 default 0x12 direct_packets_stat 0 direct_qlen 1000
+ Sent 648005245 bytes 688993 pkt (dropped 0, overlimits 36563 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc fq_codel 120: parent 1:12 limit 1001p flows 1024 quantum 300 target 5ms interval 100ms memory_limit 4Mb ecn drop_batch 64 
+ Sent 647940241 bytes 688698 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+  maxpacket 64580 drop_overlimit 0 new_flow_count 25603 ecn_mark 0
+  new_flows_len 1 old_flows_len 1
+qdisc fq_codel 130: parent 1:13 limit 1001p flows 1024 quantum 300 target 5ms interval 100ms memory_limit 4Mb ecn drop_batch 64 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+  maxpacket 0 drop_overlimit 0 new_flow_count 0 ecn_mark 0
+  new_flows_len 0 old_flows_len 0
+qdisc fq_codel 110: parent 1:11 limit 1001p flows 1024 quantum 300 target 5ms interval 100ms memory_limit 4Mb ecn drop_batch 64 
+ Sent 65004 bytes 295 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+  maxpacket 587 drop_overlimit 0 new_flow_count 161 ecn_mark 0
+  new_flows_len 0 old_flows_len 1
+qdisc ingress ffff: parent ffff:fff1 ---------------- 
+ Sent 1300771652 bytes 1154013 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc htb 1: root refcnt 2 r2q 10 default 0x10 direct_packets_stat 0 direct_qlen 32
+ Sent 1311315636 bytes 1153981 pkt (dropped 3, overlimits 28085 requeues 89649) 
+ backlog 0b 0p requeues 89649
+qdisc fq_codel 110: parent 1:10 limit 1001p flows 1024 quantum 1514 target 5ms interval 100ms memory_limit 4Mb ecn drop_batch 64 
+ Sent 1311315636 bytes 1153981 pkt (dropped 3, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+  maxpacket 65120 drop_overlimit 0 new_flow_count 1 ecn_mark 0
+  new_flows_len 0 old_flows_len 1
+=== TS:1796170449 LOAD:0.14 0.07 0.01 ===
+qdisc htb 1: root refcnt 2 r2q 10 default 0x12 direct_packets_stat 0 direct_qlen 1000
+ Sent 648006034 bytes 689001 pkt (dropped 0, overlimits 36563 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc fq_codel 120: parent 1:12 limit 1001p flows 1024 quantum 300 target 5ms interval 100ms memory_limit 4Mb ecn drop_batch 64 
+ Sent 647941030 bytes 688706 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+  maxpacket 64580 drop_overlimit 0 new_flow_count 25605 ecn_mark 0
+  new_flows_len 1 old_flows_len 1
+qdisc fq_codel 130: parent 1:13 limit 1001p flows 1024 quantum 300 target 5ms interval 100ms memory_limit 4Mb ecn drop_batch 64 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+  maxpacket 0 drop_overlimit 0 new_flow_count 0 ecn_mark 0
+  new_flows_len 0 old_flows_len 0
+qdisc fq_codel 110: parent 1:11 limit 1001p flows 1024 quantum 300 target 5ms interval 100ms memory_limit 4Mb ecn drop_batch 64 
+--- tail 45 ---
+ Sent 68126 bytes 301 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+  maxpacket 587 drop_overlimit 0 new_flow_count 161 ecn_mark 0
+  new_flows_len 0 old_flows_len 1
+qdisc ingress ffff: parent ffff:fff1 ---------------- 
+ Sent 1301085020 bytes 1154859 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc htb 1: root refcnt 2 r2q 10 default 0x10 direct_packets_stat 0 direct_qlen 32
+ Sent 1311654456 bytes 1154827 pkt (dropped 3, overlimits 28085 requeues 89649) 
+ backlog 0b 0p requeues 89649
+qdisc fq_codel 110: parent 1:10 limit 1001p flows 1024 quantum 1514 target 5ms interval 100ms memory_limit 4Mb ecn drop_batch 64 
+ Sent 1311654456 bytes 1154827 pkt (dropped 3, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+  maxpacket 65120 drop_overlimit 0 new_flow_count 1 ecn_mark 0
+  new_flows_len 0 old_flows_len 1
+=== TS:1796170485 LOAD:0.13 0.07 0.01 ===
+qdisc htb 1: root refcnt 2 r2q 10 default 0x12 direct_packets_stat 0 direct_qlen 1000
+ Sent 648142641 bytes 689674 pkt (dropped 0, overlimits 36563 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc fq_codel 120: parent 1:12 limit 1001p flows 1024 quantum 300 target 5ms interval 100ms memory_limit 4Mb ecn drop_batch 64 
+ Sent 648074515 bytes 689373 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+  maxpacket 64580 drop_overlimit 0 new_flow_count 25723 ecn_mark 0
+  new_flows_len 0 old_flows_len 4
+qdisc fq_codel 130: parent 1:13 limit 1001p flows 1024 quantum 300 target 5ms interval 100ms memory_limit 4Mb ecn drop_batch 64 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+  maxpacket 0 drop_overlimit 0 new_flow_count 0 ecn_mark 0
+  new_flows_len 0 old_flows_len 0
+qdisc fq_codel 110: parent 1:11 limit 1001p flows 1024 quantum 300 target 5ms interval 100ms memory_limit 4Mb ecn drop_batch 64 
+ Sent 68126 bytes 301 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+  maxpacket 587 drop_overlimit 0 new_flow_count 161 ecn_mark 0
+  new_flows_len 0 old_flows_len 1
+qdisc ingress ffff: parent ffff:fff1 ---------------- 
+ Sent 1301085349 bytes 1154864 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc htb 1: root refcnt 2 r2q 10 default 0x10 direct_packets_stat 0 direct_qlen 32
+ Sent 1311654965 bytes 1154832 pkt (dropped 3, overlimits 28085 requeues 89649) 
+ backlog 0b 0p requeues 89649
+qdisc fq_codel 110: parent 1:10 limit 1001p flows 1024 quantum 1514 target 5ms interval 100ms memory_limit 4Mb ecn drop_batch 64 
+ Sent 1311654965 bytes 1154832 pkt (dropped 3, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+  maxpacket 65120 drop_overlimit 0 new_flow_count 1 ecn_mark 0
+  new_flows_len 0 old_flows_len 1
+
+===== frametime.csv =====
+size=716115 bytes, lines=2688
+--- head 3 ---
+Application,ProcessID,SwapChainAddress,PresentRuntime,SyncInterval,PresentFlags,AllowsTearing,PresentMode,TimeInDateTime,MsBetweenSimulationStart,MsBetweenPresents,MsBetweenDisplayChange,MsInPresentAPI,MsRenderPresentLatency,MsUntilDisplayed,CPUStartDateTime,MsBetweenAppStart,MsCPUBusy,MsCPUWait,MsGPULatency,MsGPUTime,MsGPUBusy,MsGPUWait,MsAnimationError,AnimationTime,MsFlipDelay,MsAllInputToPhotonLatency,MsClickToPhotonLatency
+dwm.exe,1628,0x0,Other,-1,0,0,Hardware: Legacy Flip,2026-12-2 18:14:09.766631900,NA,42.48670000000000,42.40390000000000,0.00000000000000,2.14640000000000,3.0205,2026-12-2 18:14:09.724145200,42.4867,42.4867,0.0000,2.1928,42.4403,3.1382,39.3021,NA,42.9043,NA,NA,NA
+dwm.exe,1628,0x0,Other,-1,0,0,Hardware: Legacy Flip,2026-12-2 18:14:09.809207100,NA,42.57520000000000,42.42470000000000,0.00000000000000,2.33050000000000,2.8700,2026-12-2 18:14:09.766631900,42.5752,42.5752,0.0000,2.1464,42.7593,3.3650,39.3943,0.0620,85.3910,NA,NA,NA
+--- tail 3 ---
+dwm.exe,1628,0x0,Other,-1,0,0,Hardware: Legacy Flip,2026-12-2 18:14:39.636350100,NA,6.02670000000000,6.05170000000000,0.00000000000000,2.58070000000000,5.0046,2026-12-2 18:14:39.630323400,6.0267,6.0267,0.0000,2.5669,6.0405,3.2682,2.7723,0.0153,29949.0825,NA,NA,NA
+dwm.exe,1628,0x0,Other,-1,0,0,Hardware: Legacy Flip,2026-12-2 18:14:39.642373800,NA,6.02370000000000,6.06710000000000,0.00000000000000,2.16090000000000,5.0480,2026-12-2 18:14:39.636350100,6.0237,6.0237,0.0000,2.5807,5.6039,3.0593,2.5446,-0.0404,29955.1092,NA,NA,NA
+dwm.exe,1628,0x0,Other,-1,0,0,Hardware: Legacy Flip,2026-12-2 18:14:39.648653800,NA,6.28000000000000,6.06210000000000,0.00000000000000,2.02550000000000,4.8301,2026-12-2 18:14:39.642373800,6.2800,6.2800,0.0000,2.1609,6.1446,3.1192,3.0254,-0.0384,29961.1329,NA,NA,NA
+
+===== net.csv =====
+size=10622 bytes, lines=418
+--- head 4 ---
+Time,Target,RttMs,Status
+09:14:09.860,lan,2,OK
+09:14:09.866,cgnat,0,OK
+09:14:09.878,internet,7,OK
+--- tail 4 ---
+09:14:41.488,internet,10,OK
+09:14:41.704,lan,2,OK
+09:14:41.705,cgnat,0,OK
+09:14:41.720,internet,8,OK
+
+===== system.csv =====
+size=756 bytes, lines=12
+--- head 3 ---
+Time,AvailMB,CPUPct,DiskMaxPct,DiskMBs,GpuPowerW,GpuClockMHz,GpuMemClockMHz,GpuTempC,GpuUtilPct,GpuMemUtilPct,GpuMemUsedMB
+09:14:11,9223,11,1,0.195,33.11,1170,5001,46.62,3,1,566
+09:14:14,9215,12.6,2,0.324,25.75,1260,5001,46.62,2,1,566
+--- tail 3 ---
+09:14:35,9217,8.7,20.7,8.524,22.49,870,810,46.38,6,4,566
+09:14:38,9218,8.2,1.5,0.194,32.43,870,810,46.84,49,8,566
+09:14:41,9236,6.4,0.1,0.093,35.86,570,810,46.88,11,4,561
+
+===== inputs.csv =====
+size=43 bytes, lines=2
+--- head 3 ---
+time_s,dir,buttons,raw
+0.009,5,,00500000
+--- tail 3 ---
+time_s,dir,buttons,raw
+0.009,5,,00500000
+

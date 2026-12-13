@@ -1,0 +1,17 @@
+﻿session folder snapshot: 20261202-211051  (generated 2026-12-07 15:54:06)
+
+dpcisr.txt  1432737 bytes  mtime 2026-12-02 21:59:55
+dpcisr-summary.txt  2406 bytes  mtime 2026-12-02 22:02:19
+frametime.csv  52278929 bytes  mtime 2026-12-02 21:59:10
+hardfaults.txt  163974 bytes  mtime 2026-12-02 21:59:59
+inputlog-stop.txt  4 bytes  mtime 2026-12-02 21:59:15
+inputs.csv  410745 bytes  mtime 2026-12-02 21:59:05
+inputs.meta.txt  257 bytes  mtime 2026-12-02 21:59:16
+meta.json  332 bytes  mtime 2026-12-02 21:10:52
+net.csv  837210 bytes  mtime 2026-12-02 21:59:16
+router_meta.txt  3582 bytes  mtime 2026-12-02 21:59:21
+router_ping.log  153456 bytes  mtime 2026-12-02 21:59:21
+router_sqm.log  5203791 bytes  mtime 2026-12-02 21:59:22
+sampler-stop.txt  4 bytes  mtime 2026-12-02 21:59:16
+session.log  987 bytes  mtime 2026-12-02 22:00:00
+system.csv  57782 bytes  mtime 2026-12-02 21:59:14

@@ -1,0 +1,10 @@
+﻿{
+    "session_id":  "20261202-211051",
+    "mode":  "live",
+    "start_local_iso":  "2026-12-02T21:10:51.9895820+09:00",
+    "start_utc_iso":  "2026-12-02T12:10:51.9895820Z",
+    "timezone_id":  "Tokyo Standard Time",
+    "utc_offset_hours":  9,
+    "router_target":  "root@192.168.1.1",
+    "router_enabled":  true
+}

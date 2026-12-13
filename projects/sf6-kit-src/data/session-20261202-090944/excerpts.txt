@@ -1,0 +1,50 @@
+﻿===== router_ping.log =====
+(file not present)
+
+===== router_sqm.log =====
+(file not present)
+
+===== frametime.csv =====
+size=764268 bytes, lines=2836
+--- head 3 ---
+Application,ProcessID,SwapChainAddress,PresentRuntime,SyncInterval,PresentFlags,AllowsTearing,PresentMode,TimeInDateTime,MsBetweenSimulationStart,MsBetweenPresents,MsBetweenDisplayChange,MsInPresentAPI,MsRenderPresentLatency,MsUntilDisplayed,CPUStartDateTime,MsBetweenAppStart,MsCPUBusy,MsCPUWait,MsGPULatency,MsGPUTime,MsGPUBusy,MsGPUWait,MsAnimationError,AnimationTime,MsFlipDelay,MsAllInputToPhotonLatency,MsClickToPhotonLatency
+dwm.exe,1628,0x0,Other,-1,0,0,Hardware: Legacy Flip,2026-12-2 18:09:47.313379200,NA,11.91600000000000,12.14970000000000,0.00000000000000,5.87150000000000,10.9094,2026-12-2 18:09:47.301463200,11.9160,11.9160,0.0000,5.5369,12.2506,7.0892,5.1614,NA,18.9923,NA,NA,NA
+dwm.exe,1628,0x0,Other,-1,0,0,Hardware: Legacy Flip,2026-12-2 18:09:47.325519300,NA,12.14010000000000,12.09720000000000,0.00000000000000,5.82590000000000,10.8665,2026-12-2 18:09:47.313379200,12.1401,12.1401,0.0000,5.8715,12.0945,7.0190,5.0755,-0.1812,30.9083,NA,NA,NA
+--- tail 3 ---
+dwm.exe,1628,0x0,Other,-1,0,0,Hardware: Legacy Flip,2026-12-2 18:10:17.204444800,NA,1.26270000000000,6.05870000000000,0.00000000000000,2.43670000000000,9.6972,2026-12-2 18:10:17.203182100,1.2627,1.2627,0.0000,0.0164,3.6830,3.6736,0.0094,12.3001,29920.7112,NA,NA,NA
+dwm.exe,1628,0x0,Other,-1,0,0,Hardware: Legacy Flip,2026-12-2 18:10:17.223515400,NA,19.07060000000000,12.14310000000000,0.00000000000000,0.01790000000000,2.7697,2026-12-2 18:10:17.204444800,19.0706,19.0706,0.0000,2.4367,16.6518,0.5033,16.1485,-10.8804,29921.9739,NA,NA,NA
+dwm.exe,1628,0x0,Other,-1,0,0,Hardware: Legacy Flip,2026-12-2 18:10:17.224562700,NA,1.04730000000000,6.03390000000000,0.00000000000000,2.76010000000000,7.7563,2026-12-2 18:10:17.223515400,1.0473,1.0473,0.0000,0.0179,3.7895,3.7836,0.0059,13.0367,29941.0445,NA,NA,NA
+
+===== net.csv =====
+size=10544 bytes, lines=415
+--- head 4 ---
+Time,Target,RttMs,Status
+09:09:47.433,lan,2,OK
+09:09:47.438,cgnat,0,OK
+09:09:47.451,internet,7,OK
+--- tail 4 ---
+09:10:19.077,internet,8,OK
+09:10:19.294,lan,2,OK
+09:10:19.295,cgnat,0,OK
+09:10:19.314,internet,10,OK
+
+===== system.csv =====
+size=715 bytes, lines=11
+--- head 3 ---
+Time,AvailMB,CPUPct,DiskMaxPct,DiskMBs,GpuPowerW,GpuClockMHz,GpuMemClockMHz,GpuTempC,GpuUtilPct,GpuMemUtilPct,GpuMemUsedMB
+09:09:49,8710,16.8,2.7,1.253,21.57,330,405,46.25,41,13,566
+09:09:52,8711,15.5,3.1,0.3,21.84,345,405,46.25,46,13,566
+--- tail 3 ---
+09:10:11,8707,14.9,0.5,0.023,21.56,330,405,46.22,39,13,566
+09:10:14,8709,15.6,1.2,0.284,21.90,435,810,46.22,21,6,566
+09:10:17,8729,15.4,1.1,0.218,22.10,435,810,46.22,24,6,563
+
+===== inputs.csv =====
+size=43 bytes, lines=2
+--- head 3 ---
+time_s,dir,buttons,raw
+0.010,5,,00500000
+--- tail 3 ---
+time_s,dir,buttons,raw
+0.010,5,,00500000
+

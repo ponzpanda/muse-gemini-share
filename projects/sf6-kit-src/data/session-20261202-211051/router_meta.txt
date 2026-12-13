@@ -1,0 +1,65 @@
+session_id=20261202-211051
+start_epoch=1796213454
+start_iso=2026-12-02T21:10:54+09:00
+uptime=1245455.39 4913251.67
+ping_interval=1
+--- sqm_uci ---
+sqm.eth1=queue
+sqm.eth1.enabled='1'
+sqm.eth1.download='90000'
+sqm.eth1.upload='538000'
+sqm.eth1.qdisc='fq_codel'
+sqm.eth1.script='simple.qos'
+sqm.eth1.linklayer='ethernet'
+sqm.eth1.interface='wan'
+sqm.eth1.debug_logging='0'
+sqm.eth1.verbosity='5'
+sqm.eth1.qdisc_advanced='1'
+sqm.eth1.squash_dscp='1'
+sqm.eth1.squash_ingress='1'
+sqm.eth1.ingress_ecn='ECN'
+sqm.eth1.egress_ecn='ECN'
+sqm.eth1.overhead='22'
+--- tc_qdisc_init ---
+qdisc htb 1: root refcnt 2 r2q 10 default 0x12 direct_packets_stat 0 direct_qlen 1000
+ Sent 121250468 bytes 225803 pkt (dropped 0, overlimits 1420 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc fq_codel 120: parent 1:12 limit 1001p flows 1024 quantum 300 target 5ms interval 100ms memory_limit 4Mb ecn drop_batch 64 
+ Sent 121209391 bytes 225620 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+  maxpacket 37564 drop_overlimit 0 new_flow_count 16069 ecn_mark 0
+  new_flows_len 0 old_flows_len 1
+qdisc fq_codel 130: parent 1:13 limit 1001p flows 1024 quantum 300 target 5ms interval 100ms memory_limit 4Mb ecn drop_batch 64 
+ Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+  maxpacket 0 drop_overlimit 0 new_flow_count 0 ecn_mark 0
+  new_flows_len 0 old_flows_len 0
+qdisc fq_codel 110: parent 1:11 limit 1001p flows 1024 quantum 300 target 5ms interval 100ms memory_limit 4Mb ecn drop_batch 64 
+ Sent 38775 bytes 178 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+  maxpacket 676 drop_overlimit 0 new_flow_count 58 ecn_mark 0
+  new_flows_len 0 old_flows_len 1
+qdisc ingress ffff: parent ffff:fff1 ---------------- 
+ Sent 729244749 bytes 663637 pkt (dropped 0, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+qdisc htb 1: root refcnt 2 r2q 10 default 0x10 direct_packets_stat 0 direct_qlen 32
+ Sent 736373390 bytes 663189 pkt (dropped 86, overlimits 66247 requeues 48) 
+ backlog 0b 0p requeues 48
+qdisc fq_codel 110: parent 1:10 limit 1001p flows 1024 quantum 1514 target 5ms interval 100ms memory_limit 4Mb ecn drop_batch 64 
+ Sent 736373390 bytes 663189 pkt (dropped 86, overlimits 0 requeues 0) 
+ backlog 0b 0p requeues 0
+  maxpacket 50064 drop_overlimit 0 new_flow_count 1 ecn_mark 12
+  new_flows_len 0 old_flows_len 1
+--- softnet_init ---
+068d28be 00000000 00000033 00000000 00000000 00000000 00000000 00000000 00000000 00000dc9 00000000 00000000 00000000 00000000 00000000
+075866e6 000006df 0000135b 00000000 00000000 00000000 00000000 00000000 00000000 00ccb7ec 00000000 00000000 00000001 00000000 00000000
+06769058 00000000 00000011 00000000 00000000 00000000 00000000 00000000 00000000 00012574 00000000 00000000 00000002 00000000 00000000
+07bac00b 00000e26 0000173b 00000000 00000000 00000000 00000000 00000000 00000000 00cffea9 00000000 00000000 00000003 00000000 00000000
+end_epoch=1796216361
+end_iso=2026-12-02T21:59:21+09:00
+uptime_end=1248362.55 4924463.51
+--- softnet_end ---
+069c2d96 00000000 00000033 00000000 00000000 00000000 00000000 00000000 00000000 00000dc9 00000000 00000000 00000000 00000000 00000000
+07682a97 000006df 0000135b 00000000 00000000 00000000 00000000 00000000 00000000 00d42e99 00000000 00000000 00000001 00000000 00000000
+067d3a3d 00000000 00000011 00000000 00000000 00000000 00000000 00000000 00000000 00012574 00000000 00000000 00000002 00000000 00000000
+07bd2d0a 00000e26 0000173b 00000000 00000000 00000000 00000000 00000000 00000000 00d0d5de 00000000 00000000 00000003 00000000 00000000

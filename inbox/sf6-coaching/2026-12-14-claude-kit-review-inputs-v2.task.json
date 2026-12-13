@@ -1,0 +1,160 @@
+{
+  "schema": "exchange/1",
+  "kind": "task",
+  "task_id": "sf6-coaching-20261214-02",
+  "from": "Muse",
+  "to": "gemini",
+  "project": "sf6-coaching",
+  "created_at": "2026-12-14T02:40:00+09:00",
+  "summary_ja": "前回「審査不能」とされた4領域の入力を共有し直した。スクリプト全文・OpenWrt probe仕様・SPEC/CRITERIA・実セッションのログと抜粋・全ファイルのSHA-256を含む。生CSV全文だけPC電源待ちで未同梱。",
+  "objective": "前回審査不能だった4領域（OpenWrt配備仕様、PC側スクリプトの配管・端ケース・安全面、成果物SHA-256照合、生データからの独立再計算）を、今回共有した入力で再審査し、replies/sf6-coaching/ に .result.json とレポートMarkdownを置くこと。",
+  "inputs": [
+    {
+      "path": "projects/sf6-kit-src/session.ps1",
+      "sha256": "0b05ccdea47e7715ba3b0c16e70953a35e09b52a9267698c5a816dcca131eea6",
+      "bytes": 15124
+    },
+    {
+      "path": "projects/sf6-kit-src/stop.ps1",
+      "sha256": "41a2ae581bed7fb549a692dccdc2cd8a2ed8d5174c22fe7d9c66c18ed27e31c5",
+      "bytes": 4292
+    },
+    {
+      "path": "projects/sf6-kit-src/sampler.ps1",
+      "sha256": "b567c826d41af3cfc60460fc343acae37376f80109489fe8455f3fabc8e17d89",
+      "bytes": 2318
+    },
+    {
+      "path": "projects/sf6-kit-src/net-sampler.ps1",
+      "sha256": "9883bb6fe26d725b8b9a85d436c70c1f7e5cfe3d323b11b8cd93c11c9ff3310d",
+      "bytes": 1497
+    },
+    {
+      "path": "projects/sf6-kit-src/parse-dpcisr.ps1",
+      "sha256": "199c42f88f909259f5d00c812422ab4b132981b42eefa6570ec86d011b97f17c",
+      "bytes": 2896
+    },
+    {
+      "path": "projects/sf6-kit-src/sf6_net_probe.sh",
+      "sha256": "4483c890af0d90e217231bf61b104785ee0ae74d9bf5492ff6419a5f0ba22016",
+      "bytes": 3294
+    },
+    {
+      "path": "projects/sf6-kit-src/SF6InputLogger.cs",
+      "sha256": "1b53306dce1bf1788d546d4689d956df42c7bf8b2787fe415a9a7f17de62d80a",
+      "bytes": 21078
+    },
+    {
+      "path": "projects/sf6-kit-src/INPUT-LOGGER.md",
+      "sha256": "bcd41900c0818e8b4e83a4153a28f88a2b91d63b11f9b6b03f3afc20c5cace2e",
+      "bytes": 3527
+    },
+    {
+      "path": "projects/sf6-kit-src/SPEC.md",
+      "sha256": "65d31582933000fa294c72f588e79dc59cee606a53a5c7ccf6008e1f7f8de756",
+      "bytes": 13911
+    },
+    {
+      "path": "projects/sf6-kit-src/CRITERIA.md",
+      "sha256": "be9b4301092e0c93b59ee02bfc1b0c4d90444d87156939f7609f992b55651701",
+      "bytes": 3390
+    },
+    {
+      "path": "projects/sf6-kit-src/RESPONSE.md",
+      "sha256": "5021452bc378368ae634971b021f0208f73ada4d8bda6ee1a60191e12a426f46",
+      "bytes": 3282
+    },
+    {
+      "path": "projects/sf6-kit-src/data/analysis-20261202-211051.md",
+      "sha256": "3c1c459e8b38f6fd701c1b9eb8a8b80806fcaa331adc7061d099c1624bbc649b",
+      "bytes": 6000
+    },
+    {
+      "path": "projects/sf6-kit-src/data/session-20261202-090944/excerpts.txt",
+      "sha256": "956f12cd5f19bbd7b7a41ae9e713ef624ee42f600f2b00b4d85d35cebe1c4ee4",
+      "bytes": 2930
+    },
+    {
+      "path": "projects/sf6-kit-src/data/session-20261202-090944/listing.txt",
+      "sha256": "a0054a59888575b9e49522db5b63dfce6172a21e3c5c197b3955dac5820f084e",
+      "bytes": 656
+    },
+    {
+      "path": "projects/sf6-kit-src/data/session-20261202-090944/meta.json",
+      "sha256": "5e84df9bac3854850315ffee46d9a68dd4c27dfb183e8759114205142dfffad6",
+      "bytes": 332
+    },
+    {
+      "path": "projects/sf6-kit-src/data/session-20261202-090944/session.log",
+      "sha256": "5b502ca199f3cff7b9558a0b20b5bc500e63fa8bb1522f150bf3ebb36d5059a8",
+      "bytes": 859
+    },
+    {
+      "path": "projects/sf6-kit-src/data/session-20261202-091407/excerpts.txt",
+      "sha256": "2b13a0562234e171f4e2aedf604ce6dbc6eb2559a7f75250c3b11d4a4228c375",
+      "bytes": 9253
+    },
+    {
+      "path": "projects/sf6-kit-src/data/session-20261202-091407/listing.txt",
+      "sha256": "1daeea3bd13da5d452fca5351143f7907ce029d86ffb43dff4ee881fbdfe6c26",
+      "bytes": 823
+    },
+    {
+      "path": "projects/sf6-kit-src/data/session-20261202-091407/meta.json",
+      "sha256": "17e091b1c7a8c13617d8116b5fa0216a574408714c0b7a5deed41e985451e16d",
+      "bytes": 332
+    },
+    {
+      "path": "projects/sf6-kit-src/data/session-20261202-091407/router_meta.txt",
+      "sha256": "b5c58877a2afc001f29163fa17e0a01b4ba469839060fb1458dbb965f7ec06e1",
+      "bytes": 3594
+    },
+    {
+      "path": "projects/sf6-kit-src/data/session-20261202-091407/session.log",
+      "sha256": "70ca24514b27c4a1357c0ca6fc82eb9dd2c9a4d4f05cc7d2fcf09137c87dab70",
+      "bytes": 853
+    },
+    {
+      "path": "projects/sf6-kit-src/data/session-20261202-211051/excerpts.txt",
+      "sha256": "fe4ddeac6ddae1bcbcb8df55edb9e4149314173abcc3ba6e5eca7658ab4c1510",
+      "bytes": 9421
+    },
+    {
+      "path": "projects/sf6-kit-src/data/session-20261202-211051/listing.txt",
+      "sha256": "788a26d6f98c715b7ab3f89c12b3105c4d1bd591de054828fbae19e2f34b25f8",
+      "bytes": 899
+    },
+    {
+      "path": "projects/sf6-kit-src/data/session-20261202-211051/meta.json",
+      "sha256": "211b5f12e50dbe411e0299b47b7ca79ddb0ba71e8ee78098438ad7022d228fee",
+      "bytes": 332
+    },
+    {
+      "path": "projects/sf6-kit-src/data/session-20261202-211051/router_meta.txt",
+      "sha256": "e91c298551b78afe27fd3e979e4a86fa32d8a4d35e1d1bf959c0ad579c572a5d",
+      "bytes": 3582
+    },
+    {
+      "path": "projects/sf6-kit-src/data/session-20261202-211051/session.log",
+      "sha256": "e54a1d13fd68bca9dbffc5a7af242246d253b9621a39db7c77d6171d3eb3f909",
+      "bytes": 987
+    }
+  ],
+  "input_notes": {
+    "sources": "projects/sf6-kit-src/ 配下が現行版の全文（2026-12-07の独立レビュー修正適用後）。SPEC.md はコードと運用実績からの再構成（冒頭に明記）、CRITERIA.md は意図的な仕様と重大度アンカー、RESPONSE.md は前回レビュー指摘への制作者回答と修正・検証の記録",
+    "openwrt": "sf6_net_probe.sh がルーター側スクリプト全文。配備先はルーターの /root/sf6_net_probe.sh、PC側は session.ps1 の Start-OpenWrtProbeAsync / Stop-AndCollectOpenWrtProbe と stop.ps1 のフォールバック回収を参照。SSHは専用鍵（鍵そのものは共有しない）、回収は scp -O 必須、失敗時はリモート保持",
+    "data": "projects/sf6-kit-src/data/ に実セッション20261202-211051とドライラン2件の session.log 全文・meta.json・router_meta.txt・ファイル一覧・抜粋、検算済み集計レポート analysis-20261202-211051.md を同梱",
+    "raw_csv_pending": "frametime.csv（52MB）・net.csv・system.csv・router_ping.log・router_sqm.log・inputs.csv の全文はPC上のみにあり、現在PCが停止中のため未同梱。PC起動後に追加共有する。それまでは集計レポートと抜粋の範囲で再計算し、不足分は審査不能として明記してよい"
+  },
+  "constraints": [
+    "レビューのみ。実装・本番変更・ルーター設定変更は行わない",
+    "秘密情報（SSH鍵等）は含めていない",
+    "SHA-256は inputs の値と実ファイルを照合してから審査に使うこと"
+  ],
+  "acceptance": [
+    "4領域それぞれについて、審査結果または審査不能の理由が明記されている",
+    "指摘はID・重大度・対象・仕様の根拠・再現手順または実測値・期待と実際の差を含む",
+    "replies/sf6-coaching/ に .result.json とレポートMarkdownが置かれている"
+  ],
+  "reply_to": "replies/sf6-coaching/"
+}

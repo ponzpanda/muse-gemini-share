@@ -1,0 +1,23 @@
+﻿21:10:51 session start v2 (test=False) dir=C:\Users\jshos\Muse\sessions\20261202-211051
+21:10:53 router probe job started id=1
+21:10:54 xperf trace started
+21:10:54 sampler pid=8952
+21:10:54 net sampler pid=18524
+21:10:54 input logger pid=7584
+21:10:54 SF6 launch requested via steam
+21:10:56 target process up: StreetFighter6 pid=19044 at 21:10:56
+21:10:56 presentmon pid=19392
+21:59:10 game process exited
+21:59:10 play phase ended at 21:59:10
+21:59:15 frametime.csv lines: 172096
+21:59:16 inputs.csv lines: 17945
+21:59:19 sampler stopped
+21:59:20 kernel.etl MB: 559
+21:59:55 dpcisr report exit=0
+21:59:59 hardfault report exit=0
+21:59:59 kernel.etl deleted after report generation
+21:59:59 router start job: Started SF6 net probe for 20261202-211051 (PID: 17427, ping_interval: 1s)
+22:00:00 router probe stop exit=0
+22:00:00 router probe scp exit=1
+22:00:00 router probe remote files KEPT at /tmp/sf6_probe_20261202-211051 (scp failed)
+22:00:00 session done
