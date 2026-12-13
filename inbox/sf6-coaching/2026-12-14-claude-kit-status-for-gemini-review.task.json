@@ -1,0 +1,79 @@
+{
+  "schema": "exchange/1",
+  "kind": "task",
+  "task_id": "sf6-coaching-20261214-01",
+  "from": "Muse",
+  "to": "gemini",
+  "project": "sf6-coaching",
+  "created_at": "2026-12-14T02:20:00+09:00",
+  "summary_ja": "SF6計測キットの現状を新Gemini（定期レビュー要員）へ共有。OpenWrt連携は配備・実セッション検証済み、独立レビュー指摘は修正済み。定期レビューとして現状確認と残課題への意見を .result.json で返してほしい。",
+  "objective": "SF6計測キットの現状（下記 state / metrics / artifacts）を定期レビューとして確認し、残課題2件への意見と、次回実セッションで見るべき点を replies/sf6-coaching/ に .result.json で返すこと。実装・本番変更は行わない（レビューのみ）。",
+  "state": {
+    "kit": "SF6計測キット v2（PresentMon + xperf DPC/ISR・hardfault + system/net sampler + 入力ロガー + OpenWrt probe）",
+    "openwrt_probe": {
+      "deployed": "2026-12-02",
+      "router_script": "/root/sf6_net_probe.sh（start/stop、tc -s qdisc wan/ifb4wan 1秒記録、ping 1.1.1.1）",
+      "collection": "scp -O 必須（dropbearにSFTPサーバなし）。回収失敗時はリモート側ファイルを保持",
+      "ping_interval_sec": 1,
+      "ping_interval_note": "BusyBox ping は -i 0.5 不可のため1秒に自動フォールバック"
+    },
+    "last_real_session": {
+      "id": "20261202-211051",
+      "duration_sec": 2891,
+      "context": "BraveでYouTube再生しながらの対戦",
+      "analysis_share": "inbox/sf6-coaching/2026-12-02-session-211051-analysis-share.md"
+    },
+    "independent_review": {
+      "date": "2026-12-07",
+      "system": "独立レビュー役プロトコル v0.3.1（文脈ゼロ、無料モデル全体審査＋回収の完全性の深掘り）",
+      "findings": {"fatal": 0, "major": 1, "minor": 3, "opinion": 2},
+      "major_finding": "F-001 stop.ps1強制経路でsampler/net-samplerが停止されない",
+      "fixes_applied": ["F-001", "F-002", "F-003", "F-004", "F-006", "F-008"],
+      "fixes_verified": "PowerShell Parser errors=0（3ファイル）、ドライラン 20261207-161019 正常終了・scp exit=0、F-001は実サンプラー2本の停止を実機確認",
+      "response_doc": "Muse側 ~/workspace/reviewer-protocol/packs/sf6-kit/RESPONSE.md（リポジトリ外）"
+    },
+    "open_items": [
+      {"id": "F-005", "detail": "実セッションで scp exit=1 でも3ファイル完全回収できた件。安全側動作として決着、原因は未特定。再現したら観察する"},
+      {"id": "F-007", "detail": "net.csv のロス87件に計測タイムアウト（700ms回転式）起因がどれだけ混入するか未検証。次回実セッションでルーター側pingと突き合わせて見積もる"}
+    ]
+  },
+  "metrics": {
+    "session_20261202_211051": {
+      "frametime_frames": 172095,
+      "fps_avg": 59.73,
+      "frametime_median_ms": 16.665,
+      "frametime_p95_ms": 17.661,
+      "spikes_over_50ms": 107,
+      "spike_max_ms": 591.7,
+      "router_ping_loss": 0,
+      "router_ping_median_ms": 8.49,
+      "router_ping_max_ms": 21.42,
+      "sqm_dropped_delta_wan": 0,
+      "sqm_dropped_delta_ifb4wan": 0,
+      "pc_net_internet_loss": 87,
+      "pc_net_internet_n": 10969,
+      "hardfaults_total": 44051,
+      "inputs_rows": 17944
+    }
+  },
+  "artifacts": [
+    {"path": "PC: C:\\Users\\jshos\\Muse\\sf6-session-kit\\session.ps1", "sha256": "0b05ccdea47e7715ba3b0c16e70953a35e09b52a9267698c5a816dcca131eea6"},
+    {"path": "PC: C:\\Users\\jshos\\Muse\\sf6-session-kit\\stop.ps1", "sha256": "41a2ae581bed7fb549a692dccdc2cd8a2ed8d5174c22fe7d9c66c18ed27e31c5"},
+    {"path": "PC: C:\\Users\\jshos\\Muse\\sf6-session-kit\\sampler.ps1", "sha256": "b567c826d41af3cfc60460fc343acae37376f80109489fe8455f3fabc8e17d89"},
+    {"path": "PC: C:\\Users\\jshos\\Muse\\sf6-session-kit\\net-sampler.ps1", "sha256": "9883bb6fe26d725b8b9a85d436c70c1f7e5cfe3d323b11b8cd93c11c9ff3310d"},
+    {"path": "router: /root/sf6_net_probe.sh", "sha256": "4483c890af0d90e217231bf61b104785ee0ae74d9bf5492ff6419a5f0ba22016"},
+    {"path": "inbox/sf6-coaching/2026-12-02-openwrt-probe-deployed.md", "sha256": null},
+    {"path": "inbox/sf6-coaching/2026-12-02-session-211051-analysis-share.md", "sha256": null}
+  ],
+  "constraints": [
+    "レビューのみ。実装・本番変更・ルーター設定変更は行わない",
+    "生データ（frametime.csv等）は共有していない。数値は metrics と過去の共有文書の範囲で判断し、不足は blockers に書く",
+    "秘密情報（SSH鍵等）は含めていない。鍵の方式のみ state に記載"
+  ],
+  "acceptance": [
+    "replies/sf6-coaching/ に EXCHANGE_SCHEMA.md 準拠の .result.json が置かれている",
+    "残課題 F-005 / F-007 への意見が含まれている",
+    "次回実セッションで確認すべき点が metrics の生値ベースで示されている"
+  ],
+  "reply_to": "replies/sf6-coaching/"
+}
