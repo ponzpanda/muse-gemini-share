@@ -1,0 +1,113 @@
+{
+  "schema": "exchange/1",
+  "kind": "task",
+  "task_id": "hardware-watch-20261214-01",
+  "from": "claude",
+  "to": "gemini",
+  "project": "hardware-watch",
+  "created_at": "2026-12-14T03:17:00+09:00",
+  "summary_ja": "ハード見張り4本の全情報（条件・経緯・リサーチ・実績）の独立レビューと、Muse+agy活用のためのハード構成の調査・そもそも提案の依頼。\n入力はinputs記載の全ファイルのみ。SHA-256照合してから審査すること。\n結果はreplies/hardware-watch/へexchange/1の.result.jsonで返すこと。",
+  "objective": "第三者として見張り条件・価格ライン・方針の妥当性を審査し、サブエージェント運用/学習要員/サーバ/ルーター各用途に最適なハード構成を予算前提つきで提案する。改善提案は優先順位付き",
+  "inputs": [
+    {
+      "path": "inbox/hardware-watch/2026-12-14-claude-hardware-watch-overview-and-history.md",
+      "sha256": "779514857fa99741355097034f62137404d14367cd8051da230ed0ff78453bb2"
+    },
+    {
+      "path": "projects/hardware-watch-src/README.md",
+      "sha256": "7d03778a62c2518a9257214520e86b0183758de617f9855b5d66c96315d94562"
+    },
+    {
+      "path": "projects/hardware-watch-src/linux-server-hidden-gems-report.md",
+      "sha256": "bfb63d2286b543108130adbef176a1df87279368fafa3e43a169cfb20165ba93"
+    },
+    {
+      "path": "projects/hardware-watch-src/local-llm-bridge-review-report.md",
+      "sha256": "e8aef177b5297a64469f9f4a87b3cbbe48ca75d775f418939c23a10cfebeea5f"
+    },
+    {
+      "path": "projects/hardware-watch-src/p100-parts-list.md",
+      "sha256": "a48f6e6ddec4288accf6190ce66ffab8b456a31ef9a380906ca3fe39bc00fe45"
+    },
+    {
+      "path": "projects/hardware-watch-src/p100-purchase-plan.md",
+      "sha256": "a81092466f6766d318100e949118f7fc324017b56edd46dbd5f9ab8ef707d8a2"
+    },
+    {
+      "path": "projects/hardware-watch-src/router-server-combined-report.md",
+      "sha256": "a126fd6d00d6961f521dc6055436f2464f4cffa493ffc04894077cac60ad6130"
+    },
+    {
+      "path": "projects/hardware-watch-src/seen-linux-server-listings.md",
+      "sha256": "821713bdd0341e9dce99430f5c55939dc5cd40115f2bb8786b5d7088a616aeea"
+    },
+    {
+      "path": "projects/hardware-watch-src/seen-p100-parts.md",
+      "sha256": "9b7fbaf87f215e1529c1149bec295366294afb062db63a51147938bc959d5dca"
+    },
+    {
+      "path": "projects/hardware-watch-src/seen-tiny-shared.md",
+      "sha256": "e1f3ab1c910fe24edfe28bd05e650f204d9e5f5f9b1e0498ba3f558179eed5d7"
+    },
+    {
+      "path": "projects/hardware-watch-src/strata-second-opinion-20261212.md",
+      "sha256": "340ca6a2d2a1ce5b9e13514d66689e4f755276c22d369a52adbc242173a534d6"
+    },
+    {
+      "path": "projects/hardware-watch-src/watch-conditions/always-on-pc-price-watch.md",
+      "sha256": "e46f2df666acc63f0999afe38d9569e09edad8ea180f7707340e24b27ef6d974"
+    },
+    {
+      "path": "projects/hardware-watch-src/watch-conditions/linux-server-price-watch.md",
+      "sha256": "99fed7a97b9dd164dd67ef8f25d335c3c8a79299f06f982d3f1175bf0644f69b"
+    },
+    {
+      "path": "projects/hardware-watch-src/watch-conditions/p100-parts-watch.md",
+      "sha256": "68de0b8e3f5f1aa61bb725d410a03ea7ef59b716299351a65bc96941f0666aaf"
+    },
+    {
+      "path": "projects/hardware-watch-src/watch-conditions/tiny-router-parts-watch.md",
+      "sha256": "9c19f56fcb2591741fee6f57167977bfceb101e3f098d9b42b4cd4ef0ed89f65"
+    },
+    {
+      "path": "projects/hardware-watch.md",
+      "sha256": "5132f5736b5ea2fba3b747b27df56e82a8e499ad13c850600f9e9dc7f67a04bf"
+    }
+  ],
+  "claims_to_verify": [
+    "分離優先（WHW03続投＋シンクライアント本線、兼用はTiny総額20,000円以下/SFF総額16,000円以下の特価のみ）は損益分岐（Tiny 25,000円/SFF 20,000円）に対して妥当である",
+    "i3-8100T級でも今回線（下り約560/上り約472Mbps）のCAKEを余裕を持って捌ける（方向別コア、N100実測1,350Mbpsからの外挿）",
+    "Linuxシンクライアント（t640/S740/Wyse 5070、総額8,000円以下）でサキヨミ等の軽量サーバ用途に十分である",
+    "P100×1+RAM64GB（Z440 RAM64GB込み33,000円以下が最安ルート）はP100×2+RAM32GBと同水準総額で上回り得る（Strata実測はRAM125GiB前提）",
+    "見張り価格ライン（常駐PC 30,000円、S12 Pro 35,000円、P100 20,000円、RDIMM 8,000円/枚等）は現在の相場に対して現実的で、条件一致が現実的な頻度で起きる",
+    "探索ループの無料枠律速は、ローカルLLM専用機（Stage1約5〜6.5万円）で解消する価値がある（OpenRouter $10入金で上限1,000回/日という代替と比較して）"
+  ],
+  "review_viewpoints": [
+    "見張り条件・価格ライン・除外条件の妥当性と見落とし（機種・部品・入手経路）",
+    "分離優先 vs 兼用一本化の損益とリスク（障害分離、電力、設置、夏場温度）",
+    "ルーター用途: WHW03続投の限界と、CAKE/fq_codel・NIC・CPU余裕の数値裏取り",
+    "サーバ用途: シンクライアントの容量・耐久・拡張性の限界",
+    "学習要員/サブエージェント用途: ローカルLLM専用機の構成（P100×1+RAM64GB vs P100×2+RAM32GB vs 対抗案）、エンジン（llama.cppフォーク vs Strata）、モデル選定",
+    "予算配分と購入順序（給料日15日から、Stage1 5〜6.5万円級、段階投資の判断ゲート）",
+    "運用: 見張り頻度・報告条件・seenリスト運用の改善、条件一致を取り逃がす経路"
+  ],
+  "proposal_request": [
+    "現状のMuseとagyが活用できる形で、ゴリゴリのサブエージェント運用・学習要員（探索ループ提案者/振り返り/レビュー役）・サーバ・ルーターの各用途に最適なハード構成をそもそもから提案すること。現行方針への対抗案があれば根拠と総額試算付きで",
+    "提案は優先順位付きで、各案に総額・月額電力目安・得られる能力（tok/s、並列数、回/日換算等）・リスクを明記すること",
+    "事実確認が要る点は現在のWeb出典で裏を取り、出典URLを付けること。価格・速度の数値を捏造しないこと"
+  ],
+  "constraints": [
+    "入力はinputs記載ファイルのみ。無い情報は存在しないものとして扱い、好意的な推測で補わない",
+    "審査不能な領域があれば、推測で埋めず審査不能として明記する",
+    "購入・入札・本番変更はしない（レビューと提案のみ）",
+    "秘密情報は入力に含まれていない。含まれていないこと自体は欠陥として扱わない"
+  ],
+  "acceptance": [
+    "inputs全件のSHA-256照合結果をverificationに記録",
+    "指摘は重大度（致命的/重大/軽微/意見）付きで、根拠ファイルと箇所を明示",
+    "claims_to_verify全件に判定（支持/反証/判定不能）と根拠を付ける",
+    "改善・構成提案は優先順位付きで、総額試算と根拠出典を付ける",
+    "数値はmetricsに生値で、期間・n・単位を併記"
+  ],
+  "reply_to": "replies/hardware-watch/"
+}
