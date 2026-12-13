@@ -1,0 +1,32 @@
+# MOONDROP Pudding - Bass+ Vocal variant v6 (2026-11-29, candidate)
+# Preamp -9.0 dB: candidate for Windows volume 100% operation,
+# pending the user's ear check against their 50% comfort point.
+#
+# Measured facts behind this (2026-11-29, WASAPI capture of
+# Hi-Fi Cable Output with a -20 dBFS 1 kHz tone):
+# - The Windows endpoint volume barely changes the cable signal:
+#   50% moved it only -0.53 dB (the -10.51 dB endpoint readout is
+#   nominal only for this virtual device).
+# - The slider's real loudness effect goes through BlueCaster's
+#   volume sync: Windows % is mapped linearly to AVRCP absolute
+#   volume 0-127 (50% -> 64) and applied inside the earbuds
+#   (bluecaster_core::volume_sync in core.log).
+# - So the balance target is: preamp + earbud gain at 100% (127)
+#   should equal preamp -2.25 + earbud gain at 50% (64).
+#   The earbud gain difference 64->127 is estimated at 6-10 dB
+#   from the user's comfort points, hence -9.0 as the start value,
+#   to be trimmed by ear in 1-2 dB steps.
+# - Equalizer APO config changes apply from the next playback
+#   stream (rapid successive tests showed a one-stream lag).
+# Curve peak stays +8.5 dB at 46 Hz; worst-case encoder input
+# peak at this preamp is about -0.5 dBFS before the earbud stage.
+# History: config.txt.settled-20261127 (preamp -4.5, bass +4.5),
+# config.txt.bass50-20261129, config.txt.preamp0-20261129,
+# config.txt.preamp-2.25-20261129, config.txt.preamp-12.5-20261129.
+Preamp: -9.0 dB
+Filter 1: ON LSC Fc 80 Hz Gain +4.75 dB Q 0.71
+Filter 2: ON PK Fc 200 Hz Gain -4.5 dB Q 0.80
+Filter 3: ON PK Fc 4500 Hz Gain -2.5 dB Q 1.50
+Filter 4: ON PK Fc 8200 Hz Gain -5.0 dB Q 3.00
+Filter 5: ON PK Fc 2500 Hz Gain +3.0 dB Q 2.00
+Filter 6: ON PK Fc 50 Hz Gain +4.75 dB Q 0.90
