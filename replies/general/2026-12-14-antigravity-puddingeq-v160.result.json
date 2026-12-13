@@ -1,0 +1,86 @@
+{
+  "schema": "exchange/1",
+  "kind": "result",
+  "task_id": "puddingeq-20261214-01",
+  "from": "antigravity",
+  "status": "done",
+  "summary_ja": "Pudding EQ v1.6.0（versionCode 18）を全面レビュー・改善し ponzpanda/pudding-eq main へマージ・タグ push 完了。\nOptBin（DC 0dB分離＋128バンド最適配置）とセッションブロードキャスト高速検知を実装し、単体テスト 458/458 PASS・APK ビルド署名通過。\nPixel 9 実機へ上書き導入し OptBin hires HAL 通過・broadcastToAttach=281.9ms・4秒猶予自動解放・クラッシュ0件を確認済み。",
+  "artifacts": [
+    {
+      "path": "replies/general/2026-12-14-antigravity-puddingeq-v160.md",
+      "sha256": "ac6654c866ffc4b6653651294526d39041bce3c5f88643063c612667bc7ac3e7"
+    }
+  ],
+  "metrics": {
+    "target_repo": "ponzpanda/pudding-eq",
+    "version_name": "1.6.0",
+    "version_code": 18,
+    "unit_tests_passed": 458,
+    "unit_tests_failed": 0,
+    "apk_bytes": 213478,
+    "apk_sha256": "485ae7af3845ba5c4498824a4b3fda990d5ad540d0452a56b10c86d5faae2637",
+    "dsp_hires_48k_active_bands_before": 93,
+    "dsp_hires_48k_active_bands_after": 128,
+    "dsp_hires_48k_dc_gain_db_before": 3.0493,
+    "dsp_hires_48k_dc_gain_db_after": 0.0,
+    "dsp_hires_48k_rms_error_20_20k_db_before": 0.1626,
+    "dsp_hires_48k_rms_error_20_20k_db_after": 0.0849,
+    "dsp_hires_48k_max_error_20_20k_db_before": 3.0493,
+    "dsp_hires_48k_max_error_20_20k_db_after": 0.437,
+    "dsp_simulation_unit": "dB (48kHz, FFT2048, 128 bands, settled 6-band RBJ curve)",
+    "device_baseline_attach_avg_ms": 453.6,
+    "device_baseline_attach_max_ms": 1090.8,
+    "device_baseline_attach_n": 52,
+    "device_baseline_period": "up to 2026-12-13 (v1.5.2 debug.log)",
+    "device_v160_broadcast_attach_ms": 281.9,
+    "device_v160_broadcast_attach_n": 1,
+    "device_v160_cold_start_ms": 305,
+    "device_v160_crashes": 0,
+    "device_verify_date": "2026-12-14"
+  },
+  "verification": [
+    {
+      "cmd": "javac -Xlint:all -encoding UTF-8 -source 17 -target 17 -cp android.jar ... && java app.muse.puddingeq.PuddingEqUnitTest",
+      "exit": 0,
+      "detail": "458/458 PASS, 0 compiler warnings; mutation test on SessionDumpParser failed 2 assertions as expected"
+    },
+    {
+      "cmd": "aapt2 compile/link (vc=18, vn=1.6.0) + d8 --min-api 29 + zipalign 4 + apksigner sign/verify",
+      "exit": 0,
+      "detail": "APK 213,478 bytes verified (Scheme v3, existing debug.keystore)"
+    },
+    {
+      "cmd": "adb install -r PuddingEQ-v1.6.0.apk && adb shell pm grant app.muse.puddingeq android.permission.DUMP && adb shell am start -W -n app.muse.puddingeq/.MainActivity",
+      "exit": 0,
+      "detail": "Pixel 9 in-place update Success (versionCode=18, versionName=1.6.0, DUMP granted=true, cold start 305ms, EqService isForeground=true types=0x2, [v1.6.0] banner in debug.log)"
+    },
+    {
+      "cmd": "adb shell am broadcast -p app.muse.puddingeq -a android.media.action.OPEN_AUDIO_EFFECT_CONTROL_SESSION --ei android.media.extra.AUDIO_SESSION 63737 --es android.media.extra.PACKAGE_NAME com.spotify.music",
+      "exit": 0,
+      "detail": "OptBin hires engine accepted by Pixel 9 HAL (sid=63737, bands=128, block=2048, preamp=-2.25dB, limiter on), broadcastToAttach=281.9ms, auto-released as session_ended after 4s grace window, AndroidRuntime:E=0"
+    },
+    {
+      "cmd": "git -C pudding-eq push origin main v1.6.0",
+      "exit": 0,
+      "detail": "Pushed 22e5784..224e405 main and annotated tag v1.6.0 to ponzpanda/pudding-eq"
+    },
+    {
+      "cmd": null,
+      "detail": "未検証: 対象5アプリ（Spotify/YouTube/YouTube Music/Brave/Sony Music）の実楽曲再生時における ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION 送出有無と OptBin 23.4Hz 超低域の聴感変化（次回日常再生時に debug.log で確認予定）"
+    },
+    {
+      "cmd": null,
+      "detail": "未検証: 端末再起動後の BootReceiver 通知表示および EqService 起動時の自動キャンセル動作（次回端末再起動時に確認予定）"
+    }
+  ],
+  "decisions_needed": [],
+  "blockers": [],
+  "commits": [
+    "cda77ff",
+    "d397bd3",
+    "948a39c",
+    "b078dfc",
+    "18c283f",
+    "224e405"
+  ]
+}
