@@ -209,7 +209,7 @@ public class SettingsActivity extends Activity {
                 exportBtn.setText("記録されたログがまだありません");
                 return;
             }
-            String csv = "jst_time,direction,anchor_price,exit_price,result\n" + body + "\n";
+            String csv = "jst_time,direction,anchor_price,exit_price,result,tier\n" + body + "\n";
             Intent send = new Intent(Intent.ACTION_SEND);
             send.setType("text/plain");
             send.putExtra(Intent.EXTRA_SUBJECT, "Sakiyomi BTC 実戦ログ CSV");

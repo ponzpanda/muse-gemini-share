@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.app.PictureInPictureParams;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.graphics.Typeface;
@@ -49,7 +51,9 @@ import java.util.TimeZone;
 public class MainActivity extends Activity implements BinanceClient.Listener {
     private static final String WORKER_BASE = "https://sakiyomi-btc-alert.ponzpandapple.workers.dev";
     private static final int REQ_SETTINGS = 101;
+    private static final String FALLBACK_VERSION_NAME = "4.18.1";
 
+    private String appVersionName = FALLBACK_VERSION_NAME;
     private SharedPreferences prefs;
     private BinanceClient client;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
@@ -192,6 +196,7 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
     protected void onCreate(Bundle savedInstanceState) {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(savedInstanceState);
+        appVersionName = resolveAppVersionName();
         prefs = getSharedPreferences(SettingsActivity.PREFS, MODE_PRIVATE);
         lastLatchSettledMs = prefs.getLong("last_latch_settled_ms", 0L);
         lastShadowMs = prefs.getLong("last_shadow_ms", 0L);
@@ -275,7 +280,7 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
         navRow.addView(settingsBtn);
 
         TextView titleTv = new TextView(this);
-        titleTv.setText("サキヨミ BTC v4.17.1");
+        titleTv.setText("サキヨミ BTC v" + appVersionName);
         titleTv.setTextSize(14);
         titleTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         titleTv.setTextColor(0xFFCBD5E1);
@@ -647,8 +652,26 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
         }
     }
 
+    private String resolveAppVersionName() {
+        try {
+            PackageInfo pi;
+            if (Build.VERSION.SDK_INT >= 33) {
+                pi = getPackageManager().getPackageInfo(
+                        getPackageName(), PackageManager.PackageInfoFlags.of(0));
+            } else {
+                pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            }
+            if (pi != null && pi.versionName != null && !pi.versionName.isEmpty()) {
+                return pi.versionName;
+            }
+        } catch (Exception ignored) {
+        }
+        return FALLBACK_VERSION_NAME;
+    }
+
     private void postIngestLog(String kind, String reason, String dir, double prob1m, double prob5m,
                                double price, double exitPrice, boolean won) {
+        final String ver = appVersionName;
         new Thread(() -> {
             HttpURLConnection conn = null;
             try {
@@ -660,8 +683,8 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
                 conn.setConnectTimeout(4000);
                 conn.setReadTimeout(4000);
                 String payload = String.format(Locale.US,
-                        "{\"kind\":\"%s\",\"reason\":\"%s\",\"dir\":\"%s\",\"prob1m\":%.1f,\"prob5m\":%.1f,\"price\":%.2f,\"exitPrice\":%.2f,\"won\":%s,\"source\":\"android_v4.17.1\"}",
-                        kind, reason, dir, prob1m, prob5m, price, exitPrice, won ? "true" : "false");
+                        "{\"kind\":\"%s\",\"reason\":\"%s\",\"dir\":\"%s\",\"prob1m\":%.1f,\"prob5m\":%.1f,\"price\":%.2f,\"exitPrice\":%.2f,\"won\":%s,\"source\":\"android_v%s\"}",
+                        kind, reason, dir, prob1m, prob5m, price, exitPrice, won ? "true" : "false", ver);
                 conn.getOutputStream().write(payload.getBytes("UTF-8"));
                 conn.getResponseCode();
             } catch (Exception ignored) {
@@ -779,7 +802,7 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
             SimpleDateFormat jstFmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
             jstFmt.setTimeZone(TimeZone.getTimeZone("Asia/Tokyo"));
             String csvRow = String.format(Locale.US, "%s,%s,%.2f,%.2f,%s,%s",
-                    jstFmt.format(new Date(now)), latchDir, latchAnchorPrice, p1.price, won ? "WIN" : "LOSS",
+                    jstFmt.format(new Date(now)), latchDir, latchAnchorPrice, livePrice, won ? "WIN" : "LOSS",
                     latchIsBaseline ? "BASE" : "GOLD");
             String existingCsv = prefs.getString(SettingsActivity.KEY_HISTORY_CSV, "");
             String minKey = jstFmt.format(new Date(now)).substring(0, 16);
