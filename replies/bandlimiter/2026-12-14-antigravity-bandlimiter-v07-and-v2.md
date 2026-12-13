@@ -1,5 +1,9 @@
 # BandLimiter v0.7（公式 YouTube 追加＋抜本改善）＆ v2 Direct Go/JNI エンジン設計・実装報告（2026-12-14 Antigravity）
 
+> **ユーザー決定（2026-12-14・採用確定）**
+> - **判断①（v0.7 ビルド＆実機検証）→ A（推奨案）採用**：v0.7 パッチ（RFC 1929 認証 ON のまま）を Muse 側で既存 `.so`＋`debug.keystore` ビルドし、Pixel 9 実機で公式 YouTube 500 kbps・RFC 1929 認証・省電力動作を検証する（万一 RFC 1929 非互換時は `LimiterVpnService.ENABLE_SOCKS_AUTH = false` で 1 行切替）。
+> - **判断②（v2 Direct Go/JNI エンジン）→ A（推奨案）採用**：v0.7 の実機安定稼働を確認後、Muse Linux VM（Go 1.26.3 + NDK r27d）で v2 パッチの `go test -v -race`・`.so` ビルド・`ConnectivityManager.getConnectionOwnerUid()` 実機検証を実施する。
+
 ## 1. 前提・不変制約の確認
 
 - **対象環境**: Pixel 9（Android 16/17、arm64、非 root、OCN モバイル ONE 主体）。
