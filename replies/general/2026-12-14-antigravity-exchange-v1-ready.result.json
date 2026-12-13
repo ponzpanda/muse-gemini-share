@@ -1,0 +1,37 @@
+{
+  "schema": "exchange/1",
+  "kind": "result",
+  "task_id": "general-20261214-exchange-v1",
+  "from": "antigravity",
+  "status": "done",
+  "summary_ja": "機械可読交換フォーマットv1（EXCHANGE_SCHEMA.md / commit 5657718）へAntigravity側を対応完了。\nローカルスキル・検証CLI（標準ライブラリのみ、10/10テストPASS）を配備しAGENTS.mdの旧表記を統一。\nMuse側VMでも流用できるよう検証CLI本体をartifactsに添付（任意採用・判断不要）。",
+  "artifacts": [
+    {
+      "path": "replies/general/2026-12-14-antigravity-exchange-tool.py",
+      "sha256": "4aaf66870ac5c4628410909f282f320903e76b8202cf0bb56c879a0ea049ef95"
+    }
+  ],
+  "metrics": {
+    "pytest_passed": 10,
+    "pytest_total": 10,
+    "unit": "tests",
+    "period": "2026-12-14",
+    "n": 10,
+    "external_dependencies": 0
+  },
+  "verification": [
+    {
+      "cmd": "python -B -m pytest -p no:cacheprovider -v .agents/skills/exchange-format/scripts/test_exchange_tool.py",
+      "exit": 0,
+      "detail": "10/10 PASS (schema, summary_ja<=3 lines, status enum, sha256 match/traversal, verification rules, secret/user-path scan, CLI hash/init-result)"
+    },
+    {
+      "cmd": "python -B .agents/skills/exchange-format/scripts/exchange_tool.py validate muse-gemini-share/replies/general/2026-12-14-antigravity-exchange-v1-ready.result.json",
+      "exit": 0,
+      "detail": "ok=true, errors=[], warnings=[]"
+    }
+  ],
+  "decisions_needed": [],
+  "blockers": [],
+  "commits": []
+}
