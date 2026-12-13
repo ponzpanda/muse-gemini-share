@@ -51,7 +51,7 @@ import java.util.TimeZone;
 public class MainActivity extends Activity implements BinanceClient.Listener {
     private static final String WORKER_BASE = "https://sakiyomi-btc-alert.ponzpandapple.workers.dev";
     private static final int REQ_SETTINGS = 101;
-    private static final String FALLBACK_VERSION_NAME = "4.18.1";
+    private static final String FALLBACK_VERSION_NAME = "4.18.2";
 
     private String appVersionName = FALLBACK_VERSION_NAME;
     private SharedPreferences prefs;
@@ -197,6 +197,7 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(savedInstanceState);
         appVersionName = resolveAppVersionName();
+        hmsFmt.setTimeZone(TimeZone.getTimeZone("Asia/Tokyo"));
         prefs = getSharedPreferences(SettingsActivity.PREFS, MODE_PRIVATE);
         lastLatchSettledMs = prefs.getLong("last_latch_settled_ms", 0L);
         lastShadowMs = prefs.getLong("last_shadow_ms", 0L);
@@ -624,6 +625,15 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
         }
     }
 
+    @Override
+    protected void onDestroy() {
+        stopStreamingAndHeartbeat();
+        if (slotEffectView != null) {
+            slotEffectView.skip();
+        }
+        super.onDestroy();
+    }
+
     private void startStreamingAndHeartbeat() {
         if (!isStreamingActive) {
             isStreamingActive = true;
@@ -669,9 +679,17 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
         return FALLBACK_VERSION_NAME;
     }
 
+    private static String escapeJsonStr(String s) {
+        if (s == null) return "";
+        return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ").replace("\r", " ");
+    }
+
     private void postIngestLog(String kind, String reason, String dir, double prob1m, double prob5m,
                                double price, double exitPrice, boolean won) {
-        final String ver = appVersionName;
+        final String ver = escapeJsonStr(appVersionName);
+        final String safeKind = escapeJsonStr(kind);
+        final String safeReason = escapeJsonStr(reason);
+        final String safeDir = escapeJsonStr(dir);
         new Thread(() -> {
             HttpURLConnection conn = null;
             try {
@@ -684,8 +702,10 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
                 conn.setReadTimeout(4000);
                 String payload = String.format(Locale.US,
                         "{\"kind\":\"%s\",\"reason\":\"%s\",\"dir\":\"%s\",\"prob1m\":%.1f,\"prob5m\":%.1f,\"price\":%.2f,\"exitPrice\":%.2f,\"won\":%s,\"source\":\"android_v%s\"}",
-                        kind, reason, dir, prob1m, prob5m, price, exitPrice, won ? "true" : "false", ver);
-                conn.getOutputStream().write(payload.getBytes("UTF-8"));
+                        safeKind, safeReason, safeDir, prob1m, prob5m, price, exitPrice, won ? "true" : "false", ver);
+                try (java.io.OutputStream os = conn.getOutputStream()) {
+                    os.write(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
                 conn.getResponseCode();
             } catch (Exception ignored) {
             } finally {
@@ -715,9 +735,11 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
 
     @Override
     public void onCandlesUpdated(List<ModelEngine.Candle> candles, String source) {
-        this.latestCandles = candles;
-        this.latestSource = source;
-        uiHandler.post(this::refreshRoundAndReeval);
+        uiHandler.post(() -> {
+            this.latestCandles = candles;
+            this.latestSource = source;
+            refreshRoundAndReeval();
+        });
     }
 
     @Override
@@ -1053,7 +1075,7 @@ public class MainActivity extends Activity implements BinanceClient.Listener {
         if (latchActive) {
             int remSec = (int) Math.max(0L, (latchTargetMs - now + 999L) / 1000L);
             double diff = livePrice - latchAnchorPrice;
-            boolean winningNow = ("UP".equals(latchDir) && diff >= 0) || ("DOWN".equals(latchDir) && diff < 0);
+            boolean winningNow = ("UP".equals(latchDir) && diff > 0) || ("DOWN".equals(latchDir) && diff < 0);
 
             if (!latchAnchorLocked) {
                 int lockRem = (int) Math.max(1L, ((latchStartMs + latchDelaySec * 1000L) - now + 999L) / 1000L);

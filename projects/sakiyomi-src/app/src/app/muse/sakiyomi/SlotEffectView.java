@@ -42,6 +42,8 @@ public class SlotEffectView extends View {
     private final Random rng = new Random();
 
     private ValueAnimator animator;
+    private LinearGradient cachedReelGradient;
+    private int cachedGradH = -1;
     private float progress = 0f;
     private int currentTier = 0;
     private String direction = "UP";
@@ -66,8 +68,17 @@ public class SlotEffectView extends View {
         borderPaint.setStyle(Paint.Style.STROKE);
     }
 
+    private void cancelAnimator() {
+        if (animator != null) {
+            animator.removeAllUpdateListeners();
+            animator.removeAllListeners();
+            animator.cancel();
+            animator = null;
+        }
+    }
+
     public void playHit(int tier, String dir, double winProbPct) {
-        if (animator != null) animator.cancel();
+        cancelAnimator();
         this.currentTier = tier;
         this.direction = dir;
         this.probLabel = String.format(java.util.Locale.US, "%.1f%%", winProbPct);
@@ -82,16 +93,22 @@ public class SlotEffectView extends View {
     }
 
     public void playCancelWarning(String reason) {
-        if (animator != null) animator.cancel();
+        cancelAnimator();
         this.currentTier = -1;
         this.tierLabel = reason;
         startAnim(2200);
     }
 
     public void skip() {
-        if (animator != null) animator.cancel();
+        cancelAnimator();
         active = false;
         setVisibility(GONE);
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        skip();
+        super.onDetachedFromWindow();
     }
 
     private void initParticles(int tier) {
@@ -203,11 +220,16 @@ public class SlotEffectView extends View {
         float[] stopAt = {0.32f, 0.52f, 0.72f};
         String[] pool = "UP".equals(direction) ? SYMBOLS_UP : SYMBOLS_DOWN;
 
+        if (cachedReelGradient == null || cachedGradH != h) {
+            cachedGradH = h;
+            cachedReelGradient = new LinearGradient(0f, topY, 0f, topY + boxH,
+                    0xFF0F172A, 0xFF1E293B, Shader.TileMode.CLAMP);
+        }
+
         for (int r = 0; r < 3; r++) {
             float left = startX + r * (boxW + gap);
             rect.set(left, topY, left + boxW, topY + boxH);
-            reelPaint.setShader(new LinearGradient(left, topY, left, topY + boxH,
-                    0xFF0F172A, 0xFF1E293B, Shader.TileMode.CLAMP));
+            reelPaint.setShader(cachedReelGradient);
             reelPaint.setAlpha(Math.round(245 * fadeAlpha));
             canvas.drawRoundRect(rect, 24f, 24f, reelPaint);
             reelPaint.setShader(null);

@@ -3,6 +3,8 @@ package app.muse.sakiyomi;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -11,6 +13,7 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -58,9 +61,15 @@ public class SettingsActivity extends Activity {
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(0xFF0B0F19);
-        // Edge-to-edge (targetSdk 35): keep content clear of status/nav bars,
+        // Edge-to-edge (targetSdk 35/36): keep content clear of status/nav bars,
         // same handling as MainActivity.setupEdgeToEdge.
         if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController wic = getWindow().getInsetsController();
+            if (wic != null) {
+                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                wic.setSystemBarsAppearance(0, mask);
+            }
             scroll.setOnApplyWindowInsetsListener((v, insets) -> {
                 Insets bars = insets.getInsets(
                         WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
@@ -88,7 +97,7 @@ public class SettingsActivity extends Activity {
         header.addView(backBtn);
 
         TextView title = new TextView(this);
-        title.setText("設定 (v4.2 チャンス拡張)");
+        title.setText("設定 (v" + resolveAppVersionName() + ")");
         title.setTextSize(18);
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         title.setTextColor(0xFFF8FAFC);
@@ -104,14 +113,14 @@ public class SettingsActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         scLp.topMargin = dp(16);
 
-        swCard.addView(makeSwitch("当たり効果音", KEY_SOUND, true));
+        swCard.addView(makeSwitch("当たり効果音 (v4.17以降はバイブ専用)", KEY_SOUND, true));
         swCard.addView(makeSwitch("バイブレーション", KEY_VIB, true));
         swCard.addView(makeSwitch("画面切替時に自動でPiP小窓化", KEY_AUTO_PIP, true));
-        swCard.addView(makeSwitch("チャンス拡張 (55.5%+5m合意を許可・推奨)", KEY_MTF_BOOST, true));
+        swCard.addView(makeSwitch("チャンス拡張 (現行: GOLD 57.5%+5m 54% / BASE 56%+5m 53%)", KEY_MTF_BOOST, true));
         swCard.addView(makeSwitch("深夜休止モード (0:00〜7:00は自動停止)", KEY_QUIET_HOURS, true));
         root.addView(swCard, scLp);
 
-        root.addView(buildSectionLabel("単独発動しきい値（チャンス拡張ON時は55.5%+5m合意も発動）"));
+        root.addView(buildSectionLabel("GOLD発動しきい値（現行v4.18は下限57.5%固定）"));
         LinearLayout tRow = new LinearLayout(this);
         tRow.setOrientation(LinearLayout.HORIZONTAL);
         float[] tVals = {57.5f, 56.0f, 55.0f};
@@ -260,6 +269,23 @@ public class SettingsActivity extends Activity {
         refreshChips();
         scroll.addView(root);
         setContentView(scroll);
+    }
+
+    private String resolveAppVersionName() {
+        try {
+            PackageInfo pi;
+            if (Build.VERSION.SDK_INT >= 33) {
+                pi = getPackageManager().getPackageInfo(
+                        getPackageName(), PackageManager.PackageInfoFlags.of(0));
+            } else {
+                pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            }
+            if (pi != null && pi.versionName != null && !pi.versionName.isEmpty()) {
+                return pi.versionName;
+            }
+        } catch (Exception ignored) {
+        }
+        return "4.18.1";
     }
 
     private Switch makeSwitch(String label, String key, boolean defVal) {

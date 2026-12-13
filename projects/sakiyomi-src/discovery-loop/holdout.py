@@ -33,20 +33,22 @@ GATE_MAX_DROP = 0.05
 def load_log():
     if not os.path.exists(LOG):
         return []
-    return [json.loads(l) for l in open(LOG) if l.strip()]
+    with open(LOG) as f:
+        return [json.loads(l) for l in f if l.strip()]
 
 
 def lineage_root(rule):
     """results.jsonl の parent チェーンを辿って系統の根 (rule_id) を返す。"""
     by_id = {}
     if os.path.exists(S.RESULTS):
-        for line in open(S.RESULTS):
-            try:
-                d = json.loads(line)
-                if d.get("rule_id"):
-                    by_id[d["rule_id"]] = d.get("parent")
-            except Exception:
-                pass
+        with open(S.RESULTS) as f:
+            for line in f:
+                try:
+                    d = json.loads(line)
+                    if d.get("rule_id"):
+                        by_id[d["rule_id"]] = d.get("parent")
+                except Exception:
+                    pass
     cur, seen = rule.get("id"), set()
     while by_id.get(cur) and cur not in seen:
         seen.add(cur)
@@ -58,13 +60,14 @@ def discovery_verdict(rule):
     h = S.canonical_hash(rule)
     verdict = None
     if os.path.exists(S.RESULTS):
-        for line in open(S.RESULTS):
-            try:
-                d = json.loads(line)
-                if d.get("rule_hash") == h and d.get("verdict") not in S.SEEN_EXCLUDE_VERDICTS:
-                    verdict = d.get("verdict")
-            except Exception:
-                pass
+        with open(S.RESULTS) as f:
+            for line in f:
+                try:
+                    d = json.loads(line)
+                    if d.get("rule_hash") == h and d.get("verdict") not in S.SEEN_EXCLUDE_VERDICTS:
+                        verdict = d.get("verdict")
+                except Exception:
+                    pass
     return verdict
 
 
@@ -74,19 +77,21 @@ def check_eligible(rule):
         return False, f"not discovery_pass (verdict={v})"
     log = load_log()
     root = lineage_root(rule)
-    if len(log) >= TOTAL_CAP:
+    total_used = sum(1 for d in log if d.get("kind") == "query")
+    if total_used >= TOTAL_CAP:
         return False, "total budget exhausted"
     used = sum(1 for d in log if d.get("lineage_root") == root and d.get("kind") == "query")
     if used >= LINEAGE_CAP:
         return False, f"lineage budget exhausted ({used}/{LINEAGE_CAP})"
-    return True, f"eligible (total {len(log)}/{TOTAL_CAP}, lineage {used}/{LINEAGE_CAP})"
+    return True, f"eligible (total {total_used}/{TOTAL_CAP}, lineage {used}/{LINEAGE_CAP})"
 
 
 def run_query(rule):
     ok, msg = check_eligible(rule)
     if not ok:
         raise SystemExit(f"REFUSED: {msg}")
-    rows = json.load(open(HOLDOUT))
+    with open(HOLDOUT) as f:
+        rows = json.load(f)
     t_min, t_max = rows[0][0], rows[-1][0]
     assert t_min <= RANGE[0] < RANGE[1] <= t_max + 60000, \
         f"regime boundaries outside data span: data {t_min}..{t_max}, range {RANGE}"
@@ -135,13 +140,20 @@ def run_gate(rule):
     h = S.canonical_hash(rule)
     if not any(d.get("rule_hash") == h and d.get("verdict") == "holdout_pass" for d in log):
         raise SystemExit("REFUSED: rule has not passed holdout")
-    rows = json.load(open(HOLDOUT))
+    with open(HOLDOUT) as f:
+        rows = json.load(f)
     feats = F.build_features(rows)
     res = S.evaluate(feats, rule, strict_time=True)
     horizon_sec = 60 if rule["tf"] == "1m" else 300
-    # 発火日 (UTC) ごとに1秒足を取得
+    # 発火日および決済日 (UTC) ごとに1秒足を取得 (23:55〜23:59 UTC の日跨ぎ欠落防止)
     fires = res["fires"]; ft = res["_fire_t"]; up = res["_up"]
-    days = sorted({datetime.fromtimestamp(int(t) / 1000, timezone.utc).strftime("%Y-%m-%d") for t in ft})
+    day_set = set()
+    for t in ft:
+        entry_t = int(t) + 60000 + 7000
+        exit_t = entry_t + horizon_sec * 1000
+        for ts_ms in (int(t), entry_t, exit_t):
+            day_set.add(datetime.fromtimestamp(ts_ms / 1000, timezone.utc).strftime("%Y-%m-%d"))
+    days = sorted(day_set)
     sec_close = {}
     cache_dir = os.path.join(BASE, "holdout-data", "raw-1s")
     os.makedirs(cache_dir, exist_ok=True)
@@ -151,13 +163,13 @@ def run_gate(rule):
         if not os.path.exists(path):
             url = f"https://data.binance.vision/data/spot/daily/klines/BTCUSDT/1s/BTCUSDT-1s-{day}.zip"
             urllib.request.urlretrieve(url, path)
-        z = zipfile.ZipFile(path)
-        for line in z.read(z.namelist()[0]).decode().splitlines():
-            if not line or line.startswith("open_time"):
-                continue
-            p = line.split(",")
-            t = int(p[0]); t = t // 1000 if t > 10**15 else t
-            sec_close[t] = float(p[4])
+        with zipfile.ZipFile(path) as z:
+            for line in z.read(z.namelist()[0]).decode().splitlines():
+                if not line or line.startswith("open_time"):
+                    continue
+                p = line.split(",")
+                t = int(p[0]); t = t // 1000 if t > 10**15 else t
+                sec_close[t] = float(p[4])
     wins = losses = skipped = 0
     for e, t0, u in zip(fires, ft, up):
         entry_t = int(t0) + 60000 + 7000       # 足の確定 (t0+60s) から +7秒
@@ -193,7 +205,8 @@ def main():
         mode, args = "check", args[1:]
     elif args[0] == "--gate":
         mode, args = "gate", args[1:]
-    rule = json.load(open(args[0]))
+    with open(args[0]) as f:
+        rule = json.load(f)
     errs = S.precheck(rule, set())
     if errs:
         raise SystemExit(f"rule precheck failed: {errs}")

@@ -1,15 +1,15 @@
 /**
- * Sakiyomi BTC Alert Worker (v4.16.2 Unified)
+ * Sakiyomi BTC Alert Worker (v4.17.4 Unified)
  * - Cron (* * * * *): Evaluates 1m (9 features) & 5m (7 features) calibrated L2 models
  *   using unified 300-candle window (Coinbase primary on CF Workers -> Kraken fallback)
  * - Quiet Hours (JST 00:00 - 07:00): Evaluates & logs 24/7, suppresses ntfy notifications only
- * - Heartbeat (/heartbeat, /heartbeat?off=1): Throttles KV writes (min 90s interval) to stay well within free tier (1,000 writes/day)
+ * - Heartbeat (/heartbeat, /heartbeat?off=1): Throttles KV writes (min 280s interval) to stay well within free tier (1,000 writes/day)
  * - Main rule (v4.14, user decision 2026-12-04): EXP_GOLD only — 1m>=57.5% & 5m>=54.0% & same direction & non-exhausted. Old rule (1m>=56% & 5m>=53%) continues as baseline shadow recording only.
  * - Signal Audit Log: Batches daily logs into `log_YYYY-MM-DD` (30-day TTL), auto-resolves outcomes, exports via /logs and /logs.csv
  * - Endpoints: /api (JSON), /view (HTML monitor), /heartbeat, /logs, /logs.csv, /test
  */
 
-const VERSION = "4.17.4";
+const VERSION = "4.17.5";
 
 const CONFIG = {
   NTFY_TOPIC: "YOUR_NTFY_TOPIC_HERE", // ★デプロイ前に実際のトピック名へ差し替え
@@ -67,22 +67,28 @@ export default {
     if (path === "/ingest" && request.method === "POST") {
       try {
         const body = await request.json();
-        const kind = body && body.kind === "shadow" ? "shadow_" : "log_";
-        if (getKV(env) && body && body.dir) {
+        if (!body || (body.dir !== "UP" && body.dir !== "DOWN")) {
+          return jsonResp({ ok: false, error: "invalid dir" }, 400);
+        }
+        const kind = body.kind === "shadow" ? "shadow_" : "log_";
+        const epochMs = (typeof body.epochMs === "number" && Number.isFinite(body.epochMs) && body.epochMs > 0)
+          ? body.epochMs : Date.now();
+        const entryDate = new Date(epochMs);
+        if (getKV(env)) {
           await appendDailyKV(env, kind, {
-            ts: body.ts || new Date().toISOString(),
-            epochMs: body.epochMs || Date.now(),
-            jst: body.jst || getJstTimestampStr(),
-            tf: body.tf || "1m",
-            reason: body.reason || "",
+            ts: typeof body.ts === "string" && body.ts ? sanitizeCsvField(body.ts, 40) : entryDate.toISOString(),
+            epochMs,
+            jst: typeof body.jst === "string" && body.jst ? sanitizeCsvField(body.jst, 32) : getJstTimestampStr(entryDate),
+            tf: body.tf === "5m" ? "5m" : "1m",
+            reason: sanitizeCsvField(body.reason, 64),
             dir: body.dir,
-            tier: body.tier || "",
-            prob1m: body.prob1m ?? "",
-            prob5m: body.prob5m ?? "",
-            price: body.price ?? "",
-            exitPrice: body.exitPrice ?? "",
-            won: body.won,
-            source: body.source || "client"
+            tier: sanitizeCsvField(body.tier, 32),
+            prob1m: toFiniteNumOrNull(body.prob1m),
+            prob5m: toFiniteNumOrNull(body.prob5m),
+            price: toFiniteNumOrNull(body.price),
+            exitPrice: toFiniteNumOrNull(body.exitPrice),
+            won: typeof body.won === "boolean" ? body.won : null,
+            source: sanitizeCsvField(body.source, 64) || "client"
           });
         }
         return jsonResp({ ok: true, stored: kind });
@@ -244,6 +250,25 @@ function isQuietHoursJst(date = new Date()) {
   return h >= START || h < END;
 }
 
+function toFiniteNumOrNull(v) {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function sanitizeCsvField(v, maxLen = 64) {
+  if (typeof v !== "string") return "";
+  return v.replace(/[\r\n,]/g, " ").trim().slice(0, maxLen);
+}
+
+function escapeHtml(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 function getKV(env) {
   return env.SAKIYOMI_KV || env.ALERT_KV || null;
 }
@@ -268,12 +293,10 @@ async function isAppAlive(env) {
 async function runCronCheck(env, forceTest) {
   const quietHours = !forceTest && isQuietHoursJst();
 
-  const evalRes = await evaluateCurrent(env);
+  const { evalRes, candles: settleCandles } = await evaluateWithCandles(env);
   if (!evalRes.ok) return evalRes;
 
   if (!forceTest && getKV(env)) {
-    let settleCandles = null;
-    try { settleCandles = (await fetchCandles300()).candles; } catch (_) {}
     await resolvePendingLogs(env, settleCandles, "log_");
     await resolvePendingLogs(env, settleCandles, "shadow_");
     await resolvePendingLogs(env, settleCandles, "baseline_");
@@ -286,7 +309,6 @@ async function runCronCheck(env, forceTest) {
   // クールダウン・本命ログ記録は常時実行する。通知は ENABLE_NTFY=false で
   // 送信されないため二重通知にはならない。旧仕様の早期リターンは、アプリ生存時に
   // サーバー側の条件成立がどこにも記録されない盲点を作っていた。
-  const appAlive = !forceTest && await isAppAlive(env);
 
   const p1 = evalRes.pred1m;
   const p5 = evalRes.pred5m;
@@ -372,7 +394,9 @@ function isMtfBoostHit(p1, p5) {
 }
 
 async function appendDailyKV(env, prefix, entry) {
-  const key = `${prefix}${getJstDateStr()}`;
+  const entryDate = (typeof entry.epochMs === "number" && Number.isFinite(entry.epochMs))
+    ? new Date(entry.epochMs) : new Date();
+  const key = `${prefix}${getJstDateStr(entryDate)}`;
   let arr = [];
   try {
     const raw = await getKV(env).get(key);
@@ -431,8 +455,10 @@ async function resolvePendingLogs(env, candles, prefix = "log_") {
       const item = arr[i];
       if (item.won !== null && item.won !== undefined) continue;
       const waitMs = item.tf === "5m" ? 300000 : 60000;
+      if (typeof item.price !== "number" || !Number.isFinite(item.price)) continue;
       if (item.epochMs && (now - item.epochMs) >= waitMs && (now - item.epochMs) <= waitMs + 600000) {
         const targetOpen = Math.floor((item.epochMs + waitMs - 60000) / 60000) * 60000;
+        if (targetOpen + 60000 > now) continue; // settlement candle has not closed yet
         const exitPrice = closeByOpen.get(targetOpen);
         if (exitPrice === undefined) continue; // settlement candle not available yet; retry next run
         item.exitPrice = exitPrice;
@@ -469,18 +495,25 @@ async function collectKVByPrefix(env, prefix, days) {
 
 // v4.15.2 (plan A): cooldown for baseline/exp recording is checked against the
 // last stored entry instead of a separate cd_ KV key, saving one write per record.
-async function lastEntryEpochMs(env, prefix, dir) {
+// Checks today JST first, falling back to yesterday JST across 00:00 JST midnight.
+async function lastEntryEpochMs(env, prefix, dir, tf = null) {
   const kv = getKV(env);
   if (!kv) return 0;
-  try {
-    const raw = await kv.get(`${prefix}${getJstDateStr()}`);
-    if (!raw) return 0;
-    const arr = JSON.parse(raw);
-    if (!Array.isArray(arr)) return 0;
-    for (let i = arr.length - 1; i >= 0; i--) {
-      if (arr[i].dir === dir && arr[i].epochMs) return arr[i].epochMs;
-    }
-  } catch (_) {}
+  const now = Date.now();
+  for (let d = 0; d <= 1; d++) {
+    try {
+      const raw = await kv.get(`${prefix}${getJstDateStr(new Date(now - d * 86400000))}`);
+      if (!raw) continue;
+      const arr = JSON.parse(raw);
+      if (!Array.isArray(arr)) continue;
+      for (let i = arr.length - 1; i >= 0; i--) {
+        const x = arr[i];
+        if (!x || x.dir !== dir || !x.epochMs) continue;
+        if (tf && (x.tf || "1m") !== tf) continue;
+        return x.epochMs;
+      }
+    } catch (_) {}
+  }
   return 0;
 }
 
@@ -489,22 +522,23 @@ async function lastRuleEpochMs(env, prefix, ruleTag, dir) {
   const kv = getKV(env);
   if (!kv) return 0;
   const now = Date.now();
-  let last = 0;
   for (let d = 0; d <= 1; d++) {
     try {
       const raw = await kv.get(`${prefix}${getJstDateStr(new Date(now - d * 86400000))}`);
       if (!raw) continue;
       const arr = JSON.parse(raw);
       if (!Array.isArray(arr)) continue;
+      let last = 0;
       for (const x of arr) {
         if (x && x.dir === dir && typeof x.reason === "string" &&
             x.reason.split("+").includes(ruleTag) && x.epochMs) {
           if (x.epochMs > last) last = x.epochMs;
         }
       }
+      if (last > 0) return last;
     } catch (_) {}
   }
-  return last;
+  return 0;
 }
 
 async function recordBaseline00sShadow(env, evalRes) {
@@ -605,7 +639,7 @@ async function recordExperimentalShadow(env, evalRes) {
   if (matchedRules.length === 0) return;
 
   const ruleTag = matchedRules.join("+");
-  const lastExp = await lastEntryEpochMs(env, "exp_", p1.direction);
+  const lastExp = await lastEntryEpochMs(env, "exp_", p1.direction, "1m");
   if (lastExp && (Date.now() - lastExp) < CONFIG.COOLDOWN_SEC * 1000) return;
 
   await appendDailyKV(env, "exp_", {
@@ -624,7 +658,7 @@ async function recordExperimentalShadow(env, evalRes) {
   });
 }
 
-async function evaluateCurrent(env) {
+async function evaluateWithCandles(env) {
   try {
     const { candles, source } = await fetchCandles300();
     const pred1m = analyzeCandles(candles, true);
@@ -633,23 +667,31 @@ async function evaluateCurrent(env) {
     const sustained2m = (prevPred1m.direction === pred1m.direction && prevPred1m.winProbPct >= 55.0);
     const appAlive = await isAppAlive(env);
     return {
-      ok: true,
-      version: VERSION,
-      timestamp: new Date().toISOString(),
-      jstTime: getJstTimestampStr(),
-      quietHoursActive: isQuietHoursJst(),
-      source,
-      appAlive,
-      thresholdPct: CONFIG.THRESHOLD_PCT,
-      sustained2m,
-      mtfBoostHit: isGoldHit(pred1m, pred5m, sustained2m),
-      pred1m,
-      prevPred1m,
-      pred5m
+      candles,
+      evalRes: {
+        ok: true,
+        version: VERSION,
+        timestamp: new Date().toISOString(),
+        jstTime: getJstTimestampStr(),
+        quietHoursActive: isQuietHoursJst(),
+        source,
+        appAlive,
+        thresholdPct: CONFIG.THRESHOLD_PCT,
+        sustained2m,
+        mtfBoostHit: isGoldHit(pred1m, pred5m, sustained2m),
+        pred1m,
+        prevPred1m,
+        pred5m
+      }
     };
   } catch (err) {
-    return { ok: false, error: err.message };
+    return { candles: null, evalRes: { ok: false, error: err.message } };
   }
+}
+
+async function evaluateCurrent(env) {
+  const { evalRes } = await evaluateWithCandles(env);
+  return evalRes;
 }
 
 async function fetchCandles300() {
@@ -680,6 +722,7 @@ async function fetchCandles300() {
     t: Number(c[0]) * 1000,
     o: parseFloat(c[1]), h: parseFloat(c[2]), l: parseFloat(c[3]), c: parseFloat(c[4]), v: parseFloat(c[6])
   }));
+  if (candles.length < 65) throw new Error("Kraken insufficient candles");
   return { candles, source: "Kraken" };
 }
 
@@ -796,11 +839,13 @@ async function sendNtfy(label, tier, pred, source, isTest) {
 }
 
 function renderHtml(data) {
-  if (!data.ok) return `<html><body><h2>Error: ${data.error}</h2></body></html>`;
+  if (!data.ok) return `<html><body><h2>Error: ${escapeHtml(data.error)}</h2></body></html>`;
   const p1 = data.pred1m;
   const p5 = data.pred5m;
+  const ver = escapeHtml(data.version || VERSION);
+  const src = escapeHtml(data.source);
   const c1 = (p1.winProbPct >= CONFIG.THRESHOLD_PCT || data.mtfBoostHit) ? "#34d399" : "#fb7185";
   const is5mGold = p5.winProbPct >= 58.0 && data.pred1m.direction === p5.direction && data.pred1m.winProbPct >= 55.0;
   const c5 = is5mGold ? "#facc15" : "#fb7185";
-  return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="20"><title>Sakiyomi BTC Monitor v4.13</title></head><body style="background:#0b0f19;color:#f1f5f9;font-family:sans-serif;padding:20px;max-width:520px;margin:auto;"><h2>Sakiyomi BTC Worker v4.13 (${data.source})</h2><p>Price: $${p1.price.toLocaleString("en-US")} | AppAlive: ${data.appAlive} | QuietHours: ${data.quietHoursActive ? "ON(休止中)" : "OFF"}</p><div style="padding:16px;border-radius:14px;border:1px solid ${c1};margin-bottom:12px;"><div>1m Main ${data.mtfBoostHit ? "(MTF拡張ヒット)" : ""}</div><strong style="font-size:28px;color:${c1};">${p1.direction} ${p1.winProbPct}%</strong></div><div style="padding:16px;border-radius:14px;border:1px solid ${c5};"><div>5m Sub</div><strong style="font-size:24px;color:${c5};">${p5.direction} ${p5.winProbPct}%</strong></div><p style="margin-top:14px;"><a href="/logs.csv?days=7" style="color:#60a5fa;">直近7日間の実戦ログCSVをダウンロード</a></p></body></html>`;
+  return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="20"><title>Sakiyomi BTC Monitor v${ver}</title></head><body style="background:#0b0f19;color:#f1f5f9;font-family:sans-serif;padding:20px;max-width:520px;margin:auto;"><h2>Sakiyomi BTC Worker v${ver} (${src})</h2><p>Price: $${p1.price.toLocaleString("en-US")} | AppAlive: ${data.appAlive} | QuietHours: ${data.quietHoursActive ? "ON(休止中)" : "OFF"}</p><div style="padding:16px;border-radius:14px;border:1px solid ${c1};margin-bottom:12px;"><div>1m Main ${data.mtfBoostHit ? "(MTF拡張ヒット)" : ""}</div><strong style="font-size:28px;color:${c1};">${p1.direction} ${p1.winProbPct}%</strong></div><div style="padding:16px;border-radius:14px;border:1px solid ${c5};"><div>5m Sub</div><strong style="font-size:24px;color:${c5};">${p5.direction} ${p5.winProbPct}%</strong></div><p style="margin-top:14px;"><a href="/logs.csv?days=7" style="color:#60a5fa;">直近7日間の実戦ログCSVをダウンロード</a></p></body></html>`;
 }

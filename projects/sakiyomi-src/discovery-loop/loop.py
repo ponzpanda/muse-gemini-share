@@ -41,6 +41,8 @@ def monthly_breakdown(feats, rule_def):
         return "-"
     rule = {"id": "-", "parent": None, "tf": rule_def["tf"],
             "direction": rule_def["direction"], "conditions": rule_def["conditions"]}
+    if rule_def.get("symmetric") is True:
+        rule["symmetric"] = True
     try:
         res = S.evaluate(feats, rule, strict_time=True)
     except Exception:
@@ -61,10 +63,13 @@ def build_state(results, lessons, parentless_cap, feats=None):
     top = []
     for r in scored[:5]:
         rd = r.get("rule") or {}
+        is_sym = bool(rd.get("symmetric") or r.get("symmetric"))
+        rd_eval = dict(rd, symmetric=True) if (is_sym and rd and "symmetric" not in rd) else rd
         top.append({"rule_id": r["rule_id"], "tf": r["tf"], "winrate": r["winrate"],
                     "n": r["n"], "conditions": rd.get("conditions", "(初期記録のため欠落)"),
                     "direction": rd.get("direction", "-"),
-                    "monthly": monthly_breakdown(feats, rd) if feats is not None else "-"})
+                    "symmetric": is_sym,
+                    "monthly": monthly_breakdown(feats, rd_eval) if feats is not None else "-"})
     recent = results[-10:]
     return {"lessons": lessons, "top_rules": top, "recent": recent,
             "parentless_cap": parentless_cap}
@@ -129,15 +134,19 @@ def main():
                     rec = {"rule_id": rule.get("id"), "parent": None,
                            "rule_hash": S.canonical_hash(rule) if "tf" in rule else None,
                            "tf": rule.get("tf"), "verdict": "rejected_loop_cap",
-                           "trial": trial}
+                           "trial": trial,
+                           "proposer_source": rule.get("_proposer_source")}
                     S.append_result(rec)
                     results.append(rec)
                     round_records.append(rec)
                     continue
             rec = S.score_rule(feats, rule, seen)
             rec["trial"] = trial
+            rec["proposer_source"] = rule.get("_proposer_source")
             rec["rule"] = {"tf": rule.get("tf"), "direction": rule.get("direction"),
                            "conditions": rule.get("conditions"), "why": rule.get("why")}
+            if rule.get("symmetric") is True:
+                rec["rule"]["symmetric"] = True
             if rec.get("rule_hash") and rec.get("verdict") not in S.SEEN_EXCLUDE_VERDICTS:
                 seen.add(rec["rule_hash"])
             S.append_result(rec)

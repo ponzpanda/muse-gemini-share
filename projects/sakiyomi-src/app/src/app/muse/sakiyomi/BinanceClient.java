@@ -13,12 +13,16 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
@@ -38,23 +42,26 @@ public final class BinanceClient {
     private final Listener listener;
     private final List<ModelEngine.Candle> candles = new ArrayList<>();
     private final SecureRandom rng = new SecureRandom();
+    private final AtomicInteger sessionGen = new AtomicInteger(0);
     private volatile boolean running = false;
     private Thread workerThread;
-    private SSLSocket activeSocket;
+    private volatile SSLSocket activeSocket;
 
     public BinanceClient(Listener listener) {
         this.listener = listener;
     }
 
-    public void start() {
+    public synchronized void start() {
         if (running) return;
         running = true;
-        workerThread = new Thread(this::runLoop, "btc-ws-client");
+        final int gen = sessionGen.incrementAndGet();
+        workerThread = new Thread(() -> runLoop(gen), "btc-ws-client");
         workerThread.start();
     }
 
-    public void stop() {
+    public synchronized void stop() {
         running = false;
+        sessionGen.incrementAndGet();
         final SSLSocket s = activeSocket;
         activeSocket = null;
         if (s != null) {
@@ -64,30 +71,41 @@ public final class BinanceClient {
         }
         if (workerThread != null) {
             workerThread.interrupt();
+            workerThread = null;
         }
     }
 
-    private void runLoop() {
+    private boolean isActiveSession(int gen) {
+        return running && sessionGen.get() == gen;
+    }
+
+    private void runLoop(int gen) {
         int backoffMs = 1500;
-        while (running) {
+        while (isActiveSession(gen)) {
+            boolean wsEstablished = false;
             try {
                 listener.onStatus("履歴データ取得中...");
                 String restSrc = loadInitialHistory();
+                if (!isActiveSession(gen)) break;
                 synchronized (candles) {
                     listener.onCandlesUpdated(new ArrayList<>(candles), restSrc);
                 }
-                backoffMs = 1500;
 
                 // Connect WebSocket (primary: data-stream.binance.vision, secondary: stream.binance.com)
-                boolean ok = streamWebSocket("data-stream.binance.vision", 443, "/ws/btcusdt@kline_1m", "Binance WS");
-                if (!ok && running) {
-                    streamWebSocket("stream.binance.com", 9443, "/ws/btcusdt@kline_1m", "Binance WS(9443)");
+                wsEstablished = streamWebSocket(gen, "data-stream.binance.vision", 443, "/ws/btcusdt@kline_1m", "Binance WS");
+                if (!wsEstablished && isActiveSession(gen)) {
+                    wsEstablished = streamWebSocket(gen, "stream.binance.com", 9443, "/ws/btcusdt@kline_1m", "Binance WS(9443)");
+                }
+                if (wsEstablished) {
+                    backoffMs = 1500;
                 }
             } catch (Exception e) {
-                listener.onError("通信エラー: " + e.getMessage());
+                if (isActiveSession(gen)) {
+                    listener.onError("通信エラー: " + e.getMessage());
+                }
             }
 
-            if (!running) break;
+            if (!isActiveSession(gen)) break;
             try {
                 listener.onStatus("再接続待機 (" + (backoffMs / 1000.0) + "s)...");
                 Thread.sleep(backoffMs);
@@ -188,32 +206,42 @@ public final class BinanceClient {
 
     private String httpGet(String urlStr) throws IOException {
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-        conn.setRequestMethod("GET");
-        conn.setConnectTimeout(7000);
-        conn.setReadTimeout(7000);
-        conn.setRequestProperty("User-Agent", "sakiyomi-btc-app/2.0");
-        int code = conn.getResponseCode();
-        if (code < 200 || code >= 300) {
-            throw new IOException("HTTP " + code);
-        }
-        try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = br.readLine()) != null) sb.append(line);
-            return sb.toString();
+        try {
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(7000);
+            conn.setReadTimeout(7000);
+            conn.setRequestProperty("User-Agent", "sakiyomi-btc-app/2.0");
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                throw new IOException("HTTP " + code);
+            }
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+                return sb.toString();
+            }
         } finally {
             conn.disconnect();
         }
     }
 
-    private boolean streamWebSocket(String host, int port, String path, String sourceLabel) {
+    private boolean streamWebSocket(int gen, String host, int port, String path, String sourceLabel) {
         SSLSocket sock = null;
+        boolean receivedKline = false;
         try {
+            if (!isActiveSession(gen)) return false;
+            Socket plain = new Socket();
+            plain.connect(new InetSocketAddress(host, port), 10000);
             SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
-            sock = (SSLSocket) factory.createSocket(host, port);
+            sock = (SSLSocket) factory.createSocket(plain, host, port, true);
             sock.setSoTimeout(45000);
             sock.startHandshake();
+            if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(host, sock.getSession())) {
+                throw new IOException("TLS hostname verification failed for " + host);
+            }
             activeSocket = sock;
+            if (!isActiveSession(gen)) return false;
 
             byte[] keyBytes = new byte[16];
             rng.nextBytes(keyBytes);
@@ -241,7 +269,7 @@ public final class BinanceClient {
             }
 
             listener.onStatus("リアルタイム接続中 (" + sourceLabel + ")");
-            while (running) {
+            while (isActiveSession(gen)) {
                 int b1 = in.read();
                 if (b1 < 0) break;
                 int b2 = in.read();
@@ -280,25 +308,34 @@ public final class BinanceClient {
                     sendWsFrame(out, 0xA, payload);
                 } else if (opcode == 0x1) {
                     String msg = new String(payload, StandardCharsets.UTF_8);
-                    handleKlineMessage(msg, sourceLabel);
+                    boolean contiguous = handleKlineMessage(msg, sourceLabel);
+                    if (!contiguous) {
+                        // Missing-minute gap detected; break out to reload clean 300-bar REST history
+                        return false;
+                    }
+                    receivedKline = true;
                 }
             }
-            return true;
+            return receivedKline;
         } catch (Exception e) {
-            listener.onError(sourceLabel + " 切断: " + e.getMessage());
-            return false;
+            if (isActiveSession(gen)) {
+                listener.onError(sourceLabel + " 切断: " + e.getMessage());
+            }
+            return receivedKline;
         } finally {
-            activeSocket = null;
+            if (activeSocket == sock) {
+                activeSocket = null;
+            }
             if (sock != null) {
                 try { sock.close(); } catch (IOException ignored) {}
             }
         }
     }
 
-    private void handleKlineMessage(String json, String sourceLabel) {
+    private boolean handleKlineMessage(String json, String sourceLabel) {
         try {
             JSONObject root = new JSONObject(json);
-            if (!root.has("k")) return;
+            if (!root.has("k")) return true;
             JSONObject k = root.getJSONObject("k");
             long openTime = k.getLong("t");
             double open = Double.parseDouble(k.getString("o"));
@@ -316,17 +353,21 @@ public final class BinanceClient {
                     ModelEngine.Candle last = candles.get(candles.size() - 1);
                     if (last.openTimeMs == openTime) {
                         candles.set(candles.size() - 1, updated);
-                    } else if (openTime > last.openTimeMs) {
+                    } else if (openTime == last.openTimeMs + 60000L) {
                         candles.add(updated);
                         if (candles.size() > 1200) {
                             candles.remove(0);
                         }
+                    } else if (openTime > last.openTimeMs + 60000L) {
+                        return false;
                     }
                 }
                 snapshot = new ArrayList<>(candles);
             }
             listener.onCandlesUpdated(snapshot, sourceLabel);
+            return true;
         } catch (Exception ignored) {
+            return true;
         }
     }
 

@@ -1,20 +1,20 @@
 {
- "version": 8,
- "note": "results.jsonl / holdout_log.jsonl / lessons.jsonl は追加型ログのため対象外。v8: 設計文書に Gemini ボラ指標拡張提案への回答メモ (競合・切替ルールの事前方針、ボラ3軸は次期特徴量フェーズへ) を追記。コード変更なし。",
+ "version": 17,
+ "note": "v17: anti推奨案一括適用。metrics因果自動正規化(+5m, FUTURE 2026-03-14..11-15 247日)+2分遅延+BTC建てOI列でデータ再構築、features 13特徴量追加、holdout予算カウント修正、preoos_ga.py配置。王者2件はリーク無効。旧: v16: scorer対称ルール評価＋loop/proposer symmetric連動を本番適用 (Antigravityパッチ、単体テスト12/12・golden確認後に再起動)。旧: v15: ローカル段のPC側PowerShell出力(CP932)でUnicodeDecodeErrorになる不具合を修正 (errors=replace)。旧: v14: ゲーム保護緊急修正 (既起動含め必ず停止+検証/生成直前再チェック/30分クールダウン)。旧: v13: ローカル段をフラット1提案x並列+json_schema制約+cache_promptに最適化 (Geminiレビュー反映、実測済み)。旧: v12: 提案応答がJSON解釈不能な場合も失敗として次段へ進む検証付きチェーンに変更 (gemma思考文でラウンドだけ回る停滞対策)。旧: v11: ローカル接続のSSHトンネルに -n を追加 (stdin EOFで切断される問題の修正) と接続系失敗の1回再試行。旧: v10: proposer にゲームPCのローカルLLM (Qwen3.5-9B) を最終フォールバックとして追加 (2026-12-11 ユーザー承認)。提案元を results.jsonl の proposer_source に記録。採点・基準は不変。旧: v9: proposer に Cloudflare Workers AI (llama-3.3-70b) を最終フォールバックとして追加 (2026-12-10、Gemini/OpenRouter 全滅時の停滞対策)。旧: results.jsonl / holdout_log.jsonl / lessons.jsonl は追加型ログのため対象外。v8: 設計文書に Gemini ボラ指標拡張提案への回答メモ (競合・切替ルールの事前方針、ボラ3軸は次期特徴量フェーズへ) を追記。コード変更なし。",
  "files": {
-  "scorer.py": "e3568edc7a5ef80890452cd48cf572e960cecd3fccea1aedf09cd71105f5d70e",
-  "features.py": "f603ff62579b808fc7bac326daac067295c3f39a0156e670ec4ac78b4684f57a",
+  "scorer.py": "fc776d8bc3f7c234fccf259a39cf7aa737141c98016a09660f7b7d2eec0b273d",
+  "features.py": "8d3e349d941b66af296a12e7d19d0ef4623bc2e2ce0ebb48dbc88e4fe321f1d8",
   "build_dataset.py": "41c54af0ee6c5e014fc654cdbe02168bdff75afe60d2b5013872a29db5c8feba",
-  "build_metrics.py": "c3a605ef43639a30119935e313c36b2c1f94625dcdcece59cceec6ee312976b0",
-  "README.md": "709fe1b280666414ca76b619355f795718739e5333a037b0e2610b06420018fa",
-  "holdout.py": "d5c29cd36fc2723b0d241cc995283b56ddc417fa18dbd51751ed223317b034fa",
-  "proposer.py": "46eb75817e966508e3b234ceccdf409cd311f9ffec5d66660a6684e75cb9c0b3",
-  "loop.py": "00929c49a8bee10fd246cf774934f03c7d402204bee8fd8a0557fb11c7ccdf05",
+  "build_metrics.py": "dfd653917545da33928d8e6f530436c6319ca98fa3cb9e4166385646e42c9fdc",
+  "README.md": "85609410cfa3d0ea1b0c23e48f2e21db3f79b7594ef201e03a437c8cee1a7b8b",
+  "holdout.py": "fb7d43549bcb59c77da06b64c55522a4987ecb547626c6169d06bf61555b1441",
+  "proposer.py": "9ff5cabaeb165c44020433deea5b7a911b7cf187fb85d51bd4de104c36f5461d",
+  "loop.py": "f2711c44949444e0772bd2a471fd42aacdc5267974946b81bc90decda3f1478f",
   "build_holdout.py": "352a01d6b2bed45b33cf5a2d714d422a3e3f58e0d4e1ffae1abbcafca3a95978",
   "run-loop.sh": "4ac4e842975ae3388bc517d89cafef50938e7cb05dea13e8bb287b6ce0eefd56",
-  "data/discovery_202601_08.json": "9c0a548f31946eda692ef3eef7281af3491bed90cf4d8fc5ec94bfdf7ed419c7",
-  "holdout-data/holdout_202609_12.json": "3890b1a67c7ef078d32007980626648974ea861cdc5d96b16f6c7c8431a1cf1e",
-  "../discovery-loop-design.md": "9c2bc0bf710b8e9aea937d0126dd833e29f7f8d35ba3a3b6efafa73e0eb889a3",
+  "data/discovery_202601_08.json": "e8902732e85e2d805a9b205020986d31c2939cf6f0bd20b282812526c7b95c13",
+  "holdout-data/holdout_202609_12.json": "82f6cb8b69611b8586cd82af8fef81b286f599d94991ed55c89da4c0526d64cf",
+  "../discovery-loop-design.md": "c8ed6457cea3f4c5a7548ba9fa9af84abf187b1be9bcdb2a2b098af14a194a1d",
   "data/raw/spot/BTCUSDT-1m-2026-01.zip": "d28b369da32a6ea84ba0af517b1847ab67b2fcc1e0e111c1b24d56ae07240cb9",
   "data/raw/spot/BTCUSDT-1m-2026-02.zip": "cee2e913ed07e02834e2387c65ca430fe3576f620588bad8a02229238f385407",
   "data/raw/spot/BTCUSDT-1m-2026-03.zip": "a2c1e689d39aa7877e218f436f15162e9a4436778a377d32e9d9b81b081381cd",
@@ -383,6 +383,7 @@
   "data/funding/BTCUSDT-fundingRate-2026-10.zip": "9c09b0bc6d8a57da06c34ec41add7dc9917dcb45dd83f7393ab0b3c2a2c34e5e",
   "data/funding/BTCUSDT-fundingRate-2026-11.zip": "984610400ab023b5f275c6cb8fcc748270d56738524f70809111349d462fe6d2",
   "/home/hatch/workspace/sakiyomi-btc-alert/v416/verify/klines_binance_45000_20261205.json": "bf03f9bf9dc42b312ac900b49fbb022ae78e5c85ceb49b28dc9138bf95a913a3",
-  "/home/hatch/workspace/sakiyomi-btc-alert/v416/verify/klines_coinbase_10500_20261205.json": "0cb1783d540bedf528b170174dd55d2264d0d7f0584e6876e90f470221cf4b1b"
+  "/home/hatch/workspace/sakiyomi-btc-alert/v416/verify/klines_coinbase_10500_20261205.json": "0cb1783d540bedf528b170174dd55d2264d0d7f0584e6876e90f470221cf4b1b",
+  "preoos_ga.py": "e8f17c435d0f69c82fb2e7bfadf419c6b45a3b8c906a0e61103dcc6269a6b4f9"
  }
 }
