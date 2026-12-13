@@ -1,89 +1,255 @@
 package app.muse.bandlimiter;
 
+import android.app.AppOpsManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.usage.UsageEvents;
+import android.app.usage.UsageStatsManager;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
 import android.net.ConnectivityManager;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.VpnService;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.ParcelFileDescriptor;
+import android.os.PowerManager;
 import android.util.Log;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
-import java.net.InetAddress;
-import java.text.SimpleDateFormat;
-import java.util.Date;
-import java.util.Locale;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import app.bandlimiter.TunEngine;
 
 public final class LimiterVpnService extends VpnService {
+    private static final String TAG = "BandLimiter";
     private static final String CHANNEL = "limiter";
     private static final int NOTIF_ID = 1;
-    public static final String ACTION_STOP = "app.muse.bandlimiter.STOP";
 
-    private SocksServer socks;
+    public static final String ACTION_STOP = "app.muse.bandlimiter.STOP";
+    public static final String ACTION_UPDATE_RATES = "app.muse.bandlimiter.UPDATE_RATES";
+
+    // Flip to false if a future native libtun2socks.so regression ever requires No-Auth fallback.
+    private static final boolean ENABLE_SOCKS_AUTH = true;
+
+    private static final long NET_DEBOUNCE_MS = 1500L;
+    private static final long USAGE_WINDOW_MS = 30_000L;
+    private static final long USAGE_INITIAL_WINDOW_MS = 30L * 60_000L;
+    private static final long STATS_INTERVAL_MS = 60_000L;
+    private static final long DUMPSYS_TIMEOUT_SEC = 8L;
+
+    private static final char[] HEX = "0123456789abcdef".toCharArray();
+
+    private final ExecutorService vpnLifecycleExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "vpn-lifecycle");
+        t.setDaemon(false);
+        return t;
+    });
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final SecureRandom secureRandom = new SecureRandom();
+    private final Object rateLock = new Object();
+    private final Object statsLock = new Object();
+    private final Object notifLock = new Object();
+
+    private final AtomicLong vpnGeneration = new AtomicLong(0L);
+    private final AtomicLong fgGeneration = new AtomicLong(0L);
+
+    private volatile SocksServer socks;
     private volatile boolean vpnUp = false;
+    private volatile boolean serviceDestroyed = false;
+    private volatile boolean inForeground = false;
+    private volatile boolean screenInteractive = true;
     private volatile Boolean lastMetered = null;
-    private Thread fgThread;
-    private Thread statsThread;
-    private volatile String lastFgPkg = Prefs.PKG_BRAVE;
-    private volatile long appliedRateBps = -1;
+    private volatile String currentDns = null;
+
+    // Guarded by rateLock (read snapshot safe)
+    private String lastFgPkg = null;
+    private long appliedRateBps = -1L;
+    private int appliedKbps = 0;
+    private String appliedAppLabel = null;
+    private String lastFgSourceWritten = null;
+
+    // Guarded by statsLock
+    private long lastFlushedSessionBytes = 0L;
+    private long lastFlushedDroppedUdp = 0L;
+
+    // Guarded by notifLock
+    private String lastNotificationText = null;
+    private String lastStatusWritten = null;
+
+    // Managed on vpnLifecycleExecutor / fg control
+    private volatile Thread fgThread;
+    private volatile Thread statsThread;
+
+    // Main-thread fields
     private ConnectivityManager.NetworkCallback netCallback;
+    private BroadcastReceiver screenReceiver;
+    private Runnable pendingEvalRunnable;
+
+    public static boolean hasUsageStatsPermission(Context context) {
+        if (context == null) return false;
+        AppOpsManager appOps = context.getSystemService(AppOpsManager.class);
+        if (appOps == null) return false;
+        int uid = android.os.Process.myUid();
+        String pkg = context.getPackageName();
+        int mode = (Build.VERSION.SDK_INT >= 36)
+                ? appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, uid, pkg)
+                : unsafeCheckUsageOp(appOps, uid, pkg);
+        if (mode == AppOpsManager.MODE_DEFAULT) {
+            return context.checkCallingOrSelfPermission(android.Manifest.permission.PACKAGE_USAGE_STATS)
+                    == PackageManager.PERMISSION_GRANTED;
+        }
+        return mode == AppOpsManager.MODE_ALLOWED;
+    }
+
+    @SuppressWarnings("deprecation")
+    private static int unsafeCheckUsageOp(AppOpsManager appOps, int uid, String pkg) {
+        return appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, uid, pkg);
+    }
 
     // ---------------- lifecycle ----------------
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
-            Prefs.get(this).edit().putBoolean(Prefs.KEY_ENABLED, false).apply();
-            stopVpn();
-            stopSelf();
+        String action = intent != null ? intent.getAction() : null;
+        if (ACTION_STOP.equals(action)) {
+            final int stopStartId = startId;
+            serviceDestroyed = true;
+            cancelPendingEvaluate();
+            Prefs.get(this).edit()
+                    .putBoolean(Prefs.KEY_ENABLED, false)
+                    .putString(Prefs.KEY_STATUS, "停止中")
+                    .putInt(Prefs.KEY_CUR_KBPS, 0)
+                    .putString(Prefs.KEY_CUR_PKG, "")
+                    .apply();
+            BandLimiterTileService.requestTileUpdate(this);
+            submitLifecycle(() -> {
+                stopVpnInternal("停止中");
+                stopSelf(stopStartId);
+            });
             return START_NOT_STICKY;
         }
-        // targetSdk 35 requires an explicit FGS type (MissingForegroundServiceTypeException otherwise).
-        startForeground(NOTIF_ID, buildNotification("監視中"),
-                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+
+        serviceDestroyed = false;
+        screenInteractive = isScreenInteractive();
+        ensureForeground("監視中");
         registerNetCallback();
-        evaluate();
+        registerScreenReceiver();
+
+        if (ACTION_UPDATE_RATES.equals(action)) {
+            submitLifecycle(() -> {
+                if (serviceDestroyed) return;
+                if (vpnUp) {
+                    applyRateForForeground(true);
+                } else {
+                    evaluateInternal();
+                }
+            });
+            return START_STICKY;
+        }
+
+        cancelPendingEvaluate();
+        submitLifecycle(this::evaluateInternal);
         return START_STICKY;
     }
 
     @Override
     public void onDestroy() {
-        stopVpn();
+        serviceDestroyed = true;
+        cancelPendingEvaluate();
         unregisterNetCallback();
+        unregisterScreenReceiver();
+        if (!vpnLifecycleExecutor.isShutdown()) {
+            try {
+                vpnLifecycleExecutor.execute(() -> stopVpnInternal(null));
+            } catch (RuntimeException ignored) {
+                // Executor already shutting down.
+            }
+            vpnLifecycleExecutor.shutdown();
+            try {
+                if (!vpnLifecycleExecutor.awaitTermination(1500L, TimeUnit.MILLISECONDS)) {
+                    Log.w(TAG, "Timed out waiting for vpn-lifecycle shutdown");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
         super.onDestroy();
     }
 
     @Override
     public void onRevoke() {
-        Prefs.get(this).edit().putBoolean(Prefs.KEY_ENABLED, false).apply();
-        stopVpn();
-        stopSelf();
+        serviceDestroyed = true;
+        cancelPendingEvaluate();
+        Prefs.get(this).edit()
+                .putBoolean(Prefs.KEY_ENABLED, false)
+                .putString(Prefs.KEY_STATUS, "VPN権限が解除されました")
+                .putInt(Prefs.KEY_CUR_KBPS, 0)
+                .putString(Prefs.KEY_CUR_PKG, "")
+                .apply();
+        BandLimiterTileService.requestTileUpdate(this);
+        submitLifecycle(() -> {
+            stopVpnInternal("VPN権限が解除されました");
+            stopSelf();
+        });
         super.onRevoke();
+    }
+
+    private void submitLifecycle(Runnable task) {
+        if (vpnLifecycleExecutor.isShutdown()) return;
+        try {
+            vpnLifecycleExecutor.execute(task);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Lifecycle task rejected", e);
+        }
+    }
+
+    private void ensureForeground(String initialText) {
+        if (inForeground) return;
+        // targetSdk 35 requires an explicit FGS type (MissingForegroundServiceTypeException otherwise).
+        Notification notif = buildNotification(initialText);
+        synchronized (notifLock) {
+            lastNotificationText = initialText;
+        }
+        startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        inForeground = true;
     }
 
     private Notification buildNotification(String text) {
         NotificationManager nm = getSystemService(NotificationManager.class);
-        if (nm.getNotificationChannel(CHANNEL) == null) {
-            NotificationChannel ch = new NotificationChannel(CHANNEL, "帯域制限", NotificationManager.IMPORTANCE_MIN);
+        if (nm != null && nm.getNotificationChannel(CHANNEL) == null) {
+            NotificationChannel ch = new NotificationChannel(
+                    CHANNEL, "帯域制限", NotificationManager.IMPORTANCE_MIN);
             nm.createNotificationChannel(ch);
         }
-        PendingIntent pi = PendingIntent.getActivity(this, 0,
+        PendingIntent pi = PendingIntent.getActivity(
+                this,
+                0,
                 new Intent(this, MainActivity.class),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        PendingIntent stopPi = PendingIntent.getService(this, 1,
+        PendingIntent stopPi = PendingIntent.getService(
+                this,
+                1,
                 new Intent(this, LimiterVpnService.class).setAction(ACTION_STOP),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL)
@@ -91,35 +257,164 @@ public final class LimiterVpnService extends VpnService {
                 .setContentText(text)
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setContentIntent(pi)
-                .addAction(new Notification.Action.Builder(null, "停止", stopPi).build())
+                .addAction(new Notification.Action.Builder((android.graphics.drawable.Icon) null, "停止", stopPi).build())
                 .setOngoing(true)
                 .build();
     }
 
+    private void setStatusAndNotification(String statusText, String notifText) {
+        boolean statusChanged;
+        boolean notifChanged;
+        synchronized (notifLock) {
+            statusChanged = statusText != null && !Objects.equals(lastStatusWritten, statusText);
+            if (statusChanged) {
+                lastStatusWritten = statusText;
+            }
+            notifChanged = notifText != null && !Objects.equals(lastNotificationText, notifText);
+            if (notifChanged) {
+                lastNotificationText = notifText;
+            }
+        }
+        if (statusChanged) {
+            Prefs.get(this).edit().putString(Prefs.KEY_STATUS, statusText).apply();
+        }
+        if (notifChanged && !serviceDestroyed) {
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (nm != null) {
+                nm.notify(NOTIF_ID, buildNotification(notifText));
+            }
+        }
+    }
+
     private void setStatus(String s) {
-        Prefs.get(this).edit().putString(Prefs.KEY_STATUS, s).apply();
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        nm.notify(NOTIF_ID, buildNotification(s));
+        setStatusAndNotification(s, s);
+    }
+
+    // ---------------- screen state monitoring ----------------
+
+    private boolean isScreenInteractive() {
+        PowerManager pm = getSystemService(PowerManager.class);
+        return pm == null || pm.isInteractive();
+    }
+
+    private void registerScreenReceiver() {
+        if (screenReceiver != null) return;
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(Intent.ACTION_SCREEN_OFF);
+        filter.addAction(Intent.ACTION_SCREEN_ON);
+        screenReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (intent == null || serviceDestroyed) return;
+                String act = intent.getAction();
+                if (Intent.ACTION_SCREEN_OFF.equals(act)) {
+                    screenInteractive = false;
+                    stopFgWatcher();
+                    submitLifecycle(() -> {
+                        if (!vpnUp || serviceDestroyed) return;
+                        synchronized (rateLock) {
+                            lastFgPkg = null;
+                        }
+                        applyRateForForeground(false);
+                    });
+                } else if (Intent.ACTION_SCREEN_ON.equals(act)) {
+                    screenInteractive = true;
+                    submitLifecycle(() -> {
+                        if (!vpnUp || serviceDestroyed) return;
+                        if (isScreenInteractive()) {
+                            startFgWatcher(vpnGeneration.get());
+                        }
+                    });
+                }
+            }
+        };
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(screenReceiver, filter);
+        }
+    }
+
+    private void unregisterScreenReceiver() {
+        if (screenReceiver == null) return;
+        try {
+            unregisterReceiver(screenReceiver);
+        } catch (Exception ignored) {
+            // Receiver may not be registered.
+        }
+        screenReceiver = null;
     }
 
     // ---------------- network monitoring ----------------
 
+    private void scheduleDebouncedEvaluate() {
+        mainHandler.post(() -> {
+            if (serviceDestroyed) return;
+            if (pendingEvalRunnable != null) {
+                mainHandler.removeCallbacks(pendingEvalRunnable);
+            }
+            pendingEvalRunnable = () -> {
+                pendingEvalRunnable = null;
+                if (!serviceDestroyed) {
+                    submitLifecycle(this::evaluateInternal);
+                }
+            };
+            mainHandler.postDelayed(pendingEvalRunnable, NET_DEBOUNCE_MS);
+        });
+    }
+
+    private void cancelPendingEvaluate() {
+        mainHandler.post(() -> {
+            if (pendingEvalRunnable != null) {
+                mainHandler.removeCallbacks(pendingEvalRunnable);
+                pendingEvalRunnable = null;
+            }
+        });
+    }
+
+    private boolean isVpnTransport(ConnectivityManager cm, Network network) {
+        if (cm == null || network == null) return false;
+        NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+        return caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
+    }
+
     private void registerNetCallback() {
         if (netCallback != null) return;
         ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+        if (cm == null) return;
         netCallback = new ConnectivityManager.NetworkCallback() {
             @Override
+            public void onAvailable(Network network) {
+                if (isVpnTransport(cm, network)) return;
+                scheduleDebouncedEvaluate();
+            }
+
+            @Override
             public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return;
                 boolean metered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
                 if (lastMetered == null || lastMetered != metered) {
                     lastMetered = metered;
-                    evaluate();
+                    scheduleDebouncedEvaluate();
+                }
+            }
+
+            @Override
+            public void onLinkPropertiesChanged(Network network, LinkProperties lp) {
+                if (isVpnTransport(cm, network)) return;
+                if (!vpnUp) return;
+                String candidate = RatePolicy.selectIpv4Dns(lp.getDnsServers());
+                String nextDns = candidate != null ? candidate : RatePolicy.FALLBACK_DNS_IPV4;
+                String cur = currentDns;
+                if (cur != null && !cur.equals(nextDns)) {
+                    scheduleDebouncedEvaluate();
                 }
             }
 
             @Override
             public void onLost(Network network) {
                 lastMetered = null;
+                scheduleDebouncedEvaluate();
             }
         };
         cm.registerDefaultNetworkCallback(netCallback);
@@ -128,238 +423,669 @@ public final class LimiterVpnService extends VpnService {
     private void unregisterNetCallback() {
         if (netCallback == null) return;
         try {
-            getSystemService(ConnectivityManager.class).unregisterNetworkCallback(netCallback);
-        } catch (Exception ignored) {}
+            ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+            if (cm != null) {
+                cm.unregisterNetworkCallback(netCallback);
+            }
+        } catch (Exception ignored) {
+            // Callback may already be unregistered.
+        }
         netCallback = null;
+    }
+
+    private boolean hasActiveUnderlyingNetwork() {
+        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+        if (cm == null) return false;
+        Network n = cm.getActiveNetwork();
+        if (n == null) return false;
+        NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+        return caps != null && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
     }
 
     private boolean isMeteredNow() {
         ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+        if (cm == null) return false;
         Network n = cm.getActiveNetwork();
         if (n == null) return false;
         NetworkCapabilities caps = cm.getNetworkCapabilities(n);
-        if (caps == null) return false;
+        if (caps == null || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return false;
         return !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
     }
 
-    /** Decides whether the VPN should be up, from prefs + current network. */
-    private synchronized void evaluate() {
+    private String resolveActiveIpv4Dns() {
+        try {
+            ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+            if (cm != null) {
+                Network n = cm.getActiveNetwork();
+                if (n != null && !isVpnTransport(cm, n)) {
+                    LinkProperties lp = cm.getLinkProperties(n);
+                    if (lp != null) {
+                        String v4 = RatePolicy.selectIpv4Dns(lp.getDnsServers());
+                        if (v4 != null) {
+                            return v4;
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to inspect active DNS; using fallback", e);
+        }
+        return RatePolicy.FALLBACK_DNS_IPV4;
+    }
+
+    /** Runs exclusively on vpnLifecycleExecutor. */
+    private void evaluateInternal() {
+        if (serviceDestroyed) return;
         if (!Prefs.enabled(this)) {
-            stopVpn();
+            stopVpnInternal("停止中");
             return;
         }
         int mode = Prefs.mode(this);
+        boolean hasNet = hasActiveUnderlyingNetwork();
         boolean want;
-        if (mode == Prefs.MODE_ALWAYS) {
-            want = true;
-        } else if (mode == Prefs.MODE_OFF) {
+        if (mode == Prefs.MODE_OFF) {
             want = false;
+        } else if (mode == Prefs.MODE_ALWAYS) {
+            want = hasNet;
         } else {
-            want = isMeteredNow();
+            want = hasNet && isMeteredNow();
         }
+
         if (want) {
-            startVpn();
+            if (!vpnUp) {
+                startVpnInternal();
+            } else {
+                String activeDns = resolveActiveIpv4Dns();
+                if (currentDns != null && !currentDns.equals(activeDns)) {
+                    Log.i(TAG, "IPv4 DNS changed (" + currentDns + " -> " + activeDns + "); rebuilding VPN");
+                    stopVpnInternal(null);
+                    if (!serviceDestroyed && Prefs.enabled(this)) {
+                        startVpnInternal();
+                    }
+                } else {
+                    applyRateForForeground(true);
+                }
+            }
         } else {
-            stopVpn();
-            setStatus(mode == Prefs.MODE_OFF ? "制限解除モード（VPN停止）" : "Wi-Fi等のため無制限（VPN停止）");
+            String reason;
+            if (mode == Prefs.MODE_OFF) {
+                reason = "制限解除モード（VPN停止）";
+            } else if (!hasNet) {
+                reason = "圏外/オフライン（VPN停止）";
+            } else {
+                reason = "Wi-Fi等のため無制限（VPN停止）";
+            }
+            stopVpnInternal(reason);
         }
+        BandLimiterTileService.requestTileUpdate(this);
     }
 
-    // ---------------- VPN up/down ----------------
+    // ---------------- VPN up/down (vpnLifecycleExecutor only) ----------------
 
     private boolean isInstalled(String pkg) {
         try {
-            getPackageManager().getPackageInfo(pkg, 0);
+            PackageManager pm = getPackageManager();
+            if (Build.VERSION.SDK_INT >= 33) {
+                pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0L));
+            } else {
+                getPackageInfoLegacy(pm, pkg);
+            }
             return true;
         } catch (PackageManager.NameNotFoundException e) {
             return false;
         }
     }
 
-    private String defaultDns() {
-        try {
-            ConnectivityManager cm = getSystemService(ConnectivityManager.class);
-            LinkProperties lp = cm.getLinkProperties(cm.getActiveNetwork());
-            if (lp != null && !lp.getDnsServers().isEmpty()) {
-                return lp.getDnsServers().get(0).getHostAddress();
-            }
-        } catch (Exception ignored) {}
-        return "8.8.8.8";
+    @SuppressWarnings("deprecation")
+    private static void getPackageInfoLegacy(PackageManager pm, String pkg)
+            throws PackageManager.NameNotFoundException {
+        pm.getPackageInfo(pkg, 0);
     }
 
-    private synchronized void startVpn() {
-        if (vpnUp) return;
-        boolean brave = isInstalled(Prefs.PKG_BRAVE);
-        boolean x = isInstalled(Prefs.PKG_X);
-        if (!brave && !x) {
-            setStatus("対象アプリ（Brave / X）が見つかりません");
+    private String randomHex(int numBytes) {
+        byte[] bytes = new byte[numBytes];
+        secureRandom.nextBytes(bytes);
+        char[] chars = new char[numBytes * 2];
+        for (int i = 0; i < numBytes; i++) {
+            int v = bytes[i] & 0xFF;
+            chars[i * 2] = HEX[v >>> 4];
+            chars[i * 2 + 1] = HEX[v & 0x0F];
+        }
+        return new String(chars);
+    }
+
+    private static void closeDetachedFd(int fd) {
+        if (fd < 0) return;
+        try {
+            ParcelFileDescriptor.adoptFd(fd).close();
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to close detached TUN fd=" + fd, e);
+        }
+    }
+
+    private void startVpnInternal() {
+        if (vpnUp || serviceDestroyed) return;
+
+        if (VpnService.prepare(this) != null) {
+            setStatus("VPN許可が必要です");
             return;
         }
-        try {
-            socks = new SocksServer();
-            applyRateForForeground();
-            int port = socks.start();
 
+        List<String> allowed = new ArrayList<>();
+        String selfPkg = getPackageName();
+        for (String pkg : RatePolicy.TARGET_PACKAGES) {
+            // Invariant: NEVER add self package/UID, Spotify, Pudding EQ, or Sakiyomi.
+            if (!selfPkg.equals(pkg) && isInstalled(pkg)) {
+                allowed.add(pkg);
+            }
+        }
+        if (allowed.isEmpty()) {
+            setStatus("対象アプリ（Brave / YouTube / X）が見つかりません");
+            return;
+        }
+
+        SocksServer newSocks = null;
+        int detachedFd = -1;
+        boolean engineStarted = false;
+        try {
+            boolean interactive = isScreenInteractive();
+            screenInteractive = interactive;
+            int initKbps = RatePolicy.resolveKbps(
+                    null,
+                    interactive,
+                    Prefs.braveKbps(this),
+                    Prefs.youtubeKbps(this),
+                    Prefs.xKbps(this));
+            long initBps = RatePolicy.kbpsToBytesPerSec(initKbps);
+
+            String authUser = null;
+            String authPass = null;
+            if (ENABLE_SOCKS_AUTH) {
+                // 12 random bytes = 24 lowercase hex chars ([0-9a-f]); URL-safe for tun2socks.
+                // Never log, persist, or display these credentials.
+                authUser = randomHex(12);
+                authPass = randomHex(12);
+            }
+
+            newSocks = new SocksServer(initBps, initBps, authUser, authPass, (msg, t) -> {
+                if (t != null) Log.w(TAG, msg, t);
+                else Log.w(TAG, msg);
+            });
+            int port = newSocks.start();
+
+            String dns = resolveActiveIpv4Dns();
             Builder b = new Builder();
             b.setSession("BandLimiter");
             b.setMtu(1500);
             b.addAddress("172.19.0.1", 30);
             b.addRoute("0.0.0.0", 0);
-            b.addDnsServer(defaultDns());
-            if (brave) b.addAllowedApplication(Prefs.PKG_BRAVE);
-            if (x) b.addAllowedApplication(Prefs.PKG_X);
-            b.setConfigureIntent(PendingIntent.getActivity(this, 0,
+            b.addDnsServer(dns);
+            for (String pkg : allowed) {
+                b.addAllowedApplication(pkg);
+            }
+            b.setConfigureIntent(PendingIntent.getActivity(
+                    this,
+                    0,
                     new Intent(this, MainActivity.class),
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+
             ParcelFileDescriptor pfd = b.establish();
             if (pfd == null) {
+                newSocks.stop();
                 setStatus("VPNを確立できませんでした");
-                socks.stop();
-                socks = null;
                 return;
             }
-            int fd = pfd.detachFd();
-            int rc = TunEngine.nativeStart(fd, "socks5://127.0.0.1:" + port, 1500, "info");
+
+            detachedFd = pfd.detachFd();
+            String proxyUrl = (authUser != null && authPass != null)
+                    ? ("socks5://" + authUser + ":" + authPass + "@127.0.0.1:" + port)
+                    : ("socks5://127.0.0.1:" + port);
+
+            int rc = TunEngine.nativeStart(detachedFd, proxyUrl, 1500, "info");
             if (rc != 0) {
+                closeDetachedFd(detachedFd);
+                detachedFd = -1;
+                newSocks.stop();
                 setStatus("エンジン起動失敗 (rc=" + rc + ")");
-                socks.stop();
-                socks = null;
                 return;
             }
-            vpnUp = true;
-            setStatus("制限中（従量回線）");
-            startFgWatcher();
-            startStatsWriter();
-        } catch (Exception e) {
-            setStatus("起動エラー: " + e.getMessage());
-            if (socks != null) {
-                socks.stop();
-                socks = null;
+            // Ownership of detachedFd transferred to TunEngine only when rc == 0.
+            detachedFd = -1;
+            engineStarted = true;
+
+            long gen = vpnGeneration.incrementAndGet();
+            synchronized (statsLock) {
+                lastFlushedSessionBytes = 0L;
+                lastFlushedDroppedUdp = 0L;
+            }
+            synchronized (rateLock) {
+                lastFgPkg = null;
+                appliedRateBps = -1L;
+                appliedKbps = 0;
+                appliedAppLabel = null;
+                lastFgSourceWritten = null;
+            }
+            this.socks = newSocks;
+            this.currentDns = dns;
+            this.vpnUp = true;
+
+            Prefs.get(this).edit()
+                    .putLong(Prefs.KEY_SESSION_BYTES, 0L)
+                    .putLong(Prefs.KEY_DROPPED_UDP, 0L)
+                    .putLong(Prefs.KEY_DNS_BYPASS, 0L)
+                    .apply();
+
+            applyRateForForeground(true);
+            if (interactive) {
+                startFgWatcher(gen);
+            }
+            startStatsWriter(gen);
+        } catch (Throwable t) {
+            Log.e(TAG, "Failed to start VPN", t);
+            if (detachedFd >= 0) {
+                closeDetachedFd(detachedFd);
+            }
+            if (newSocks != null) {
+                try {
+                    newSocks.stop();
+                } catch (Throwable ignored) {
+                    // Best-effort cleanup.
+                }
+            }
+            if (engineStarted) {
+                try {
+                    TunEngine.nativeStop();
+                } catch (Throwable ignored) {
+                    // Best-effort cleanup.
+                }
+            }
+            this.socks = null;
+            this.vpnUp = false;
+            this.currentDns = null;
+            String errMsg = t.getMessage();
+            setStatus("起動エラー" + (errMsg != null && !errMsg.isEmpty() ? ": " + errMsg : ""));
+        }
+    }
+
+    private void stopVpnInternal(String statusAfterStop) {
+        vpnGeneration.incrementAndGet();
+        stopFgWatcher();
+        stopStatsWriter();
+
+        SocksServer s = this.socks;
+        this.socks = null;
+
+        // CRITICAL ORDER: Stop SocksServer BEFORE TunEngine.nativeStop() so that
+        // waiting TokenBuckets and loopback sockets close immediately and gVisor's
+        // stack.Wait() inside nativeStop() does not hang.
+        if (s != null) {
+            try {
+                s.stop();
+            } catch (Throwable t) {
+                Log.w(TAG, "SocksServer.stop failed", t);
+            }
+            flushStats(s, true);
+        }
+
+        if (vpnUp) {
+            vpnUp = false;
+            try {
+                TunEngine.nativeStop();
+            } catch (Throwable t) {
+                Log.w(TAG, "TunEngine.nativeStop failed", t);
             }
         }
+
+        currentDns = null;
+        synchronized (rateLock) {
+            lastFgPkg = null;
+            appliedRateBps = -1L;
+            appliedKbps = 0;
+            appliedAppLabel = null;
+            lastFgSourceWritten = null;
+        }
+        synchronized (statsLock) {
+            lastFlushedSessionBytes = 0L;
+            lastFlushedDroppedUdp = 0L;
+        }
+
+        Prefs.get(this).edit()
+                .putInt(Prefs.KEY_CUR_KBPS, 0)
+                .putString(Prefs.KEY_CUR_PKG, "")
+                .apply();
+
+        if (statusAfterStop != null) {
+            setStatus(statusAfterStop);
+        }
     }
 
-    private synchronized void stopVpn() {
-        if (fgThread != null) {
-            fgThread.interrupt();
-            fgThread = null;
-        }
-        if (statsThread != null) {
-            statsThread.interrupt();
-            statsThread = null;
-        }
-        if (vpnUp) {
-            try { TunEngine.nativeStop(); } catch (Throwable ignored) {}
-            vpnUp = false;
-        }
-        if (socks != null) {
-            socks.stop();
-            socks = null;
-        }
-        appliedRateBps = -1;
-        Prefs.get(this).edit().putInt(Prefs.KEY_CUR_KBPS, 0).apply();
-    }
+    // ---------------- per-app rate & foreground detection ----------------
 
-    // ---------------- per-app rate via foreground detection ----------------
+    private void applyRateForForeground(boolean forceStatusRefresh) {
+        SocksServer s = this.socks;
+        if (s == null || !vpnUp) return;
 
-    private void applyRateForForeground() {
-        if (socks == null) return;
+        boolean interactive = screenInteractive && isScreenInteractive();
+        int braveKbps = Prefs.braveKbps(this);
+        int youtubeKbps = Prefs.youtubeKbps(this);
+        int xKbps = Prefs.xKbps(this);
+
         int kbps;
-        if (Prefs.PKG_X.equals(lastFgPkg)) {
-            kbps = Prefs.xKbps(this);
-        } else {
-            kbps = Prefs.braveKbps(this);
+        long bps;
+        String effectivePkg;
+        String appLabel;
+        boolean rateChanged;
+        boolean labelChanged;
+
+        synchronized (rateLock) {
+            effectivePkg = interactive ? lastFgPkg : null;
+            kbps = RatePolicy.resolveKbps(effectivePkg, interactive, braveKbps, youtubeKbps, xKbps);
+            bps = RatePolicy.kbpsToBytesPerSec(kbps);
+            appLabel = interactive ? RatePolicy.displayName(effectivePkg) : "画面オフ・最小レート";
+
+            rateChanged = (bps != appliedRateBps || kbps != appliedKbps);
+            labelChanged = !Objects.equals(appLabel, appliedAppLabel);
+
+            if (rateChanged) {
+                appliedRateBps = bps;
+                appliedKbps = kbps;
+                s.setRateBps(bps, bps);
+            }
+            if (labelChanged) {
+                appliedAppLabel = appLabel;
+            }
         }
-        long bps = kbps * 1000L / 8;
-        if (bps != appliedRateBps) {
-            appliedRateBps = bps;
-            socks.setRateBps(bps);
-            Prefs.get(this).edit().putInt(Prefs.KEY_CUR_KBPS, kbps).apply();
+
+        if (rateChanged || labelChanged || forceStatusRefresh) {
+            String curPkgToStore = (interactive && RatePolicy.isTargetPackage(effectivePkg))
+                    ? effectivePkg
+                    : "";
+            Prefs.get(this).edit()
+                    .putInt(Prefs.KEY_CUR_KBPS, kbps)
+                    .putString(Prefs.KEY_CUR_PKG, curPkgToStore)
+                    .apply();
+
+            String modeTag = (Prefs.mode(this) == Prefs.MODE_ALWAYS) ? "ON固定" : "従量回線";
+            String statusText = "制限中（" + modeTag + "）";
+            String notifText = "制限中: " + kbps + "kbps（" + appLabel + "）";
+            setStatusAndNotification(statusText, notifText);
+            BandLimiterTileService.requestTileUpdate(this);
         }
     }
 
-    private static final Pattern TOP_PKG = Pattern.compile("topResumedActivity=ActivityRecord\\{\\S+ u0 ([a-zA-Z0-9_.]+)/");
+    private void updateFgSourcePref(String source) {
+        boolean changed;
+        synchronized (rateLock) {
+            changed = !Objects.equals(lastFgSourceWritten, source);
+            if (changed) {
+                lastFgSourceWritten = source;
+            }
+        }
+        if (changed) {
+            Prefs.get(this).edit().putString(Prefs.KEY_FG_SOURCE, source).apply();
+        }
+    }
 
-    private String detectForeground() {
+    private String queryForegroundViaUsageStats(long windowMs) {
+        UsageStatsManager usm = getSystemService(UsageStatsManager.class);
+        if (usm == null) return null;
+        long now = System.currentTimeMillis();
+        long start = Math.max(0L, now - windowMs);
+        UsageEvents events = usm.queryEvents(start, now);
+        if (events == null) return null;
+
+        List<ForegroundParser.UsageEventSample> samples = new ArrayList<>();
+        UsageEvents.Event ev = new UsageEvents.Event();
+        while (events.hasNextEvent()) {
+            if (events.getNextEvent(ev) && ev.getEventType() == UsageEvents.Event.ACTIVITY_RESUMED) {
+                samples.add(new ForegroundParser.UsageEventSample(
+                        ev.getPackageName(),
+                        ev.getEventType(),
+                        ev.getTimeStamp()));
+            }
+        }
+        return ForegroundParser.resolveLatestResumed(samples);
+    }
+
+    private static final class DumpsysResult {
+        final boolean ok;
+        final String pkg;
+
+        DumpsysResult(boolean ok, String pkg) {
+            this.ok = ok;
+            this.pkg = pkg;
+        }
+    }
+
+    private DumpsysResult queryForegroundViaDumpsys() {
         Process p = null;
         try {
-            p = Runtime.getRuntime().exec(new String[]{"/system/bin/dumpsys", "activity", "activities"});
+            ProcessBuilder pb = new ProcessBuilder("/system/bin/dumpsys", "activity", "activities");
+            pb.redirectErrorStream(true);
+            p = pb.start();
+
             final Process proc = p;
-            StringBuilder sb = new StringBuilder();
+            final AtomicReference<String> topFound = new AtomicReference<>(null);
+            final AtomicReference<String> resumedFound = new AtomicReference<>(null);
             Thread drain = new Thread(() -> {
-                try (BufferedReader r = new BufferedReader(new InputStreamReader(proc.getInputStream()))) {
+                try (BufferedReader r = new BufferedReader(
+                        new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
                     String line;
                     while ((line = r.readLine()) != null) {
-                        if (line.contains("topResumedActivity")) sb.append(line).append('\n');
+                        if (topFound.get() == null && line.contains("topResumedActivity")) {
+                            String pkg = ForegroundParser.parseDumpsysLine(line);
+                            if (pkg != null) topFound.compareAndSet(null, pkg);
+                        } else if (resumedFound.get() == null && line.contains("mResumedActivity")) {
+                            String pkg = ForegroundParser.parseDumpsysLine(line);
+                            if (pkg != null) resumedFound.compareAndSet(null, pkg);
+                        }
                     }
-                } catch (Exception ignored) {}
-            });
+                } catch (Exception ignored) {
+                    // Stream closed on process termination.
+                }
+            }, "dumpsys-drain");
+            drain.setDaemon(true);
             drain.start();
-            if (!p.waitFor(8, TimeUnit.SECONDS)) {
+
+            if (!p.waitFor(DUMPSYS_TIMEOUT_SEC, TimeUnit.SECONDS)) {
                 p.destroyForcibly();
-                Log.w("BandLimiter", "fg detect timed out; keeping previous rate");
-                return null;
+                Log.w(TAG, "dumpsys foreground detection timed out");
+                return new DumpsysResult(false, null);
             }
-            drain.join(1000);
-            Matcher m = TOP_PKG.matcher(sb.toString());
-            if (m.find()) return m.group(1);
-            return null;
+            drain.join(1000L);
+            if (p.exitValue() != 0) {
+                Log.w(TAG, "dumpsys exited with code " + p.exitValue());
+                return new DumpsysResult(false, null);
+            }
+            String pkg = topFound.get();
+            if (pkg == null) {
+                pkg = resumedFound.get();
+            }
+            return new DumpsysResult(true, pkg);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new DumpsysResult(false, null);
         } catch (Exception e) {
-            // Detection failure (e.g. DUMP permission missing) must not be
-            // indistinguishable from "no target app in foreground".
-            Log.w("BandLimiter", "fg detect failed; keeping previous rate", e);
-            return null;
+            Log.w(TAG, "dumpsys foreground detection failed", e);
+            return new DumpsysResult(false, null);
         } finally {
-            if (p != null) p.destroy();
+            if (p != null) {
+                p.destroyForcibly();
+            }
         }
     }
 
-    private void startFgWatcher() {
-        fgThread = new Thread(() -> {
-            while (!Thread.currentThread().isInterrupted() && vpnUp) {
-                String fg = detectForeground();
-                if (fg != null && (fg.equals(Prefs.PKG_BRAVE) || fg.equals(Prefs.PKG_X))) {
-                    lastFgPkg = fg;
+    private void startFgWatcher(long expectedVpnGen) {
+        long myFgGen = fgGeneration.incrementAndGet();
+        Thread prev = fgThread;
+        if (prev != null) {
+            prev.interrupt();
+        }
+        Thread t = new Thread(() -> {
+            int consecutiveFailures = 0;
+            boolean usageBootstrapped = false;
+            while (!Thread.currentThread().isInterrupted()
+                    && !serviceDestroyed
+                    && vpnUp
+                    && vpnGeneration.get() == expectedVpnGen
+                    && fgGeneration.get() == myFgGen) {
+                boolean interactive = screenInteractive && isScreenInteractive();
+                if (!interactive) {
+                    synchronized (rateLock) {
+                        lastFgPkg = null;
+                    }
+                    applyRateForForeground(false);
+                    return;
                 }
-                applyRateForForeground();
+
+                boolean usingUsageStats = false;
+                if (hasUsageStatsPermission(this)) {
+                    usingUsageStats = true;
+                    try {
+                        boolean needInitialWindow;
+                        synchronized (rateLock) {
+                            needInitialWindow = (lastFgPkg == null);
+                        }
+                        long windowMs = (!usageBootstrapped && needInitialWindow)
+                                ? USAGE_INITIAL_WINDOW_MS
+                                : USAGE_WINDOW_MS;
+                        String pkg = queryForegroundViaUsageStats(windowMs);
+                        usageBootstrapped = true;
+                        updateFgSourcePref("UsageStats");
+                        consecutiveFailures = 0;
+                        // Preserve lastFgPkg when no new ACTIVITY_RESUMED occurred in the
+                        // recent 30s window while the user stays inside the same foreground app.
+                        if (pkg != null) {
+                            synchronized (rateLock) {
+                                lastFgPkg = pkg;
+                            }
+                        }
+                    } catch (Exception e) {
+                        Log.w(TAG, "UsageStats foreground query failed", e);
+                        consecutiveFailures++;
+                        usageBootstrapped = false;
+                        updateFgSourcePref("フォールバック");
+                        synchronized (rateLock) {
+                            lastFgPkg = null;
+                        }
+                    }
+                } else if (checkSelfPermission(android.Manifest.permission.DUMP)
+                        == PackageManager.PERMISSION_GRANTED) {
+                    DumpsysResult res = queryForegroundViaDumpsys();
+                    if (Thread.currentThread().isInterrupted()
+                            || vpnGeneration.get() != expectedVpnGen
+                            || fgGeneration.get() != myFgGen) {
+                        return;
+                    }
+                    if (res.ok) {
+                        consecutiveFailures = 0;
+                        updateFgSourcePref("dumpsys");
+                        synchronized (rateLock) {
+                            lastFgPkg = res.pkg;
+                        }
+                    } else {
+                        consecutiveFailures++;
+                        updateFgSourcePref("フォールバック");
+                        synchronized (rateLock) {
+                            lastFgPkg = null;
+                        }
+                    }
+                } else {
+                    // Neither UsageStats nor DUMP is granted: zero fork/exec, stay at min rate.
+                    consecutiveFailures++;
+                    updateFgSourcePref("フォールバック");
+                    synchronized (rateLock) {
+                        lastFgPkg = null;
+                    }
+                }
+
+                applyRateForForeground(false);
+
+                long delayMs = RatePolicy.nextPollDelayMs(
+                        screenInteractive && isScreenInteractive(),
+                        usingUsageStats,
+                        consecutiveFailures);
+                if (delayMs < 0L) {
+                    return;
+                }
                 try {
-                    Thread.sleep(5000);
+                    Thread.sleep(delayMs);
                 } catch (InterruptedException e) {
                     return;
                 }
             }
         }, "fg-watcher");
-        fgThread.start();
+        fgThread = t;
+        t.start();
+    }
+
+    private void stopFgWatcher() {
+        fgGeneration.incrementAndGet();
+        Thread t = fgThread;
+        fgThread = null;
+        if (t != null) {
+            t.interrupt();
+        }
     }
 
     // ---------------- stats ----------------
 
-    private void startStatsWriter() {
-        statsThread = new Thread(() -> {
-            long lastTotal = 0;
-            while (!Thread.currentThread().isInterrupted() && vpnUp) {
+    private void flushStats(SocksServer s, boolean force) {
+        if (s == null) return;
+        synchronized (statsLock) {
+            long total = s.getBytesDown() + s.getBytesUp();
+            long delta = Math.max(0L, total - lastFlushedSessionBytes);
+            long dropped = s.getDroppedUdpPackets();
+            long dnsBypass = s.getDnsBypassPackets();
+            if (!force && delta == 0L && dropped == lastFlushedDroppedUdp) {
+                return;
+            }
+            lastFlushedSessionBytes = total;
+            lastFlushedDroppedUdp = dropped;
+
+            String today = Prefs.todayDateString();
+            SharedPreferences sp = Prefs.get(this);
+            long todayBytes = sp.getLong(Prefs.KEY_TODAY_BYTES, 0L);
+            if (!today.equals(sp.getString(Prefs.KEY_TODAY_DATE, ""))) {
+                todayBytes = 0L;
+            }
+            sp.edit()
+                    .putLong(Prefs.KEY_SESSION_BYTES, total)
+                    .putLong(Prefs.KEY_TODAY_BYTES, todayBytes + delta)
+                    .putString(Prefs.KEY_TODAY_DATE, today)
+                    .putLong(Prefs.KEY_DROPPED_UDP, dropped)
+                    .putLong(Prefs.KEY_DNS_BYPASS, dnsBypass)
+                    .apply();
+        }
+    }
+
+    private void startStatsWriter(long expectedVpnGen) {
+        stopStatsWriter();
+        Thread t = new Thread(() -> {
+            while (!Thread.currentThread().isInterrupted()
+                    && !serviceDestroyed
+                    && vpnUp
+                    && vpnGeneration.get() == expectedVpnGen) {
                 try {
-                    Thread.sleep(60000);
+                    Thread.sleep(STATS_INTERVAL_MS);
                 } catch (InterruptedException e) {
                     return;
                 }
-                if (socks == null) continue;
-                long total = socks.getBytesDown() + socks.getBytesUp();
-                long delta = total - lastTotal;
-                lastTotal = total;
-                String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
-                android.content.SharedPreferences sp = Prefs.get(this);
-                long todayBytes = sp.getLong(Prefs.KEY_TODAY_BYTES, 0);
-                if (!today.equals(sp.getString(Prefs.KEY_TODAY_DATE, ""))) {
-                    todayBytes = 0;
+                if (vpnGeneration.get() != expectedVpnGen || !vpnUp) {
+                    return;
                 }
-                sp.edit()
-                        .putLong(Prefs.KEY_SESSION_BYTES, total)
-                        .putLong(Prefs.KEY_TODAY_BYTES, todayBytes + Math.max(0, delta))
-                        .putString(Prefs.KEY_TODAY_DATE, today)
-                        .apply();
+                flushStats(this.socks, false);
             }
         }, "stats-writer");
-        statsThread.start();
+        statsThread = t;
+        t.start();
+    }
+
+    private void stopStatsWriter() {
+        Thread t = statsThread;
+        statsThread = null;
+        if (t != null) {
+            t.interrupt();
+        }
     }
 }

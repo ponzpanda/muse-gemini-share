@@ -3,24 +3,32 @@ package app.muse.bandlimiter;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import java.time.LocalDate;
+
 public final class Prefs {
     public static final String FILE = "bandlimiter";
     public static final String KEY_ENABLED = "enabled";
     public static final String KEY_MODE = "mode"; // 0=auto, 1=always, 2=off
     public static final String KEY_BRAVE_KBPS = "brave_kbps";
+    public static final String KEY_YOUTUBE_KBPS = "youtube_kbps";
     public static final String KEY_X_KBPS = "x_kbps";
     public static final String KEY_STATUS = "status";
     public static final String KEY_CUR_KBPS = "cur_kbps";
+    public static final String KEY_CUR_PKG = "cur_pkg";
+    public static final String KEY_FG_SOURCE = "fg_source";
     public static final String KEY_SESSION_BYTES = "session_bytes";
     public static final String KEY_TODAY_BYTES = "today_bytes";
     public static final String KEY_TODAY_DATE = "today_date";
+    public static final String KEY_DROPPED_UDP = "dropped_udp";
+    public static final String KEY_DNS_BYPASS = "dns_bypass";
 
     public static final int MODE_AUTO = 0;
     public static final int MODE_ALWAYS = 1;
     public static final int MODE_OFF = 2;
 
-    public static final String PKG_BRAVE = "com.brave.browser";
-    public static final String PKG_X = "com.twitter.android";
+    public static final String PKG_BRAVE = RatePolicy.PKG_BRAVE;
+    public static final String PKG_YOUTUBE = RatePolicy.PKG_YOUTUBE;
+    public static final String PKG_X = RatePolicy.PKG_X;
 
     private Prefs() {}
 
@@ -33,14 +41,63 @@ public final class Prefs {
     }
 
     public static int mode(Context c) {
-        return get(c).getInt(KEY_MODE, MODE_AUTO);
+        int m = get(c).getInt(KEY_MODE, MODE_AUTO);
+        if (m != MODE_AUTO && m != MODE_ALWAYS && m != MODE_OFF) {
+            return MODE_AUTO;
+        }
+        return m;
     }
 
     public static int braveKbps(Context c) {
-        return get(c).getInt(KEY_BRAVE_KBPS, 500);
+        return RatePolicy.clampKbps(
+                get(c).getInt(KEY_BRAVE_KBPS, RatePolicy.DEFAULT_BRAVE_KBPS),
+                RatePolicy.DEFAULT_BRAVE_KBPS);
+    }
+
+    public static int youtubeKbps(Context c) {
+        return RatePolicy.clampKbps(
+                get(c).getInt(KEY_YOUTUBE_KBPS, RatePolicy.DEFAULT_YOUTUBE_KBPS),
+                RatePolicy.DEFAULT_YOUTUBE_KBPS);
     }
 
     public static int xKbps(Context c) {
-        return get(c).getInt(KEY_X_KBPS, 1000);
+        return RatePolicy.clampKbps(
+                get(c).getInt(KEY_X_KBPS, RatePolicy.DEFAULT_X_KBPS),
+                RatePolicy.DEFAULT_X_KBPS);
+    }
+
+    public static String todayDateString() {
+        return LocalDate.now().toString();
+    }
+
+    public static long todayBytes(Context c) {
+        SharedPreferences sp = get(c);
+        String today = todayDateString();
+        if (!today.equals(sp.getString(KEY_TODAY_DATE, ""))) {
+            return 0L;
+        }
+        return Math.max(0L, sp.getLong(KEY_TODAY_BYTES, 0L));
+    }
+
+    public static String fgSource(Context c) {
+        return get(c).getString(KEY_FG_SOURCE, "未検出");
+    }
+
+    public static String curPkg(Context c) {
+        return get(c).getString(KEY_CUR_PKG, "");
+    }
+
+    public static long droppedUdp(Context c) {
+        return Math.max(0L, get(c).getLong(KEY_DROPPED_UDP, 0L));
+    }
+
+    public static long dnsBypass(Context c) {
+        return Math.max(0L, get(c).getLong(KEY_DNS_BYPASS, 0L));
+    }
+
+    public static String modeLabel(int mode) {
+        if (mode == MODE_ALWAYS) return "ON固定";
+        if (mode == MODE_OFF) return "解除";
+        return "自動";
     }
 }

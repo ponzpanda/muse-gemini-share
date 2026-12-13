@@ -1,43 +1,79 @@
 package app.muse.bandlimiter;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.graphics.Insets;
 import android.net.VpnService;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.view.View;
+import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.CompoundButton;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
+import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.Locale;
 
 import app.bandlimiter.TunEngine;
 
 public final class MainActivity extends Activity {
+    public static final String EXTRA_START_FROM_TILE = "start_from_tile";
+
     private static final int REQ_VPN = 1;
+    private static final int REQ_NOTIF = 2;
+    private static final String STATE_PENDING_START = "pending_start";
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private TextView statusView;
     private TextView statsView;
     private Switch enableSwitch;
+    private RadioGroup modeGroup;
+    private final int[] modeRadioIds = new int[3];
+    private Button usageAccessBtn;
+
+    private String engineVersion;
     private boolean pendingStart = false;
+    private boolean updatingUi = false;
+    private boolean notifRequested = false;
 
     private final Runnable ticker = new Runnable() {
         @Override
         public void run() {
             refreshStatus();
-            handler.postDelayed(this, 1000);
+            handler.postDelayed(this, 1000L);
         }
     };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (savedInstanceState != null) {
+            pendingStart = savedInstanceState.getBoolean(STATE_PENDING_START, false);
+        }
+
+        // Cache native version once per Activity creation (avoids per-second JNI call).
+        try {
+            engineVersion = TunEngine.nativeVersion();
+        } catch (Throwable t) {
+            engineVersion = "エンジン未ロード";
+        }
+
         SharedPreferences sp = Prefs.get(this);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -45,13 +81,11 @@ public final class MainActivity extends Activity {
         root.setPadding(pad, pad, pad, pad);
         // targetSdk 35 is edge-to-edge: keep content clear of the status/nav bars.
         root.setOnApplyWindowInsetsListener((v, insets) -> {
-            if (android.os.Build.VERSION.SDK_INT >= 30) {
-                android.graphics.Insets bars =
-                        insets.getInsets(android.view.WindowInsets.Type.systemBars());
+            if (Build.VERSION.SDK_INT >= 30) {
+                Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
                 v.setPadding(pad, pad + bars.top, pad, pad + bars.bottom);
             } else {
-                v.setPadding(pad, pad + insets.getSystemWindowInsetTop(), pad,
-                        pad + insets.getSystemWindowInsetBottom());
+                applyInsetsLegacy(v, insets, pad);
             }
             return insets;
         });
@@ -62,7 +96,7 @@ public final class MainActivity extends Activity {
         root.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("Brave と X のモバイル通信を絞って、ギガと画質を抑えます。Wi-Fi では自動で無制限になります。");
+        sub.setText("Brave・YouTube・X のモバイル通信を絞って、ギガと画質を抑えます。Wi-Fi では自動で無制限になります。");
         root.addView(sub);
 
         Switch enable = new Switch(this);
@@ -70,12 +104,13 @@ public final class MainActivity extends Activity {
         enable.setText("有効");
         enable.setChecked(sp.getBoolean(Prefs.KEY_ENABLED, false));
         enable.setOnCheckedChangeListener((CompoundButton b, boolean on) -> {
-            sp.edit().putBoolean(Prefs.KEY_ENABLED, on).apply();
+            if (updatingUi) return;
             if (on) {
+                sp.edit().putBoolean(Prefs.KEY_ENABLED, true).apply();
+                BandLimiterTileService.requestTileUpdate(this);
                 startLimiter();
             } else {
-                stopService(new Intent(this, LimiterVpnService.class));
-                refreshStatus();
+                disableLimiter(sp);
             }
         });
         root.addView(enable);
@@ -86,25 +121,51 @@ public final class MainActivity extends Activity {
         root.addView(modeLabel);
 
         RadioGroup modes = new RadioGroup(this);
+        modeGroup = modes;
         String[] modeNames = {"自動（モバイルだけ制限）", "制限ON固定", "制限解除（常時無制限）"};
+        int currentMode = Prefs.mode(this);
         for (int i = 0; i < modeNames.length; i++) {
             RadioButton rb = new RadioButton(this);
             rb.setText(modeNames[i]);
-            rb.setId(View.generateViewId());
+            int id = View.generateViewId();
+            rb.setId(id);
             rb.setTag(i);
+            modeRadioIds[i] = id;
             modes.addView(rb);
-            if (sp.getInt(Prefs.KEY_MODE, Prefs.MODE_AUTO) == i) modes.check(rb.getId());
+            if (currentMode == i) {
+                modes.check(id);
+            }
         }
         modes.setOnCheckedChangeListener((g, id) -> {
+            if (updatingUi) return;
             RadioButton rb = g.findViewById(id);
             if (rb == null) return;
             sp.edit().putInt(Prefs.KEY_MODE, (Integer) rb.getTag()).apply();
-            if (sp.getBoolean(Prefs.KEY_ENABLED, false)) startLimiter();
+            BandLimiterTileService.requestTileUpdate(this);
+            if (Prefs.enabled(this)) {
+                startLimiter();
+            }
         });
         root.addView(modes);
 
-        root.addView(rateRow("Brave（YouTube）の上限", Prefs.KEY_BRAVE_KBPS, new int[]{300, 500, 800}, sp));
-        root.addView(rateRow("X の上限", Prefs.KEY_X_KBPS, new int[]{600, 1000, 1500}, sp));
+        root.addView(rateRow(
+                "Brave の上限",
+                Prefs.KEY_BRAVE_KBPS,
+                RatePolicy.VIDEO_PRESETS_KBPS,
+                RatePolicy.DEFAULT_BRAVE_KBPS,
+                sp));
+        root.addView(rateRow(
+                "YouTube の上限",
+                Prefs.KEY_YOUTUBE_KBPS,
+                RatePolicy.VIDEO_PRESETS_KBPS,
+                RatePolicy.DEFAULT_YOUTUBE_KBPS,
+                sp));
+        root.addView(rateRow(
+                "X の上限",
+                Prefs.KEY_X_KBPS,
+                RatePolicy.X_PRESETS_KBPS,
+                RatePolicy.DEFAULT_X_KBPS,
+                sp));
 
         statusView = new TextView(this);
         statusView.setTextSize(16);
@@ -113,23 +174,105 @@ public final class MainActivity extends Activity {
         statsView = new TextView(this);
         root.addView(statsView);
 
+        usageAccessBtn = new Button(this);
+        usageAccessBtn.setText("使用状況アクセスを設定（省電力推奨）");
+        usageAccessBtn.setOnClickListener(v -> openUsageAccessSettings());
+        root.addView(usageAccessBtn);
+
         Button stopBtn = new Button(this);
         stopBtn.setText("今すぐ停止");
-        stopBtn.setOnClickListener(v -> {
-            sp.edit().putBoolean(Prefs.KEY_ENABLED, false).apply();
-            enable.setChecked(false);
-            stopService(new Intent(this, LimiterVpnService.class));
-        });
+        stopBtn.setOnClickListener(v -> disableLimiter(sp));
         root.addView(stopBtn);
 
         TextView note = new TextView(this);
-        note.setText("初回のみ VPN の許可ダイアログが出ます。前面アプリ連動のレート切替には、PCから DUMP 権限の付与が必要です（未付与時は Brave の上限で固定）。");
+        note.setText("初回のみ VPN の許可ダイアログが出ます。前面アプリ連動は「使用状況へのアクセス」を許可すると省電力（adb不要）で動作し、未許可時は DUMP 権限または最小レートへ自動フォールバックします。画面オフ時はポーリングを停止し最小レートを適用します。Spotify・Pudding EQ・サキヨミは対象外です。");
         root.addView(note);
 
-        setContentView(root);
+        scroll.addView(root);
+        setContentView(scroll);
+
+        if (savedInstanceState == null) {
+            if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_START_FROM_TILE, false)) {
+                handleStartFromTile();
+            } else {
+                maybeRequestNotificationPermission();
+            }
+        }
     }
 
-    private View rateRow(String label, String key, int[] options, SharedPreferences sp) {
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && intent.getBooleanExtra(EXTRA_START_FROM_TILE, false)) {
+            handleStartFromTile();
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putBoolean(STATE_PENDING_START, pendingStart);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static void applyInsetsLegacy(View v, WindowInsets insets, int pad) {
+        v.setPadding(pad, pad + insets.getSystemWindowInsetTop(), pad,
+                pad + insets.getSystemWindowInsetBottom());
+    }
+
+    private void handleStartFromTile() {
+        Prefs.get(this).edit().putBoolean(Prefs.KEY_ENABLED, true).apply();
+        updatingUi = true;
+        try {
+            if (enableSwitch != null) {
+                enableSwitch.setChecked(true);
+            }
+        } finally {
+            updatingUi = false;
+        }
+        startLimiter();
+    }
+
+    private void disableLimiter(SharedPreferences sp) {
+        sp.edit()
+                .putBoolean(Prefs.KEY_ENABLED, false)
+                .putString(Prefs.KEY_STATUS, "停止中")
+                .putInt(Prefs.KEY_CUR_KBPS, 0)
+                .putString(Prefs.KEY_CUR_PKG, "")
+                .apply();
+        updatingUi = true;
+        try {
+            if (enableSwitch != null && enableSwitch.isChecked()) {
+                enableSwitch.setChecked(false);
+            }
+        } finally {
+            updatingUi = false;
+        }
+        stopService(new Intent(this, LimiterVpnService.class));
+        BandLimiterTileService.requestTileUpdate(this);
+        refreshStatus();
+    }
+
+    private void openUsageAccessSettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "使用状況アクセス設定画面を開けませんでした", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void maybeRequestNotificationPermission() {
+        if (notifRequested) return;
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+            notifRequested = true;
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
+        }
+    }
+
+    private View rateRow(String label, String key, int[] options, int defaultKbps, SharedPreferences sp) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         TextView tv = new TextView(this);
@@ -138,19 +281,29 @@ public final class MainActivity extends Activity {
         box.addView(tv);
         RadioGroup rg = new RadioGroup(this);
         rg.setOrientation(RadioGroup.HORIZONTAL);
+        int saved = sp.getInt(key, defaultKbps);
         for (int opt : options) {
             RadioButton rb = new RadioButton(this);
             rb.setText(opt + "kbps");
             rb.setId(View.generateViewId());
             rb.setTag(opt);
             rg.addView(rb);
-            if (sp.getInt(key, options[1]) == opt) rg.check(rb.getId());
+            if (saved == opt) {
+                rg.check(rb.getId());
+            }
         }
         rg.setOnCheckedChangeListener((g, id) -> {
             RadioButton rb = g.findViewById(id);
             if (rb == null) return;
             sp.edit().putInt(key, (Integer) rb.getTag()).apply();
-            if (sp.getBoolean(Prefs.KEY_ENABLED, false)) startLimiter();
+            if (Prefs.enabled(this)) {
+                if (VpnService.prepare(this) == null) {
+                    startForegroundService(new Intent(this, LimiterVpnService.class)
+                            .setAction(LimiterVpnService.ACTION_UPDATE_RATES));
+                } else {
+                    startLimiter();
+                }
+            }
         });
         box.addView(rg);
         return box;
@@ -162,7 +315,8 @@ public final class MainActivity extends Activity {
             pendingStart = true;
             startActivityForResult(prep, REQ_VPN);
         } else {
-            startService(new Intent(this, LimiterVpnService.class));
+            maybeRequestNotificationPermission();
+            startForegroundService(new Intent(this, LimiterVpnService.class));
         }
     }
 
@@ -172,40 +326,70 @@ public final class MainActivity extends Activity {
         if (requestCode == REQ_VPN && pendingStart) {
             pendingStart = false;
             if (resultCode == RESULT_OK) {
-                startService(new Intent(this, LimiterVpnService.class));
+                maybeRequestNotificationPermission();
+                startForegroundService(new Intent(this, LimiterVpnService.class));
             } else {
-                // Denied: flip the switch back off (its listener persists the
-                // flag and stops the service) instead of rebuilding the screen.
-                if (enableSwitch != null) {
-                    enableSwitch.setChecked(false);
-                } else {
-                    Prefs.get(this).edit().putBoolean(Prefs.KEY_ENABLED, false).apply();
-                }
-                refreshStatus();
+                disableLimiter(Prefs.get(this));
             }
         }
     }
 
     private void refreshStatus() {
         SharedPreferences sp = Prefs.get(this);
+
+        // Synchronize controls when service/notification/tile changed state externally.
+        updatingUi = true;
+        try {
+            boolean enabled = Prefs.enabled(this);
+            if (enableSwitch != null && enableSwitch.isChecked() != enabled) {
+                enableSwitch.setChecked(enabled);
+            }
+            int mode = Prefs.mode(this);
+            if (modeGroup != null && mode >= 0 && mode < modeRadioIds.length) {
+                int targetId = modeRadioIds[mode];
+                if (modeGroup.getCheckedRadioButtonId() != targetId) {
+                    modeGroup.check(targetId);
+                }
+            }
+        } finally {
+            updatingUi = false;
+        }
+
+        if (usageAccessBtn != null) {
+            boolean hasUsage = LimiterVpnService.hasUsageStatsPermission(this);
+            usageAccessBtn.setVisibility(hasUsage ? View.GONE : View.VISIBLE);
+        }
+
         String st = sp.getString(Prefs.KEY_STATUS, "停止中");
         int cur = sp.getInt(Prefs.KEY_CUR_KBPS, 0);
-        statusView.setText("状態: " + st + (cur > 0 ? "（現在 " + cur + "kbps）" : ""));
-        long session = sp.getLong(Prefs.KEY_SESSION_BYTES, 0);
-        long today = sp.getLong(Prefs.KEY_TODAY_BYTES, 0);
-        String ver;
-        try {
-            ver = TunEngine.nativeVersion();
-        } catch (Throwable t) {
-            ver = "エンジン未ロード";
+        String curPkg = Prefs.curPkg(this);
+        String appSuffix = "";
+        if (cur > 0) {
+            String appLabel = RatePolicy.displayName(curPkg.isEmpty() ? null : curPkg);
+            appSuffix = "（現在 " + cur + "kbps / " + appLabel + "）";
         }
-        statsView.setText("このセッションの転送量: " + fmt(session) + "\n今日の転送量: " + fmt(today) + "\nエンジン: " + ver);
+        statusView.setText("状態: " + st + appSuffix);
+
+        long session = Math.max(0L, sp.getLong(Prefs.KEY_SESSION_BYTES, 0L));
+        long today = Prefs.todayBytes(this);
+        String fgSource = Prefs.fgSource(this);
+        long droppedUdp = Prefs.droppedUdp(this);
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("このセッションの転送量: ").append(fmt(session)).append('\n');
+        sb.append("今日の転送量: ").append(fmt(today)).append('\n');
+        sb.append("前面検出方式: ").append(fgSource).append('\n');
+        if (droppedUdp > 0L) {
+            sb.append("UDP早期ドロップ: ").append(droppedUdp).append(" パケット\n");
+        }
+        sb.append("エンジン: ").append(engineVersion);
+        statsView.setText(sb.toString());
     }
 
     private static String fmt(long bytes) {
-        if (bytes < 1024) return bytes + " B";
-        if (bytes < 1024 * 1024) return String.format("%.1f KB", bytes / 1024.0);
-        return String.format("%.1f MB", bytes / (1024.0 * 1024.0));
+        if (bytes < 1024L) return bytes + " B";
+        if (bytes < 1024L * 1024L) return String.format(Locale.US, "%.1f KB", bytes / 1024.0);
+        return String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0));
     }
 
     @Override
@@ -214,9 +398,8 @@ public final class MainActivity extends Activity {
         handler.post(ticker);
         // If enabled but the service is not running (e.g. right after an app
         // update killed the process), bring it back without a manual toggle.
-        SharedPreferences sp = Prefs.get(this);
-        if (sp.getBoolean(Prefs.KEY_ENABLED, false) && VpnService.prepare(this) == null) {
-            startService(new Intent(this, LimiterVpnService.class));
+        if (Prefs.enabled(this) && VpnService.prepare(this) == null) {
+            startForegroundService(new Intent(this, LimiterVpnService.class));
         }
     }
 

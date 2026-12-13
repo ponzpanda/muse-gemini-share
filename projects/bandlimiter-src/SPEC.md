@@ -1,66 +1,77 @@
-# 帯域調節アプリ 仕様書 v0.1（2026-12-08）
+# 帯域調節アプリ 仕様書 v0.7（2026-12-14）
 
-パッケージ: app.muse.bandlimiter / アプリ名: BandLimiter（仮）
+パッケージ: `app.muse.bandlimiter` / アプリ名: BandLimiter
 対象端末: Pixel 9（Android 16/17, arm64, 非root）
 目的: OCN モバイル ONE（10GB/月）の月末速度制限を回避するため、ギガ消費の主因アプリの
-モバイル通信速度を絞り、適応的ビットレートで低画質に落とさせる。実際には賭けない等の
-他プロジェクト制約とは無関係。
+モバイル通信速度を絞り、適応的ビットレート（ABR）で低画質に落とさせる。
 
 ## 1. 要件（ユーザー確定事項）
-R1. 制限対象は指定アプリのみ。初期対象は Brave（実質YouTube）と X。
-R2. Brave: 144p〜240p が途切れず再生できる速度にする。上限の初期値は 500kbps、
-    プリセット 300 / 500 / 800kbps で実機検証して決める。
-R3. X: 画像と動画はちゃんと見れるが無駄に高画質にしない。上限の初期値は 1Mbps。
-R4. 自動切替: 従量回線（モバイル）でのみ制限し、非従量（Wi-Fi）では無制限にする。
-    判定は NetworkCapabilities の NET_CAPABILITY_NOT_METERED を使う（SSIDリストに依存しない）。
-R5. モードは3つ: (a) 自動（既定） (b) 制限ON固定 (c) 制限解除（常時無制限＝VPN停止）。
-    切替はアプリ内トグル＋可能ならクイック設定タイル。
-R6. 省電力設計: 制限が効いていないとき（Wi-Fi / 解除モード）は VPN を確立しない
-    （転送コストゼロ）。監視はネットワークコールバックのみでポーリングしない。
-R7. Google による VPN は使わない（端末側で無効化済み）。本アプリが唯一の VPN。
-R8. Spotify は対象に含めない（MUSICカウントフリー対象。2026-12-16 適用開始）。
-    対象外アプリのトラフィックは tun を通さない（addAllowedApplication 方式）。
-R9. 自作アプリ（Pudding EQ / サキヨミ）は対象に含めない。
-R10. 解除・停止が即時できること。アプリを止めれば通常通信に完全に戻ること（可逆性）。
+- **R1. 制限対象は指定アプリのみ**: Brave（`com.brave.browser`）、公式 YouTube（`com.google.android.youtube`）、X（`com.twitter.android`）の 3 アプリ。`AndroidManifest.xml` の `<queries>` に明示し、インストール済み対象のみ `VpnService.Builder.addAllowedApplication()` で取り込む。
+- **R2. 動画アプリ（Brave / 公式 YouTube）**: 144p〜240p が途切れず再生できる速度にする。Brave・YouTube それぞれ独立設定とし、上限の初期値は各 500kbps、プリセットは `300 / 500 / 800kbps`。
+- **R3. X**: 画像と動画は視聴できるが無駄に高画質にしない。上限の初期値は 1000kbps、プリセットは `600 / 1000 / 1500kbps`。
+- **R4. 自動切替**: 従量回線（モバイル）でのみ制限し、非従量（Wi-Fi）では無制限にする。判定は `NetworkCapabilities.NET_CAPABILITY_NOT_METERED` を使う（SSID リスト非依存）。`onLost()`・境界チャタリング対策として 1500ms デバウンス後に再評価し、圏外/機内モード時は VPN を停止する。
+- **R5. モードは3つ**: (a) 自動（既定） (b) 制限ON固定 (c) 制限解除（常時無制限＝VPN停止）。アプリ内 UI と **クイック設定タイル（`BandLimiterTileService`）** の双方から切替可能。
+- **R6. 省電力設計**: 制限が効いていないとき（Wi-Fi / 解除モード / オフライン）は VPN を確立しない（転送コストゼロ）。前面検出は画面オフ時に完全停止し、画面オン時も `UsageStatsManager` を第 1 優先として `fork/exec` を排除する。
+- **R7. Google による VPN は使わない**: 端末側で無効化済み。本アプリが唯一の VPN。
+- **R8. Spotify は対象に含めない**: MUSIC カウントフリー対象。対象外アプリのトラフィックは `tun` を通さない（`addAllowedApplication` 方式）。
+- **R9. 自作アプリ（Pudding EQ / サキヨミ）は対象に含めない**。
+- **R10. 可逆性**: 通知アクション・アプリ UI・クイック設定タイルから即時停止でき、停止すれば通常通信に完全に戻る。
 
-## 2. 方式
-- VpnService + addAllowedApplication(対象アプリ) で対象アプリの通信だけを tun に取り込む。
-- tun の転送エンジン（tun2socks 系、別途スパイクで確定）→ ローカル SOCKS5 サーバー（自作）。
-- SOCKS5 リレーにトークンバケット（バースト許容つき）を実装し、アプリ別レートを適用する。
-  ※ tun 経由ではアプリ識別ができないため、アプリ別レートは「前面アプリ連動」で実現する:
-  DUMP 権限で前面アプリを検出し、Brave 前面時は Brave のレート、X 前面時は X のレート、
-  どちらでもない場合は小さい方のレートを適用する（バックグラウンド再生は Brave 前提）。
-  前面検出が使えない環境では単一レート（500kbps）にフォールバックする。
-- 上流ソケットは VpnService.protect() で保護する（ループ防止）。
-- DNS: tun の DNS は端末の既定 DNS を使い、SOCKS 側で名前解決する（リーク・カウントフリーへの影響なし）。
+## 2. 方式（v0.7 現行エンジン互換アーキテクチャ）
+### 2.1 データプレーン（既存 `libtun2socks.so` 完全互換）
+- `VpnService` + `addAllowedApplication(対象アプリ)` で対象 3 アプリの IPv4 通信のみを `tun0`（`172.19.0.1/30`, `0.0.0.0/0`, MTU 1500）へ取り込む。
+- `app.bandlimiter.TunEngine`（Go `tun2socks v2.7.0`, `c-shared` + JNI）→ ループバック SOCKS5（`127.0.0.1:<ephemeral>`, セッション毎ランダム 24 文字 hex の RFC 1929 認証、`ENABLE_SOCKS_AUTH` 定数で 1 行切替可能）→ Java `SocksServer` → 上流直通。
+- **GCRA / 予約型 FIFO ペーサー（`TokenBucket`）**: 従来の `synchronized` + 100ms 固定ポーリングを撤廃し、短ロックで送信可能時刻を予約→ロック外で `LockSupport.parkNanos` 待機。バースト容量は `max(rateBps * 0.5, 16384B)`、TCP は 4KB チャンクでペーシングし、大チャンク飢餓と thundering herd を根治。
+- **DNS（UDP/53）完全バイパス**: 宛先または送信元ポート 53 の UDP パケットはトークンバケットを通さず即時中継し、動画再生でバケット枯渇中でも名前解決が詰まらないようにする。
+- **QUIC / UDP 最適化（公式 YouTube 対応）**:
+  - `UdpRelaySession` により `relay` と `upstream` 両ソケットを一元管理し、TCP 制御切断・60 秒無通信タイムアウト・`stop()` の全経路で確実にクローズ（v0.6 の `upstream` 永久リークを根治）。
+  - `upstream.setReceiveBufferSize(24576)` でカーネル滞留遅延（bufferbloat）を抑制。
+  - 下り非 DNS パケットは `tryAcquireWithMaxWait(len, 400ms)` で 400ms 超の過負荷滞留時に早期ドロップ（QUIC PTO 連鎖・再送ループ防止）。
+  - 上り非 DNS の極小パケット（`<= 128B`, QUIC ACK 等）は上りバケットをバイパス（統計には計上）し、ACK 遅延による BBR 誤推定を防ぐ。
+  - スレッド内 UDP バッファ再利用・有界スレッドプール・`SO_TIMEOUT`（ハンドシェイク 10s / TCP 180s / UDP 60s）でリソース枯渇を防止。
+- **VPN ライフサイクルと停止安全性**:
+  - VPN の開始・停止・再構築は単一スレッド `vpnLifecycleExecutor` で直列化し、メインスレッド ANR を防止。
+  - 停止時は必ず **`SocksServer.stop()` を `TunEngine.nativeStop()` より先に実行**し、待機中スレッドとループバックソケットを即時閉じることで gVisor `stack.Wait()` のハングを防ぐ。
+  - `TunEngine.nativeStart()` が非 0 を返した場合は `detachFd()` 済み FD を `ParcelFileDescriptor.adoptFd(fd).close()` で確実に閉じる。
+- **DNS 選定とネットワーク切替追従**:
+  - `RatePolicy.selectIpv4Dns()` でアクティブ回線の IPv4 DNS のみを選択（IPv6 DNS 誤選択を防止、未取得時は `8.8.8.8`）。
+  - `onLinkPropertiesChanged()` で IPv4 DNS の変化を検知し、`MODE_ALWAYS` 稼働中の Wi-Fi ⇔ モバイル切替等でも VPN を安全に再構築する。
+
+### 2.2 前面検出・非前面最小レート・画面オフ連動
+- **優先度 1: `UsageStatsManager.queryEvents()`**（`PACKAGE_USAGE_STATS` / 「使用状況へのアクセス」）：adb 不要・`fork/exec` ゼロ。初回（コールドスタート/画面オン復帰直後）は 30 分窓、定常時は直近 30 秒の `ACTIVITY_RESUMED` イベントを `ForegroundParser.resolveLatestResumed()` で解析（3 秒間隔）。
+- **優先度 2: `dumpsys activity activities`**（未許可時フォールバック）：`DUMP` 権限を事前チェックした上で `ProcessBuilder.redirectErrorStream(true)` + 8 秒タイムアウトで実行し、`ForegroundParser.parseDumpsysLine()`（マルチユーザ `u\d+` 対応）で解析（5 秒間隔）。
+- **優先度 3: フォールバック**: 両権限とも未付与時は `fork/exec` を行わず最小レートを適用（失敗時は指数バックオフ上限 30 秒）。
+- **非前面・画面オフ時のルール（`RatePolicy.resolveKbps`）**:
+  - 対象 3 アプリ以外のアプリが前面のときは **最小レート（`min(brave, youtube, x)`）** を適用する。
+  - `ACTION_SCREEN_OFF` / `PowerManager.isInteractive() == false` のときは **ポーリングを即時完全停止し、最小レートを適用**する（X 閲覧直後に画面オフして YouTube / Brave をバックグラウンド再生しても X の 1000kbps が残留しない）。`ACTION_SCREEN_ON` で即時 1 回検出してポーリングを再開する。
+- **UI / 操作性**:
+  - `MainActivity` は `ScrollView` ラップ、レート変更時は `ACTION_UPDATE_RATES` により VPN 再起動・再認証なしで即時レート反映。
+  - 通知には適用中レート・対象アプリ名・停止アクションを表示（文言変化時のみ更新）。
+  - `BandLimiterTileService` は `停止 → 自動 → ON固定 → 解除 → 停止` を循環切替し、VPN 未許可時のみ API 34+ 準拠の `startActivityAndCollapse(PendingIntent)` で `MainActivity` を開く。
+  - `BootReceiver` は `ACTION_BOOT_COMPLETED` を厳密検証し、`enabled && mode != MODE_OFF` なら Wi-Fi 起動時でも `startForegroundService()` で監視サービスを起動（起動後の Wi-Fi → モバイル自動切替を維持）。
 
 ## 3. 受け入れ基準
-A1. 実機（Pixel 9）で、モバイル回線＋制限ON のとき Brave の YouTube が 240p 以下に落ち、
-    途切れず再生できる（実測: 再生画質表示とバッファ切れ回数）。
-A2. 実測スループット（制限対象アプリの通信）が設定上限の ±20% に収まる。
-A3. Wi-Fi に接続すると自動で無制限になり（VPN が落ちる）、高画質再生に戻る。
-A4. 制限解除モードで VPN が完全に停止し、通常通信と変わらない。
-A5. 対象外アプリ（Spotify / LINE / Chrome 等）の通信が制限の影響を受けない。
-A6. 24時間常駐してもアプリ自身の電池消費が batterystats の上位に来ない
-    （目安: 最終充電以降の CPU 時間が 10分未満／日）。
-A7. VPN 停止・アプリ終了で端末の通信が壊れない（復帰確認）。
+- **A1.** Pixel 9 実機・モバイル回線＋制限 ON で、Brave の YouTube および公式 YouTube アプリが 240p 以下に収束し、途切れず再生できる。
+- **A2.** 実測スループット（制限対象アプリ）が設定上限の ±20% に収まる。
+- **A3.** Wi-Fi 接続で自動的に VPN が停止して無制限へ戻り、モバイル復帰で再制限される（再起動直後の Wi-Fi 起動からの遷移含む）。
+- **A4.** 制限解除モードおよび停止操作（UI / 通知 / QS タイル）で VPN が完全停止し、通常通信に戻る。
+- **A5.** 対象外アプリ（Spotify / Pudding EQ / サキヨミ / LINE / Chrome 等）の通信が影響を受けない。
+- **A6.** 画面オフ中は前面検出ポーリングが完全停止し最小レートへ落ちる。24 時間常駐しても電池消費が上位に来ない（目安: CPU 時間 10 分未満/日）。
+- **A7.** `MODE_ALWAYS` 稼働中に Wi-Fi ⇔ モバイル切替しても DNS 追従により名前解決不能にならない。
+- **A8.** VPN 停止・アプリ終了で端末の通信が壊れない（可逆性確認）。
 
-## 3.5 設計メモ（レビュー指摘を受けて明文化）
-- JNI ブリッジクラス `app.bandlimiter.TunEngine` のパッケージは、ネイティブ側の
-  JNI シンボル名と一致させるため意図的にアプリ本体（app.muse.bandlimiter）と
-  分けている。改名はエンジン再ビルドとセットでのみ可。詳細は engine-spike/ENGINE.md。
-- 自アプリの UID は VPN の allowed リストに決して入れない（不変条件）。このため
-  SOCKS 上流ソケットは VPN の外を直接通信し、protect() は不要という設計。
-  allowed リストに自 UID を追加する変更はこの前提を壊すので禁止。
-- VPN は IPv4 のみ。対象アプリの IPv6 は、実測した dumpsys で `::/0 unreachable`
-  ルートが入ることが確認できており、制限を迂回せず遮断側に倒れる（対象アプリが
-  IPv6 必須の通信先を使う場合は繋がらない可能性が残る）。
+## 3.5 設計メモ（不変条件・制約）
+- JNI ブリッジ `app.bandlimiter.TunEngine` のパッケージは、既存 `libtun2socksjni.so` の JNI シンボル名と一致させるため意図的に `app.muse.bandlimiter` と分離している。リネームは `.so` 再ビルドとセットでのみ可能。
+- 自アプリの UID は `addAllowedApplication` に決して入れない（不変条件）。これにより `SocksServer` の上流ソケットは VPN の外を直接通信し `protect()` 不要という前提を維持する。
+- VPN は IPv4 のみ維持する（対象アプリの IPv6 は `::/0 unreachable` で遮断側に倒れる）。主用途の OCN モバイル ONE が IPv4 専用であるため、常時 IPv6 化すると Happy Eyeballs 試行で初動遅延・ハングを招く逆効果がある。
+- 前面検出方式の既知の限界: YouTube の PiP（ピクチャインピクチャ）や分割画面で X と同時表示した場合、前面アプリ 1 系統のレートが共有される。真の解決は次期 v2 Engine の per-UID 制御で対応する。
 
-## 4. ビルド・運用
-- Pudding EQ と同じ手動パイプライン（VM の JDK17 + Android SDK 36、Gradle 不使用）。
-  前提環境：~/workspace/tools/env.sh が指す JDK17 と Android SDK 36
-  （build-tools 36.0.0、platforms android-36）が VM 上に用意されていること。
-- 署名は本プロジェクト専用の debug.keystore（pass: android）を生成して固定する。
-- 実機テストは PC 経由 adb（USB接続の Pixel 9）で行う。
-- 完成後は独立レビュー役プロトコル v0.3.1 の審査パック（本仕様＋コード＋実測ログ＋本基準）で
-  レビューを通し、指摘に対応してから再テストする。
+## 4. 次期ロードマップ（v2 Engine）
+既存 `libtun2socks.so` 互換の v0.7 とは別に、Muse Linux VM（Go 1.26.3 / NDK r27d）で `.so` を再ビルドできる段階で以下を適用する v2 Engine 設計を進めている：
+- `tun2socks` の `engine.Start()`（`log.Fatalf` 残余リスク）を廃し、`fdbased.Open` + `core.CreateStack` + カスタム `TransportHandler` で直接 dial（ループバック SOCKS5 と Java `SocksServer` を完全撤廃）。
+- フロー開始時に 1 回だけ JNI 経由で `ConnectivityManager.getConnectionOwnerUid()`（API 29+、追加権限不要）を呼び出し、**真の per-UID 帯域制御**（PiP・分割画面・裏再生の完全独立制御、前面ポーリング完全廃止）を実現。
+
+## 5. ビルド・運用
+- 手動ビルドパイプライン（JDK 17 + Android SDK 36, `build-tools 36.0.0`, `platforms/android-36`, `minSdk 29`, `targetSdk 35`, Gradle 不使用）。
+- `build.sh` は `engine/build/` と `engine-spike/build/` の双方から `libtun2socks.so` / `libtun2socksjni.so` を自動探索する。
+- 署名は Muse 側保管の専用 `debug.keystore` で行う（共有リポジトリに鍵・`.so`・完成 APK は置かない）。

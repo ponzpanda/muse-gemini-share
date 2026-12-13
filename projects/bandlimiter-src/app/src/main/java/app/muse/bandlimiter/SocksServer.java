@@ -4,46 +4,219 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.ConnectException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.NoRouteToHostException;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketException;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
-import android.util.Log;
-
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Minimal SOCKS5 server on 127.0.0.1: CONNECT + UDP ASSOCIATE, no auth.
- * All relayed bytes pass through token buckets (down / up) whose rate the
- * VpnService adjusts dynamically. Our own process is not an allowed VPN app,
- * so upstream sockets go direct and need no protect().
+ * Pure Java SOCKS5 server on 127.0.0.1 supporting CONNECT and UDP ASSOCIATE.
+ *
+ * Features for BandLimiter v0.7:
+ * - Optional RFC 1929 Username/Password authentication (constant-time comparison).
+ * - Reservation-based GCRA TokenBucket pacing with 4096B TCP chunks.
+ * - Complete UDP ASSOCIATE lifecycle tracking (zero upstream socket/thread leaks).
+ * - DNS (UDP/53) complete bypass (upstream and downstream).
+ * - QUIC/UDP optimization: 24KB upstream SO_RCVBUF, 400ms downstream early drop,
+ *   <=128B upstream ACK bypass, and per-thread reusable buffers.
+ * - Bounded worker thread pool and socket timeouts across handshake, TCP, and UDP.
  */
 public final class SocksServer {
-    private final TokenBucket downBucket = new TokenBucket();
-    private final TokenBucket upBucket = new TokenBucket();
+    public static final int DEFAULT_DNS_PORT = 53;
+
+    private static final int SOCKS_VERSION = 5;
+    private static final byte METHOD_NO_AUTH = 0x00;
+    private static final byte METHOD_USER_PASS = 0x02;
+    private static final byte METHOD_NO_ACCEPTABLE = (byte) 0xFF;
+
+    private static final int RFC1929_VERSION = 0x01;
+    private static final byte RFC1929_SUCCESS = 0x00;
+    private static final byte RFC1929_FAILURE = 0x01;
+
+    private static final int CMD_CONNECT = 1;
+    private static final int CMD_UDP_ASSOCIATE = 3;
+
+    private static final int ATYP_IPV4 = 1;
+    private static final int ATYP_DOMAIN = 3;
+    private static final int ATYP_IPV6 = 4;
+
+    private static final int REP_SUCCESS = 0x00;
+    private static final int REP_GENERAL_FAILURE = 0x01;
+    private static final int REP_HOST_UNREACHABLE = 0x04;
+    private static final int REP_CONNECTION_REFUSED = 0x05;
+    private static final int REP_COMMAND_NOT_SUPPORTED = 0x07;
+    private static final int REP_ADDRESS_TYPE_NOT_SUPPORTED = 0x08;
+
+    private static final int MAX_WORKER_THREADS = 128;
+    private static final int HANDSHAKE_TIMEOUT_MS = 10_000;
+    private static final int CONNECT_TIMEOUT_MS = 15_000;
+    private static final int TCP_IDLE_TIMEOUT_MS = 180_000;
+    private static final long TCP_IDLE_TIMEOUT_NS = TimeUnit.MILLISECONDS.toNanos(TCP_IDLE_TIMEOUT_MS);
+    private static final long TCP_HALF_CLOSE_GRACE_MS = 2_000L;
+    private static final int UDP_IDLE_TIMEOUT_MS = 60_000;
+    private static final long UDP_IDLE_TIMEOUT_NS = TimeUnit.MILLISECONDS.toNanos(UDP_IDLE_TIMEOUT_MS);
+
+    private static final int TCP_CHUNK_SIZE = 4096;
+    private static final int UDP_UPSTREAM_RCVBUF = 24576;
+    private static final long UDP_DOWN_MAX_WAIT_NS = 400_000_000L;
+    private static final int UDP_UP_ACK_BYPASS_BYTES = 128;
+    private static final int UDP_MAX_PAYLOAD = 65535;
+    private static final int UDP_MAX_HEADER_BYTES = 22; // 4 + 16 (IPv6) + 2
+    private static final int UDP_MAX_SOCKS_HEADER_BYTES = 4 + 1 + 255 + 2;
+
+    private static final InetAddress LOOPBACK_IPV4;
+    private static final InetAddress UNSPECIFIED_IPV4;
+
+    static {
+        try {
+            LOOPBACK_IPV4 = InetAddress.getByAddress(new byte[]{ 127, 0, 0, 1 });
+            UNSPECIFIED_IPV4 = InetAddress.getByAddress(new byte[]{ 0, 0, 0, 0 });
+        } catch (UnknownHostException e) {
+            throw new ExceptionInInitializerError(e);
+        }
+    }
+
+    public interface Logger {
+        void warn(String msg, Throwable t);
+    }
+
+    private final TokenBucket downBucket;
+    private final TokenBucket upBucket;
+    private final boolean authEnabled;
+    private final byte[] authUserBytes;
+    private final byte[] authPassBytes;
+    private final Logger logger;
+
     private final AtomicLong bytesDown = new AtomicLong();
     private final AtomicLong bytesUp = new AtomicLong();
-    private final Set<Socket> openSockets = ConcurrentHashMap.newKeySet();
-    private final Set<DatagramSocket> openUdp = ConcurrentHashMap.newKeySet();
+    private final AtomicLong droppedUdpPackets = new AtomicLong();
+    private final AtomicLong dnsBypassPackets = new AtomicLong();
 
-    private ServerSocket server;
+    private final Set<Socket> openSockets = ConcurrentHashMap.newKeySet();
+    private final Set<UdpRelaySession> udpSessions = ConcurrentHashMap.newKeySet();
+
+    private volatile int dnsPort = DEFAULT_DNS_PORT;
     private volatile boolean running = false;
+    private volatile ExecutorService workerPool;
+    private ServerSocket server;
     private Thread acceptThread;
 
+    public SocksServer() {
+        this(0L, 0L, null, null, null);
+    }
+
+    public SocksServer(long downBps, long upBps) {
+        this(downBps, upBps, null, null, null);
+    }
+
+    public SocksServer(long downBps, long upBps, String authUser, String authPass, Logger logger) {
+        this.downBucket = new TokenBucket(downBps);
+        this.upBucket = new TokenBucket(upBps);
+        this.logger = logger;
+
+        boolean useAuth = authUser != null && !authUser.isEmpty()
+                && authPass != null && !authPass.isEmpty();
+        if (useAuth) {
+            byte[] u = authUser.getBytes(StandardCharsets.UTF_8);
+            byte[] p = authPass.getBytes(StandardCharsets.UTF_8);
+            if (u.length > 255 || p.length > 255) {
+                throw new IllegalArgumentException("SOCKS5 auth user/pass must be <= 255 UTF-8 bytes");
+            }
+            this.authEnabled = true;
+            this.authUserBytes = u;
+            this.authPassBytes = p;
+        } else {
+            this.authEnabled = false;
+            this.authUserBytes = null;
+            this.authPassBytes = null;
+        }
+    }
+
+    /** Starts listening on 127.0.0.1 with an ephemeral port and returns the bound port. */
+    public synchronized int start() throws IOException {
+        if (running && server != null) {
+            return server.getLocalPort();
+        }
+        ServerSocket srv = new ServerSocket();
+        try {
+            srv.bind(new InetSocketAddress(LOOPBACK_IPV4, 0));
+        } catch (IOException e) {
+            try { srv.close(); } catch (IOException ignored) {}
+            throw e;
+        }
+
+        downBucket.reset();
+        upBucket.reset();
+
+        AtomicInteger threadSeq = new AtomicInteger(1);
+        ThreadFactory tf = r -> {
+            Thread t = new Thread(r, "socks-worker-" + threadSeq.getAndIncrement());
+            t.setDaemon(true);
+            return t;
+        };
+        ExecutorService pool = new ThreadPoolExecutor(
+                0,
+                MAX_WORKER_THREADS,
+                30L,
+                TimeUnit.SECONDS,
+                new SynchronousQueue<>(),
+                tf,
+                new ThreadPoolExecutor.AbortPolicy());
+
+        this.server = srv;
+        this.workerPool = pool;
+        this.running = true;
+
+        Thread accept = new Thread(this::acceptLoop, "socks-accept");
+        accept.setDaemon(true);
+        this.acceptThread = accept;
+        accept.start();
+        return srv.getLocalPort();
+    }
+
+    public void setRateBps(long downBps, long upBps) {
+        downBucket.setRateBps(downBps);
+        upBucket.setRateBps(upBps);
+    }
+
     public void setRateBps(long bps) {
-        downBucket.setRateBps(bps);
-        upBucket.setRateBps(bps);
+        setRateBps(bps, bps);
     }
 
     public long getRateBps() {
         return downBucket.getRateBps();
+    }
+
+    public long getDownRateBps() {
+        return downBucket.getRateBps();
+    }
+
+    public long getUpRateBps() {
+        return upBucket.getRateBps();
     }
 
     public long getBytesDown() {
@@ -54,41 +227,137 @@ public final class SocksServer {
         return bytesUp.get();
     }
 
-    /** Starts listening on an ephemeral port; returns the port. */
-    public synchronized int start() throws IOException {
-        if (running) return server.getLocalPort();
-        server = new ServerSocket();
-        server.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0));
-        running = true;
-        acceptThread = new Thread(this::acceptLoop, "socks-accept");
-        acceptThread.start();
-        return server.getLocalPort();
+    public long getDroppedUdpPackets() {
+        return droppedUdpPackets.get();
     }
 
+    public long getDnsBypassPackets() {
+        return dnsBypassPackets.get();
+    }
+
+    public int getActiveUdpSessions() {
+        return udpSessions.size();
+    }
+
+    /** Package-private DNS port check helper for tests. */
+    static boolean isDnsPort(int port) {
+        return port == DEFAULT_DNS_PORT;
+    }
+
+    /** Package-private hook allowing loopback tests to redirect the DNS bypass port. */
+    void setDnsPortForTest(int port) {
+        this.dnsPort = port;
+    }
+
+    private boolean isBypassDnsPort(int port) {
+        return port == dnsPort;
+    }
+
+    /**
+     * Stops the server immediately: closes token buckets first to unblock sleeping threads,
+     * then closes the server socket, all active UDP sessions and TCP sockets, and shuts down workers.
+     */
     public synchronized void stop() {
         running = false;
-        if (server != null) {
-            try { server.close(); } catch (IOException ignored) {}
-            server = null;
+        downBucket.close();
+        upBucket.close();
+
+        ServerSocket srv = server;
+        server = null;
+        if (srv != null) {
+            try { srv.close(); } catch (IOException ignored) {}
         }
+
+        for (UdpRelaySession session : udpSessions) {
+            session.close();
+        }
+        udpSessions.clear();
+
         for (Socket s : openSockets) {
-            try { s.close(); } catch (IOException ignored) {}
+            closeQuietly(s);
         }
         openSockets.clear();
-        for (DatagramSocket d : openUdp) d.close();
-        openUdp.clear();
+
+        ExecutorService pool = workerPool;
+        workerPool = null;
+        if (pool != null) {
+            pool.shutdownNow();
+        }
+
+        Thread accept = acceptThread;
+        acceptThread = null;
+        if (accept != null && accept != Thread.currentThread()) {
+            accept.interrupt();
+        }
+    }
+
+    private void logWarn(String msg, Throwable t) {
+        Logger l = this.logger;
+        if (l != null) {
+            try {
+                l.warn(msg, t);
+            } catch (RuntimeException ignored) {}
+        }
+    }
+
+    private boolean registerSocket(Socket s) {
+        openSockets.add(s);
+        if (!running) {
+            openSockets.remove(s);
+            closeQuietly(s);
+            return false;
+        }
+        return true;
+    }
+
+    private boolean registerUdpSession(UdpRelaySession session) {
+        udpSessions.add(session);
+        if (!running) {
+            session.close();
+            return false;
+        }
+        return true;
+    }
+
+    private static void closeQuietly(Socket s) {
+        if (s != null) {
+            try { s.close(); } catch (IOException ignored) {}
+        }
     }
 
     private void acceptLoop() {
         while (running) {
+            Socket client;
             try {
-                Socket client = server.accept();
-                openSockets.add(client);
-                new Thread(() -> handleClient(client), "socks-client").start();
+                ServerSocket srv = server;
+                if (srv == null) {
+                    return;
+                }
+                client = srv.accept();
             } catch (SocketException e) {
-                return; // closed
+                return;
             } catch (IOException e) {
-                if (!running) return;
+                if (!running) {
+                    return;
+                }
+                logWarn("SOCKS5 accept error", e);
+                continue;
+            }
+            if (!registerSocket(client)) {
+                continue;
+            }
+            ExecutorService pool = workerPool;
+            if (pool == null || !running) {
+                openSockets.remove(client);
+                closeQuietly(client);
+                return;
+            }
+            try {
+                pool.execute(() -> handleClient(client));
+            } catch (RejectedExecutionException e) {
+                logWarn("SOCKS5 worker pool full; rejecting connection", e);
+                openSockets.remove(client);
+                closeQuietly(client);
             }
         }
     }
@@ -99,135 +368,321 @@ public final class SocksServer {
         int got = 0;
         while (got < len) {
             int r = in.read(buf, off + got, len - got);
-            if (r < 0) throw new EOFException();
+            if (r < 0) {
+                throw new EOFException();
+            }
             got += r;
         }
     }
 
-    /** Parses an address (ATYP + addr, no port). Returns {InetAddress or null, hostname or null, bytesConsumed}. */
-    private static Object[] readAddress(InputStream in, int atyp) throws IOException {
-        switch (atyp) {
-            case 1: {
-                byte[] b = new byte[4];
-                readFully(in, b, 0, 4);
-                return new Object[]{InetAddress.getByAddress(b), null};
-            }
-            case 3: {
-                int len = in.read();
-                if (len < 0) throw new EOFException();
-                byte[] b = new byte[len];
-                readFully(in, b, 0, len);
-                return new Object[]{null, new String(b, StandardCharsets.UTF_8)};
-            }
-            case 4: {
-                byte[] b = new byte[16];
-                readFully(in, b, 0, 16);
-                return new Object[]{InetAddress.getByAddress(b), null};
-            }
-            default:
-                throw new IOException("bad atyp " + atyp);
+    private static boolean constantTimeEquals(byte[] expected, byte[] actual) {
+        int maxLen = Math.max(expected.length, actual.length);
+        int diff = expected.length ^ actual.length;
+        for (int i = 0; i < maxLen; i++) {
+            byte a = (i < expected.length) ? expected[i] : 0;
+            byte b = (i < actual.length) ? actual[i] : 0;
+            diff |= (a ^ b);
         }
+        return diff == 0;
+    }
+
+    private boolean negotiateAuth(InputStream in, OutputStream out) throws IOException {
+        int ver = in.read();
+        int nMethods = in.read();
+        if (ver != SOCKS_VERSION || nMethods <= 0) {
+            return false;
+        }
+        byte[] methods = new byte[nMethods];
+        readFully(in, methods, 0, nMethods);
+
+        byte requiredMethod = authEnabled ? METHOD_USER_PASS : METHOD_NO_AUTH;
+        boolean offered = false;
+        for (int i = 0; i < nMethods; i++) {
+            if (methods[i] == requiredMethod) {
+                offered = true;
+                break;
+            }
+        }
+        if (!offered) {
+            out.write(new byte[]{ SOCKS_VERSION, METHOD_NO_ACCEPTABLE });
+            out.flush();
+            logWarn("SOCKS5 client did not offer required auth method 0x"
+                    + Integer.toHexString(requiredMethod & 0xFF), null);
+            return false;
+        }
+
+        out.write(new byte[]{ SOCKS_VERSION, requiredMethod });
+        out.flush();
+
+        if (!authEnabled) {
+            return true;
+        }
+
+        // RFC 1929 Username/Password subnegotiation
+        int authVer = in.read();
+        if (authVer < 0) {
+            throw new EOFException();
+        }
+        if (authVer != RFC1929_VERSION) {
+            out.write(new byte[]{ RFC1929_VERSION, RFC1929_FAILURE });
+            out.flush();
+            logWarn("SOCKS5 RFC 1929 invalid subnegotiation version: " + authVer, null);
+            return false;
+        }
+        int uLen = in.read();
+        if (uLen < 0) {
+            throw new EOFException();
+        }
+        byte[] uBytes = new byte[uLen];
+        readFully(in, uBytes, 0, uLen);
+
+        int pLen = in.read();
+        if (pLen < 0) {
+            throw new EOFException();
+        }
+        byte[] pBytes = new byte[pLen];
+        readFully(in, pBytes, 0, pLen);
+
+        boolean userOk = constantTimeEquals(authUserBytes, uBytes);
+        boolean passOk = constantTimeEquals(authPassBytes, pBytes);
+        if (!(userOk & passOk)) {
+            out.write(new byte[]{ RFC1929_VERSION, RFC1929_FAILURE });
+            out.flush();
+            logWarn("SOCKS5 RFC 1929 authentication rejected", null);
+            return false;
+        }
+
+        out.write(new byte[]{ RFC1929_VERSION, RFC1929_SUCCESS });
+        out.flush();
+        return true;
     }
 
     private void handleClient(Socket client) {
-        DatagramSocket udpRelay = null;
         try {
             client.setTcpNoDelay(true);
+            client.setSoTimeout(HANDSHAKE_TIMEOUT_MS);
             InputStream in = client.getInputStream();
             OutputStream out = client.getOutputStream();
-            // greeting
-            int ver = in.read();
-            int nMethods = in.read();
-            if (ver != 5 || nMethods < 0) return;
-            byte[] methods = new byte[nMethods];
-            readFully(in, methods, 0, nMethods);
-            out.write(new byte[]{5, 0}); // no auth
-            out.flush();
-            // request
-            int[] hdr = new int[4];
-            for (int i = 0; i < 4; i++) {
-                hdr[i] = in.read();
-                if (hdr[i] < 0) return;
+
+            if (!negotiateAuth(in, out)) {
+                return;
             }
-            if (hdr[0] != 5) return;
-            int cmd = hdr[1];
-            int atyp = hdr[3];
-            Object[] addr = readAddress(in, atyp);
+
+            byte[] hdr = new byte[4];
+            readFully(in, hdr, 0, 4);
+            if ((hdr[0] & 0xFF) != SOCKS_VERSION) {
+                return;
+            }
+            int cmd = hdr[1] & 0xFF;
+            int atyp = hdr[3] & 0xFF;
+
+            InetAddress ip = null;
+            String host = null;
+            if (atyp == ATYP_IPV4) {
+                byte[] b = new byte[4];
+                readFully(in, b, 0, 4);
+                ip = InetAddress.getByAddress(b);
+            } else if (atyp == ATYP_DOMAIN) {
+                int len = in.read();
+                if (len < 0) {
+                    throw new EOFException();
+                }
+                if (len == 0) {
+                    writeReplyQuietly(out, REP_GENERAL_FAILURE, UNSPECIFIED_IPV4, 0);
+                    return;
+                }
+                byte[] b = new byte[len];
+                readFully(in, b, 0, len);
+                host = new String(b, StandardCharsets.UTF_8);
+            } else if (atyp == ATYP_IPV6) {
+                byte[] b = new byte[16];
+                readFully(in, b, 0, 16);
+                ip = InetAddress.getByAddress(b);
+            } else {
+                writeReplyQuietly(out, REP_ADDRESS_TYPE_NOT_SUPPORTED, UNSPECIFIED_IPV4, 0);
+                return;
+            }
+
             byte[] portB = new byte[2];
             readFully(in, portB, 0, 2);
-            int port = ((portB[0] & 0xff) << 8) | (portB[1] & 0xff);
-            InetAddress ip = (InetAddress) addr[0];
-            String host = (String) addr[1];
-            if (ip == null) ip = InetAddress.getByName(host);
+            int port = ((portB[0] & 0xFF) << 8) | (portB[1] & 0xFF);
 
-            if (cmd == 1) { // CONNECT
-                Socket upstream = new Socket();
-                openSockets.add(upstream);
-                try {
-                    upstream.connect(new InetSocketAddress(ip, port), 15000);
-                    upstream.setTcpNoDelay(true);
-                    writeReply(out, 0, upstream.getLocalAddress(), upstream.getLocalPort());
-                    relayTcp(client, upstream);
-                } finally {
-                    openSockets.remove(upstream);
-                    try { upstream.close(); } catch (IOException ignored) {}
-                }
-            } else if (cmd == 3) { // UDP ASSOCIATE
-                udpRelay = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
-                openUdp.add(udpRelay);
-                writeReply(out, 0, InetAddress.getByName("127.0.0.1"), udpRelay.getLocalPort());
-                startUdpRelay(udpRelay);
-                // Association lives until the TCP connection closes.
-                byte[] drain = new byte[256];
-                while (in.read(drain) >= 0) { /* wait for close */ }
+            if (cmd == CMD_CONNECT) {
+                handleConnect(client, out, ip, host, port);
+            } else if (cmd == CMD_UDP_ASSOCIATE) {
+                // RFC 1928: do not perform DNS resolution on UDP ASSOCIATE target address
+                handleUdpAssociate(client, in, out);
             } else {
-                writeReply(out, 7, InetAddress.getByName("0.0.0.0"), 0); // command not supported
+                writeReplyQuietly(out, REP_COMMAND_NOT_SUPPORTED, UNSPECIFIED_IPV4, 0);
             }
         } catch (IOException e) {
-            // Relay failures (upstream connect, mid-stream resets) are worth
-            // one log line; without it a dead path looks like a silent hang.
-            Log.w("BandLimiter", "socks client error: " + e);
-        } finally {
-            if (udpRelay != null) {
-                openUdp.remove(udpRelay);
-                udpRelay.close();
+            if (running) {
+                logWarn("SOCKS5 client error", e);
             }
+        } finally {
             openSockets.remove(client);
-            try { client.close(); } catch (IOException ignored) {}
+            closeQuietly(client);
         }
     }
 
+    private void handleConnect(
+            Socket client,
+            OutputStream out,
+            InetAddress ip,
+            String host,
+            int port) throws IOException {
+        if (port <= 0) {
+            writeReplyQuietly(out, REP_GENERAL_FAILURE, UNSPECIFIED_IPV4, 0);
+            return;
+        }
+        if (ip == null) {
+            try {
+                ip = InetAddress.getByName(host);
+            } catch (UnknownHostException e) {
+                writeReplyQuietly(out, REP_HOST_UNREACHABLE, UNSPECIFIED_IPV4, 0);
+                logWarn("SOCKS5 upstream host resolution failed", e);
+                return;
+            }
+        }
+
+        Socket upstream = new Socket();
+        if (!registerSocket(upstream)) {
+            return;
+        }
+        try {
+            try {
+                upstream.connect(new InetSocketAddress(ip, port), CONNECT_TIMEOUT_MS);
+                upstream.setTcpNoDelay(true);
+                upstream.setSoTimeout(TCP_IDLE_TIMEOUT_MS);
+                client.setSoTimeout(TCP_IDLE_TIMEOUT_MS);
+            } catch (IOException e) {
+                writeReplyQuietly(out, mapConnectError(e), UNSPECIFIED_IPV4, 0);
+                logWarn("SOCKS5 upstream connect failed", e);
+                return;
+            }
+
+            ExecutorService pool = workerPool;
+            if (pool == null || !running) {
+                writeReplyQuietly(out, REP_GENERAL_FAILURE, UNSPECIFIED_IPV4, 0);
+                return;
+            }
+
+            final AtomicLong lastActivityNs = new AtomicLong(System.nanoTime());
+            final CountDownLatch startGate = new CountDownLatch(1);
+            final AtomicBoolean aborted = new AtomicBoolean(false);
+            final Future<?> upFuture;
+            try {
+                upFuture = pool.submit(() -> {
+                    try {
+                        startGate.await();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                    if (aborted.get()) {
+                        return;
+                    }
+                    pump(client, upstream, upBucket, bytesUp, lastActivityNs);
+                });
+            } catch (RejectedExecutionException e) {
+                writeReplyQuietly(out, REP_GENERAL_FAILURE, UNSPECIFIED_IPV4, 0);
+                logWarn("SOCKS5 worker pool exhausted on CONNECT", e);
+                return;
+            }
+
+            try {
+                InetAddress localAddr = upstream.getLocalAddress();
+                if (localAddr == null) {
+                    localAddr = UNSPECIFIED_IPV4;
+                }
+                writeReply(out, REP_SUCCESS, localAddr, upstream.getLocalPort());
+            } catch (IOException e) {
+                aborted.set(true);
+                startGate.countDown();
+                upFuture.cancel(true);
+                throw e;
+            }
+
+            startGate.countDown();
+            pump(upstream, client, downBucket, bytesDown, lastActivityNs);
+            try {
+                upFuture.get(TCP_HALF_CLOSE_GRACE_MS, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (ExecutionException | TimeoutException ignored) {
+                upFuture.cancel(true);
+            }
+        } finally {
+            openSockets.remove(upstream);
+            closeQuietly(upstream);
+        }
+    }
+
+    private static int mapConnectError(IOException e) {
+        if (e instanceof ConnectException) {
+            return REP_CONNECTION_REFUSED;
+        }
+        if (e instanceof NoRouteToHostException
+                || e instanceof UnknownHostException
+                || e instanceof SocketTimeoutException) {
+            return REP_HOST_UNREACHABLE;
+        }
+        return REP_GENERAL_FAILURE;
+    }
+
     private static void writeReply(OutputStream out, int rep, InetAddress ip, int port) throws IOException {
-        byte[] addr = ip.getAddress();
-        int atyp = addr.length == 4 ? 1 : 4;
+        InetAddress target = (ip != null) ? ip : UNSPECIFIED_IPV4;
+        byte[] addr = target.getAddress();
+        int atyp = (addr.length == 4) ? ATYP_IPV4 : ATYP_IPV6;
         byte[] reply = new byte[4 + addr.length + 2];
-        reply[0] = 5;
+        reply[0] = SOCKS_VERSION;
         reply[1] = (byte) rep;
         reply[2] = 0;
         reply[3] = (byte) atyp;
         System.arraycopy(addr, 0, reply, 4, addr.length);
-        reply[4 + addr.length] = (byte) (port >> 8);
+        reply[4 + addr.length] = (byte) (port >>> 8);
         reply[5 + addr.length] = (byte) port;
         out.write(reply);
         out.flush();
     }
 
-    // ---------- TCP relay ----------
-
-    private void relayTcp(Socket client, Socket upstream) {
-        Thread up = new Thread(() -> pump(client, upstream, upBucket, bytesUp), "socks-up");
-        up.start();
-        pump(upstream, client, downBucket, bytesDown);
-        try { up.join(2000); } catch (InterruptedException ignored) {}
+    private static void writeReplyQuietly(OutputStream out, int rep, InetAddress ip, int port) {
+        try {
+            writeReply(out, rep, ip, port);
+        } catch (IOException ignored) {}
     }
 
-    private void pump(Socket from, Socket to, TokenBucket bucket, AtomicLong counter) {
-        byte[] buf = new byte[16384];
+    // ---------- TCP relay ----------
+
+    private void pump(
+            Socket from,
+            Socket to,
+            TokenBucket bucket,
+            AtomicLong counter,
+            AtomicLong lastActivityNs) {
+        byte[] buf = new byte[TCP_CHUNK_SIZE];
+        boolean cleanEof = false;
         try {
             InputStream in = from.getInputStream();
             OutputStream out = to.getOutputStream();
-            int n;
-            while ((n = in.read(buf)) > 0) {
+            while (running) {
+                int n;
+                try {
+                    n = in.read(buf);
+                } catch (SocketTimeoutException e) {
+                    if (!running || System.nanoTime() - lastActivityNs.get() >= TCP_IDLE_TIMEOUT_NS) {
+                        break;
+                    }
+                    continue;
+                }
+                if (n < 0) {
+                    cleanEof = true;
+                    break;
+                }
+                if (n == 0) {
+                    continue;
+                }
+                lastActivityNs.set(System.nanoTime());
                 bucket.acquire(n);
                 out.write(buf, 0, n);
                 out.flush();
@@ -235,70 +690,357 @@ public final class SocksServer {
             }
         } catch (IOException | InterruptedException ignored) {
         } finally {
-            try { to.shutdownOutput(); } catch (IOException ignored) {}
+            if (cleanEof) {
+                try { to.shutdownOutput(); } catch (IOException ignored) {}
+            } else {
+                closeQuietly(from);
+                closeQuietly(to);
+            }
         }
     }
 
     // ---------- UDP relay ----------
 
-    private void startUdpRelay(DatagramSocket relay) {
-        DatagramSocket upstream;
+    private void handleUdpAssociate(Socket client, InputStream in, OutputStream out) {
+        DatagramSocket udpRelay = null;
+        DatagramSocket upstream = null;
+        UdpRelaySession session = null;
         try {
+            udpRelay = new DatagramSocket(0, LOOPBACK_IPV4);
             upstream = new DatagramSocket();
-        } catch (SocketException e) {
-            return;
+            try {
+                upstream.setReceiveBufferSize(UDP_UPSTREAM_RCVBUF);
+            } catch (SocketException | IllegalArgumentException e) {
+                logWarn("Failed to set UDP upstream SO_RCVBUF=" + UDP_UPSTREAM_RCVBUF, e);
+            }
+            udpRelay.setSoTimeout(UDP_IDLE_TIMEOUT_MS);
+            upstream.setSoTimeout(UDP_IDLE_TIMEOUT_MS);
+
+            session = new UdpRelaySession(udpRelay, upstream, client);
+            udpRelay = null;
+            upstream = null;
+
+            if (!registerUdpSession(session)) {
+                writeReplyQuietly(out, REP_GENERAL_FAILURE, UNSPECIFIED_IPV4, 0);
+                return;
+            }
+            if (!startUdpRelayWorkers(session)) {
+                writeReplyQuietly(out, REP_GENERAL_FAILURE, UNSPECIFIED_IPV4, 0);
+                session.close();
+                return;
+            }
+
+            writeReply(out, REP_SUCCESS, LOOPBACK_IPV4, session.getRelayLocalPort());
+
+            // UDP association lifetime is bounded by TCP control close, 60s UDP idle timeout, or stop().
+            client.setSoTimeout(0);
+            byte[] drain = new byte[256];
+            while (running && !session.isClosed() && in.read(drain) >= 0) {
+                // wait for TCP control socket EOF
+            }
+        } catch (IOException e) {
+            if (session == null) {
+                writeReplyQuietly(out, REP_GENERAL_FAILURE, UNSPECIFIED_IPV4, 0);
+            }
+            if (running && (session == null || !session.isClosed())) {
+                logWarn("SOCKS5 UDP ASSOCIATE error", e);
+            }
+        } finally {
+            if (udpRelay != null) {
+                udpRelay.close();
+            }
+            if (upstream != null) {
+                upstream.close();
+            }
+            if (session != null) {
+                session.close();
+            }
         }
-        openUdp.add(upstream);
-        final AtomicReference<InetSocketAddress> lastClient = new AtomicReference<>();
-        // downstream: upstream replies -> client
-        Thread down = new Thread(() -> {
-            byte[] buf = new byte[65536];
-            while (running && !upstream.isClosed()) {
-                DatagramPacket p = new DatagramPacket(buf, buf.length);
-                try {
-                    upstream.receive(p);
-                } catch (IOException e) {
-                    return;
-                }
-                InetSocketAddress clientAddr = lastClient.get();
-                if (clientAddr == null) continue;
-                try {
-                    downBucket.acquire(p.getLength());
-                } catch (InterruptedException e) {
-                    return;
-                }
-                byte[] wrapped = wrapUdp(p.getAddress(), p.getPort(), p.getData(), p.getOffset(), p.getLength());
-                try {
-                    relay.send(new DatagramPacket(wrapped, wrapped.length, clientAddr));
-                    bytesDown.addAndGet(p.getLength());
-                } catch (IOException ignored) {}
-            }
-        }, "socks-udp-down");
-        down.start();
-        // upstream: client packets -> destinations
-        new Thread(() -> {
-            byte[] buf = new byte[65536];
-            while (running && !relay.isClosed()) {
-                DatagramPacket p = new DatagramPacket(buf, buf.length);
-                try {
-                    relay.receive(p);
-                } catch (IOException e) {
-                    return;
-                }
-                lastClient.set(new InetSocketAddress(p.getAddress(), p.getPort()));
-                try {
-                    ParsedUdp parsed = parseUdp(p.getData(), p.getOffset(), p.getLength());
-                    if (parsed == null) continue;
-                    upBucket.acquire(parsed.dataLen);
-                    upstream.send(new DatagramPacket(parsed.data, parsed.dataOff, parsed.dataLen,
-                            parsed.address, parsed.port));
-                    bytesUp.addAndGet(parsed.dataLen);
-                } catch (IOException | InterruptedException ignored) {}
-            }
-        }, "socks-udp-up").start();
     }
 
-    private static final class ParsedUdp {
+    private boolean startUdpRelayWorkers(UdpRelaySession session) {
+        ExecutorService pool = workerPool;
+        if (pool == null || !running || session.isClosed()) {
+            return false;
+        }
+        CountDownLatch startGate = new CountDownLatch(1);
+        AtomicBoolean aborted = new AtomicBoolean(false);
+        Future<?> downFuture = null;
+        try {
+            downFuture = pool.submit(() -> {
+                try {
+                    startGate.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                if (aborted.get()) {
+                    return;
+                }
+                runUdpDown(session);
+            });
+            pool.submit(() -> {
+                try {
+                    startGate.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                if (aborted.get()) {
+                    return;
+                }
+                runUdpUp(session);
+            });
+            startGate.countDown();
+            return true;
+        } catch (RejectedExecutionException e) {
+            aborted.set(true);
+            startGate.countDown();
+            if (downFuture != null) {
+                downFuture.cancel(true);
+            }
+            logWarn("SOCKS5 worker pool exhausted on UDP ASSOCIATE", e);
+            return false;
+        }
+    }
+
+    private void runUdpDown(UdpRelaySession session) {
+        if (!session.attachDownThread(Thread.currentThread())) {
+            return;
+        }
+        byte[] buf = new byte[UDP_MAX_HEADER_BYTES + UDP_MAX_PAYLOAD];
+        DatagramPacket recvPacket = new DatagramPacket(buf, UDP_MAX_HEADER_BYTES, UDP_MAX_PAYLOAD);
+        DatagramPacket sendPacket = new DatagramPacket(buf, 0, 0);
+        try {
+            while (running && !session.isClosed()) {
+                recvPacket.setData(buf, UDP_MAX_HEADER_BYTES, UDP_MAX_PAYLOAD);
+                try {
+                    session.upstream.receive(recvPacket);
+                } catch (SocketTimeoutException e) {
+                    if (!running || session.isClosed() || session.isIdleExpired()) {
+                        return;
+                    }
+                    continue;
+                } catch (IOException e) {
+                    if (running && !session.isClosed()) {
+                        logWarn("UDP downstream receive error", e);
+                    }
+                    return;
+                }
+
+                session.touch();
+                InetSocketAddress clientAddr = session.lastClient.get();
+                if (clientAddr == null) {
+                    continue;
+                }
+
+                int payloadLen = recvPacket.getLength();
+                int srcPort = recvPacket.getPort();
+                if (isBypassDnsPort(srcPort)) {
+                    dnsBypassPackets.incrementAndGet();
+                } else {
+                    try {
+                        if (!downBucket.tryAcquireWithMaxWait(payloadLen, UDP_DOWN_MAX_WAIT_NS)) {
+                            droppedUdpPackets.incrementAndGet();
+                            continue;
+                        }
+                    } catch (InterruptedException e) {
+                        return;
+                    }
+                }
+
+                int headerStart = writeUdpHeaderInPlace(
+                        buf, UDP_MAX_HEADER_BYTES, recvPacket.getAddress(), srcPort);
+                if (headerStart < 0) {
+                    continue;
+                }
+                int totalLen = (UDP_MAX_HEADER_BYTES - headerStart) + payloadLen;
+                sendPacket.setData(buf, headerStart, totalLen);
+                sendPacket.setSocketAddress(clientAddr);
+                try {
+                    session.relay.send(sendPacket);
+                    bytesDown.addAndGet(payloadLen);
+                } catch (IOException e) {
+                    if (!running || session.isClosed()) {
+                        return;
+                    }
+                    logWarn("UDP downstream send error", e);
+                }
+            }
+        } finally {
+            session.detachDownThread();
+            session.close();
+        }
+    }
+
+    private void runUdpUp(UdpRelaySession session) {
+        if (!session.attachUpThread(Thread.currentThread())) {
+            return;
+        }
+        byte[] buf = new byte[UDP_MAX_SOCKS_HEADER_BYTES + UDP_MAX_PAYLOAD];
+        DatagramPacket recvPacket = new DatagramPacket(buf, buf.length);
+        DatagramPacket sendPacket = new DatagramPacket(buf, 0, 0);
+        ParsedUdp parsed = new ParsedUdp();
+        try {
+            while (running && !session.isClosed()) {
+                recvPacket.setData(buf, 0, buf.length);
+                try {
+                    session.relay.receive(recvPacket);
+                } catch (SocketTimeoutException e) {
+                    if (!running || session.isClosed() || session.isIdleExpired()) {
+                        return;
+                    }
+                    continue;
+                } catch (IOException e) {
+                    if (running && !session.isClosed()) {
+                        logWarn("UDP upstream receive error", e);
+                    }
+                    return;
+                }
+
+                InetAddress senderAddr = recvPacket.getAddress();
+                int senderPort = recvPacket.getPort();
+                if (senderAddr == null || !senderAddr.isLoopbackAddress()) {
+                    continue;
+                }
+
+                session.touch();
+                InetSocketAddress prev = session.lastClient.get();
+                if (prev == null
+                        || prev.getPort() != senderPort
+                        || !prev.getAddress().equals(senderAddr)) {
+                    session.lastClient.set(new InetSocketAddress(senderAddr, senderPort));
+                }
+
+                if (!parseUdp(recvPacket.getData(), recvPacket.getOffset(), recvPacket.getLength(), parsed)) {
+                    continue;
+                }
+
+                if (isBypassDnsPort(parsed.port)) {
+                    dnsBypassPackets.incrementAndGet();
+                } else if (parsed.dataLen > UDP_UP_ACK_BYPASS_BYTES) {
+                    try {
+                        upBucket.acquire(parsed.dataLen);
+                    } catch (InterruptedException e) {
+                        return;
+                    }
+                }
+
+                sendPacket.setData(parsed.data, parsed.dataOff, parsed.dataLen);
+                sendPacket.setAddress(parsed.address);
+                sendPacket.setPort(parsed.port);
+                try {
+                    session.upstream.send(sendPacket);
+                    bytesUp.addAndGet(parsed.dataLen);
+                } catch (IOException e) {
+                    if (!running || session.isClosed()) {
+                        return;
+                    }
+                    logWarn("UDP upstream send error", e);
+                }
+            }
+        } finally {
+            session.detachUpThread();
+            session.close();
+        }
+    }
+
+    private final class UdpRelaySession {
+        final DatagramSocket relay;
+        final DatagramSocket upstream;
+        final Socket controlSocket;
+        final AtomicReference<InetSocketAddress> lastClient = new AtomicReference<>();
+        final AtomicLong lastActivityNs = new AtomicLong(System.nanoTime());
+
+        private final AtomicBoolean closed = new AtomicBoolean(false);
+        private final Object threadLock = new Object();
+        private Thread upThread;
+        private Thread downThread;
+
+        UdpRelaySession(DatagramSocket relay, DatagramSocket upstream, Socket controlSocket) {
+            this.relay = relay;
+            this.upstream = upstream;
+            this.controlSocket = controlSocket;
+        }
+
+        int getRelayLocalPort() {
+            return relay.getLocalPort();
+        }
+
+        boolean isClosed() {
+            return closed.get();
+        }
+
+        void touch() {
+            lastActivityNs.set(System.nanoTime());
+        }
+
+        boolean isIdleExpired() {
+            return System.nanoTime() - lastActivityNs.get() >= UDP_IDLE_TIMEOUT_NS;
+        }
+
+        boolean attachUpThread(Thread t) {
+            synchronized (threadLock) {
+                if (closed.get()) {
+                    return false;
+                }
+                upThread = t;
+                return true;
+            }
+        }
+
+        void detachUpThread() {
+            synchronized (threadLock) {
+                upThread = null;
+                Thread.interrupted();
+            }
+        }
+
+        boolean attachDownThread(Thread t) {
+            synchronized (threadLock) {
+                if (closed.get()) {
+                    return false;
+                }
+                downThread = t;
+                return true;
+            }
+        }
+
+        void detachDownThread() {
+            synchronized (threadLock) {
+                downThread = null;
+                Thread.interrupted();
+            }
+        }
+
+        void close() {
+            if (!closed.compareAndSet(false, true)) {
+                return;
+            }
+            udpSessions.remove(this);
+            try { relay.close(); } catch (Exception ignored) {}
+            try { upstream.close(); } catch (Exception ignored) {}
+            closeQuietly(controlSocket);
+
+            Thread current = Thread.currentThread();
+            Thread u;
+            Thread d;
+            synchronized (threadLock) {
+                u = upThread;
+                d = downThread;
+                upThread = null;
+                downThread = null;
+                if (u != null && u != current) {
+                    u.interrupt();
+                }
+                if (d != null && d != current) {
+                    d.interrupt();
+                }
+            }
+        }
+    }
+
+    static final class ParsedUdp {
         InetAddress address;
         int port;
         byte[] data;
@@ -306,54 +1048,103 @@ public final class SocksServer {
         int dataLen;
     }
 
-    private static ParsedUdp parseUdp(byte[] data, int off, int len) {
+    /**
+     * Strictly parses a SOCKS5 UDP request datagram (RFC 1928 section 7) into {@code out}.
+     * Validates all bounds before reading and rejects fragmented or malformed packets.
+     */
+    static boolean parseUdp(byte[] data, int off, int len, ParsedUdp out) {
+        if (data == null || out == null || off < 0 || len < 4 || off > data.length - len) {
+            return false;
+        }
+        int end = off + len;
+        // RSV (2 bytes) must be 0x0000 and FRAG must be 0x00 (no fragmentation)
+        if (data[off] != 0 || data[off + 1] != 0 || data[off + 2] != 0) {
+            return false;
+        }
+        int atyp = data[off + 3] & 0xFF;
+        int pos = off + 4;
+        InetAddress address;
         try {
-            if (len < 4 || data[off + 2] != 0) return null; // FRAG must be 0
-            int atyp = data[off + 3];
-            int pos = off + 4;
-            ParsedUdp r = new ParsedUdp();
-            if (atyp == 1) {
+            if (atyp == ATYP_IPV4) {
+                if (end - pos < 4 + 2) {
+                    return false;
+                }
                 byte[] b = new byte[4];
                 System.arraycopy(data, pos, b, 0, 4);
-                r.address = InetAddress.getByAddress(b);
+                address = InetAddress.getByAddress(b);
                 pos += 4;
-            } else if (atyp == 3) {
-                int hl = data[pos] & 0xff;
+            } else if (atyp == ATYP_DOMAIN) {
+                if (end - pos < 1) {
+                    return false;
+                }
+                int hostLen = data[pos] & 0xFF;
                 pos++;
-                String host = new String(data, pos, hl, StandardCharsets.UTF_8);
-                r.address = InetAddress.getByName(host);
-                pos += hl;
-            } else if (atyp == 4) {
+                if (hostLen == 0 || end - pos < hostLen + 2) {
+                    return false;
+                }
+                String host = new String(data, pos, hostLen, StandardCharsets.UTF_8);
+                address = InetAddress.getByName(host);
+                pos += hostLen;
+            } else if (atyp == ATYP_IPV6) {
+                if (end - pos < 16 + 2) {
+                    return false;
+                }
                 byte[] b = new byte[16];
                 System.arraycopy(data, pos, b, 0, 16);
-                r.address = InetAddress.getByAddress(b);
+                address = InetAddress.getByAddress(b);
                 pos += 16;
             } else {
-                return null;
+                return false;
             }
-            r.port = ((data[pos] & 0xff) << 8) | (data[pos + 1] & 0xff);
-            pos += 2;
-            r.data = data;
-            r.dataOff = pos;
-            r.dataLen = off + len - pos;
-            return r;
         } catch (Exception e) {
-            return null;
+            return false;
         }
+        if (end - pos < 2) {
+            return false;
+        }
+        int port = ((data[pos] & 0xFF) << 8) | (data[pos + 1] & 0xFF);
+        pos += 2;
+        int dataLen = end - pos;
+        if (port <= 0 || dataLen < 0) {
+            return false;
+        }
+        out.address = address;
+        out.port = port;
+        out.data = data;
+        out.dataOff = pos;
+        out.dataLen = dataLen;
+        return true;
     }
 
-    private static byte[] wrapUdp(InetAddress addr, int port, byte[] data, int off, int len) {
+    /**
+     * Writes a SOCKS5 UDP reply header directly before {@code payloadOffset} in {@code buf}.
+     * Returns the starting offset of the header, or -1 if invalid.
+     */
+    static int writeUdpHeaderInPlace(byte[] buf, int payloadOffset, InetAddress addr, int port) {
+        if (buf == null || addr == null || payloadOffset < 0 || payloadOffset > buf.length) {
+            return -1;
+        }
         byte[] a = addr.getAddress();
-        int atyp = a.length == 4 ? 1 : 4;
-        byte[] out = new byte[4 + a.length + 2 + len];
-        out[0] = 0;
-        out[1] = 0;
-        out[2] = 0;
-        out[3] = (byte) atyp;
-        System.arraycopy(a, 0, out, 4, a.length);
-        out[4 + a.length] = (byte) (port >> 8);
-        out[5 + a.length] = (byte) port;
-        System.arraycopy(data, off, out, 4 + a.length + 2, len);
-        return out;
+        int atyp;
+        if (a.length == 4) {
+            atyp = ATYP_IPV4;
+        } else if (a.length == 16) {
+            atyp = ATYP_IPV6;
+        } else {
+            return -1;
+        }
+        int headerLen = 4 + a.length + 2;
+        int start = payloadOffset - headerLen;
+        if (start < 0) {
+            return -1;
+        }
+        buf[start] = 0;
+        buf[start + 1] = 0;
+        buf[start + 2] = 0;
+        buf[start + 3] = (byte) atyp;
+        System.arraycopy(a, 0, buf, start + 4, a.length);
+        buf[start + 4 + a.length] = (byte) (port >>> 8);
+        buf[start + 5 + a.length] = (byte) port;
+        return start;
     }
 }
