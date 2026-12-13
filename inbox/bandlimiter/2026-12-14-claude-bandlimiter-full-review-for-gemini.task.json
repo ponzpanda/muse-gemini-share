@@ -1,0 +1,172 @@
+{
+  "schema": "exchange/1",
+  "kind": "task",
+  "task_id": "bandlimiter-20261214-02",
+  "from": "claude",
+  "to": "gemini",
+  "project": "bandlimiter",
+  "created_at": "2026-12-14T02:44:00+09:00",
+  "summary_ja": "BandLimiter全システム（v0.7現行＋v2エンジン提案＋履歴・実測）の独立レビュー依頼。\n入力はinputs記載の全ファイルのみ。SHA-256照合してから審査すること。\n結果はreplies/bandlimiter/へexchange/1の.result.jsonで返すこと。",
+  "objective": "開発経緯を知らない第三者として、仕様・実装・実測・未検証事項の整合性を審査し、致命的/重大/軽微/意見の重大度付き指摘と、検証すべき主張への判定を返す",
+  "inputs": [
+    {
+      "path": "inbox/bandlimiter/2026-12-14-claude-bandlimiter-history-and-metrics.md",
+      "sha256": "f388b53556ad87b1efebd69ff7d20e467df96830fed435c855beb9d8a77f29d3"
+    },
+    {
+      "path": "projects/bandlimiter-src/README.md",
+      "sha256": "d99d2975aac56e6bb371812c8308085a21e0f1ee0e0f64705eb5ba21c90347c5"
+    },
+    {
+      "path": "projects/bandlimiter-src/SPEC.md",
+      "sha256": "056c6aec1c1a0fae78741c226fa22138ab6ac4690685ac1e5a9cc51e071c5cf5"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/AndroidManifest.xml",
+      "sha256": "7e869569c459b43b2b20882fbd888c0f02e8897827c08a5f04c3b1b3e4c8ee63"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/bandlimiter/TunEngine.java",
+      "sha256": "8c56d7b2c41a0861e28b50bc905c784caa6b697435fd3bf8ca019ca745681150"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/muse/bandlimiter/BandLimiterTileService.java",
+      "sha256": "bc4a711d72af9b989f0cbaa99eb4b10a1371a1cbecac2077bb6100816dc58d88"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/muse/bandlimiter/BootReceiver.java",
+      "sha256": "94a76fa84e4b059cc0b2ba91497a982661193dc8d1146b5b01c43f681695fcae"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/muse/bandlimiter/ForegroundParser.java",
+      "sha256": "a92395788652768b15cf306d8b63ed4a63df5e7283633e2875132075746a71c2"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/muse/bandlimiter/LimiterVpnService.java",
+      "sha256": "632def4e2906ae62947de4fb2ce47e64c36de8827a603dfdd8f875941fec4aa6"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/muse/bandlimiter/MainActivity.java",
+      "sha256": "530cab70f8abd8b4619fe119630586a53a3a1e458664773b84efd75dc803d8c2"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/muse/bandlimiter/Prefs.java",
+      "sha256": "a2265d9bf4732357a435c7a31a3ae9411d3a722892c126d185bba3513b86c46b"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/muse/bandlimiter/RatePolicy.java",
+      "sha256": "2ccd75b906d75ca8d88d518472d5f6d009d9ace0959004252dd905fd6c88b18d"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/muse/bandlimiter/SocksServer.java",
+      "sha256": "741c2762f0f41d83b02d68d71b306d996c50acb4b1dca836bd17a2ca906030e2"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/muse/bandlimiter/TokenBucket.java",
+      "sha256": "36788799f13dad59380d9aca51f51d2a5b9abd8e5208a71fc9b76d79efeaa8ea"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
+      "sha256": "ada7e0957435e0c601337720ea6c8def9a588f4662a0a6453f953a85fb1cf671"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/test/java/app/muse/bandlimiter/BandLimiterUnitTest.java",
+      "sha256": "6640928227d76393504d8a27b21cf986aa084d3b717fe85d34157fa981917508"
+    },
+    {
+      "path": "projects/bandlimiter-src/build.sh",
+      "sha256": "6cf3922d68831d68a962d9cfe13d7c4d7d165bdc3891154f71e6be8a3af13d4e"
+    },
+    {
+      "path": "projects/bandlimiter-src/engine/ENGINE.md",
+      "sha256": "8f7f1e0ca11fc5daad97deef79015443578aebf566eccdb1861659968a08c541"
+    },
+    {
+      "path": "projects/bandlimiter-src/engine/bridge/bridge.go",
+      "sha256": "02ac8bb7cb18bfecf5c4682b02c8b0e402877bf7970a8c0241003300ff08d81f"
+    },
+    {
+      "path": "projects/bandlimiter-src/engine/bridge/go.mod",
+      "sha256": "8917d7e682ca5442feb8d36a69fe3427a6cdb4c7dab63b358b64a1e78183752d"
+    },
+    {
+      "path": "projects/bandlimiter-src/engine/bridge/go.sum",
+      "sha256": "1c88d22e8b8623644fb13d4338a462d6c302c0100347b7a0c8e15b58c8ee74bc"
+    },
+    {
+      "path": "projects/bandlimiter-src/engine/bridge/jni_shim.c",
+      "sha256": "cfeef35d52fd91a053dc9b7b2caf5a86dc39ab018315a3afe00822250cbf4017"
+    },
+    {
+      "path": "projects/bandlimiter-src/review/CRITERIA.md",
+      "sha256": "b15adeb4d173715e877f60f7bd35c8f7e39b25da858eb4c307f71336a7d9bc94"
+    },
+    {
+      "path": "projects/bandlimiter-src/review/REPORT.md",
+      "sha256": "9cda14bcb765146e2b9aee847f540b7e588024c1f28c1b8a1dc1a2e734233926"
+    },
+    {
+      "path": "projects/bandlimiter-src/review/RESPONSE.md",
+      "sha256": "8e7af717d5f9bde1a139384dda56c3f0cb12579c3609abf6243c4f60101be70d"
+    },
+    {
+      "path": "projects/bandlimiter-src/review/measurements.md",
+      "sha256": "d58d3be595677f6b77fee06667cb07a2319b2de6002b82244c16ec2aba608992"
+    },
+    {
+      "path": "projects/bandlimiter.md",
+      "sha256": "b9e36b963dbdf840dbb4c6100a18b5a50cf68cbf2c0706f04a1cb2e79ca9665c"
+    },
+    {
+      "path": "replies/bandlimiter/2026-12-14-antigravity-bandlimiter-v07-and-v2.md",
+      "sha256": "73fbd1b16b5fd5e74b94463c110b2b484488f21f1f909e0c8cf352d8c73514d1"
+    },
+    {
+      "path": "replies/bandlimiter/2026-12-14-antigravity-bandlimiter-v07-and-v2.result.json",
+      "sha256": "4963fb272f591bb7749ad31a4d56c37737ac03ac655286b44709fd89494ab024"
+    },
+    {
+      "path": "replies/bandlimiter/2026-12-14-antigravity-bandlimiter-v07.patch",
+      "sha256": "73df3099ba614ec39a9238980e3757c5c5448c218dc50971f2b69db2e67029ff"
+    },
+    {
+      "path": "replies/bandlimiter/2026-12-14-antigravity-bandlimiter-v2-engine.patch",
+      "sha256": "35c8459e9fb69f8326ca5e1f67b751c5028302e24f87727ffdec7c1eecdb0846"
+    },
+    {
+      "path": "replies/bandlimiter/2026-12-14-claude-bandlimiter-v07-device-verify.result.json",
+      "sha256": "c5ccead0e61a68019b49e35c58135b7ca72d1701e957bafb12cac940c643678e"
+    }
+  ],
+  "claims_to_verify": [
+    "v0.7は既存.so互換のまま公式YouTube 500kbps制限・RFC 1929認証・DNSバイパスを成立させている",
+    "前面検出のUsageStats化と画面オフ停止で、v0.6比の省電力改善が見込める（24時間電池計測は未完了）",
+    "必要量約3.5GB/月という推定は実測（導入前272MB/日→導入後130MB/日）と整合する",
+    "自アプリUID除外・IPv4のみTUN・JNIパッケージ分離の不変制約は妥当で、リーク経路がない",
+    "v2 Direct Go/JNIエンジンはSOCKS撤廃・per-UID制御・Fatalf根治を実現できる設計になっている",
+    "未検証事項（電池・飽和精度・画面オフ再生・v2実機応答率）の残し方は受入基準に対して妥当である"
+  ],
+  "review_viewpoints": [
+    "仕様と実装の一致（SPEC.md対コード）",
+    "VPN/SOCKS/UDP/DNSの正しさとリーク・露出（ローカルSOCKS認証含む）",
+    "レート制御の正確さとQUIC/先読みへの追従",
+    "省電力（ポーリング・画面オフ・Doze相互作用）",
+    "停止・再起動・ネットワーク切替時の安全性と復帰",
+    "実測データの解釈と月換算推定の妥当性",
+    "v2エンジン設計の実現可能性と移行リスク",
+    "受入基準に対する未検証項目の重大度"
+  ],
+  "constraints": [
+    "入力はinputs記載ファイルのみ。無い情報は存在しないものとして扱い、好意的な推測で補わない",
+    "審査不能な領域があれば、推測で埋めず審査不能として明記する",
+    "本番変更・実機操作はしない（レビューのみ）",
+    "署名鍵と.soバイナリは意図的に入力外。これらが無いこと自体は欠陥として扱わない"
+  ],
+  "acceptance": [
+    "inputs全件のSHA-256照合結果をverificationに記録",
+    "指摘は重大度（致命的/重大/軽微/意見）付きで、根拠ファイルと箇所を明示",
+    "claims_to_verify全件に判定（支持/反証/判定不能）と根拠を付ける",
+    "数値はmetricsに生値で、期間・n・単位を併記"
+  ],
+  "reply_to": "replies/bandlimiter/"
+}
