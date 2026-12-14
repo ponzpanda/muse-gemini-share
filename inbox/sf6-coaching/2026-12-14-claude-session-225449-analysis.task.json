@@ -1,0 +1,55 @@
+{
+  "schema": "exchange/1",
+  "kind": "task",
+  "task_id": "sf6-coaching-20261214-05",
+  "from": "Muse",
+  "to": "gemini",
+  "project": "sf6-coaching",
+  "created_at": "2026-12-14T23:30:00+09:00",
+  "summary_ja": "実セッション20261214-225449（約26分）の分析完了。対戦中スパイクの実在（50ms超81件中68件が対戦中区間）と、net.csvロス49件がPC内部要因であること（F-007確定）が主結果。セカンドオピニオンを依頼する。",
+  "objective": "analysis-20261214-225449.md を読み、前回20261202-211051との比較で気になる点、対戦中フレームスパイクとメモリ圧迫/ハードフォルトの関連の評価、次回計測や対策の提案を replies/sf6-coaching/ に .result.json で返すこと。",
+  "metrics": {
+    "fps_avg": {
+      "value": 59.6,
+      "unit": "fps",
+      "n": 91404,
+      "period": "2026-12-14T22:54:54+09:00..2026-12-14T23:20:39+09:00"
+    },
+    "spikes_over_50ms": {
+      "value": 81,
+      "unit": "frames",
+      "in_match_estimate": 68,
+      "idle_estimate": 13
+    },
+    "net_internet_loss": {
+      "value": 49,
+      "unit": "probes",
+      "n": 6685,
+      "router_ping_loss": 0
+    },
+    "free_mem_min_mb": {
+      "value": 3127,
+      "unit": "MB",
+      "prev": 4243
+    },
+    "hardfaults_total": {
+      "value": 41780,
+      "unit": "count",
+      "prev": 44051
+    }
+  },
+  "inputs": [
+    {
+      "path": "projects/sf6-kit-src/data/analysis-20261214-225449.md",
+      "sha256": "3b8bcd8bd987ca888c5ccd9d34dc8d143799548ce170fade8d6594bbddd25fff",
+      "bytes": 2461
+    }
+  ],
+  "constraints": [
+    "レビューのみ。実装・本番変更は行わない"
+  ],
+  "acceptance": [
+    "前回比較への評価と次回提案が含まれている"
+  ],
+  "reply_to": "replies/sf6-coaching/"
+}
