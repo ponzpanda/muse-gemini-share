@@ -1,0 +1,748 @@
+diff --git a/projects/sakiyomi-src/discovery-loop/proposer.py b/projects/sakiyomi-src/discovery-loop/proposer.py
+--- a/projects/sakiyomi-src/discovery-loop/proposer.py
++++ b/projects/sakiyomi-src/discovery-loop/proposer.py
+@@ -3,11 +3,19 @@
+ 出力は JSON 配列のみを許可し、コードは書かせない。プロンプトには発見窓の成績だけを載せ、
+ ホールドアウトの結果は合否を含めて一切載せない。
+ """
++from datetime import datetime, timedelta, timezone
+ import json, os, re, socket, subprocess, sys, tempfile, time
+ import urllib.error, urllib.request
+ 
+ GEMINI = "/home/hatch/workspace/custom-connectors/custom.gemini/bin/gemini.py"
+-MODELS = ["gemini-4-hydrogen", "gemini-3.5-flash", "gemini-3-flash-preview", "gemma-4-31b-it"]  # 2026-12-08: hydrogen 503 / flash-preview 429 が同時発生したため、応答実績のある 3.5-flash と gemma を予備に追加
++MODELS = [
++    "gemini-4-hydrogen",
++    "gemini-3.8-flash",
++    "gemini-3.6-flash",
++    "gemini-3.5-flash-lite",
++    "gemini-3-flash-preview",
++    "gemma-4-31b-it",
++]  # 2026-12-14: 非推奨 gemini-3.5-flash を置換し、3.8-flash / 3.6-flash / 3.5-flash-lite へ整理
+ 
+ FEATURE_GUIDE = """使える特徴量 (条件用ホワイトリスト):
+ - w1, w5: 本番モデルの勝ち方向確率 % (50〜100)
+@@ -93,7 +101,7 @@
+ HARNESS_DIR = "/home/hatch/workspace/reviewer-protocol/harness"
+ 
+ 
+-def call_openrouter(prompt, timeout=420):
++def call_openrouter(prompt, timeout=120):
+     """Gemini 全滅時の予備 (2026-12-08 ユーザー決定): OpenRouter の :free モデルのみ。
+     選定はレビュー役ハーネスの models.fetch_candidates を再利用する (:free 以外は
+     assert で弾く。キーは $0 ハードキャップで有料モデルには物理的に流れない)。
+@@ -134,23 +142,43 @@
+ 
+ 
+ CF_CLIENT = "/home/hatch/workspace/custom-connectors/custom.cloudflare-workers-ai/bin/client.py"
+-CF_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+-
+-
+-def call_cloudflare(prompt):
++CF_MODEL = "@cf/qwen/qwen3-30b-a3b-fp8"
++CF_MODELS = [
++    "@cf/qwen/qwen3-30b-a3b-fp8",
++    "@cf/meta/llama-3.1-8b-instruct-fp8-fast",
++    "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
++]
++
++
++def _get_cf_models():
++    env_m = os.environ.get("SAKIYOMI_CF_MODEL", "").strip()
++    order = []
++    if env_m:
++        order.append(env_m)
++    if CF_MODEL and CF_MODEL not in order:
++        order.append(CF_MODEL)
++    for m in CF_MODELS:
++        if m not in order:
++            order.append(m)
++    return order
++
++
++def call_cloudflare(prompt, model=None):
+     """最終フォールバック: Cloudflare Workers AI (無料 10,000 ニューロン/日)。
+-    llama-3.3-70b は JSON 配列をパース済み list で返すことがあるため文字列化して返す。"""
++    既定は @cf/qwen/qwen3-30b-a3b-fp8 (約373回/日)。
++    JSON 配列をパース済み list で返すことがあるため文字列化して返す。"""
+     import importlib.util
+     spec = importlib.util.spec_from_file_location("cf_client", CF_CLIENT)
+     mod = importlib.util.module_from_spec(spec)
+     spec.loader.exec_module(mod)
+-    st, res, _dt = mod.run(CF_MODEL, prompt)
++    use_model = model or os.environ.get("SAKIYOMI_CF_MODEL", "").strip() or CF_MODEL
++    st, res, _dt = mod.run(use_model, prompt)
+     if st != 200:
+         raise RuntimeError(f"cloudflare HTTP {st}: {json.dumps(res)[:160]}")
+     resp = (res.get("result") or {}).get("response")
+     if isinstance(resp, str) and resp.strip():
+         return resp
+-    if isinstance(resp, (list, dict)):
++    if isinstance(resp, (list, dict)) and resp:
+         return json.dumps(resp, ensure_ascii=False)
+     raise RuntimeError("cloudflare: empty response")
+ 
+@@ -405,74 +433,278 @@
+         raise
+ 
+ 
+-def call_llm_with_source(prompt, timeout=660, kind="propose", validator=None,
++COOLDOWN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
++                               "provider_cooldown.json")
++
++
++class AllProvidersCoolingDownError(RuntimeError):
++    """全設定済みプロバイダ・モデルがクールダウン中または失敗したときに送出する。"""
++
++    def __init__(self, next_ready_epoch=None, errors=None):
++        self.next_ready_epoch = next_ready_epoch
++        self.errors = list(errors or [])
++        wait_s = (
++            max(0, int(next_ready_epoch - time.time()))
++            if next_ready_epoch is not None else None
++        )
++        msg = "all providers cooling down or unavailable"
++        if wait_s is not None:
++            msg += f" (next ready in {wait_s}s)"
++        if self.errors:
++            msg += ": " + " | ".join(self.errors[:5])
++        super().__init__(msg)
++
++
++def _cooldown_path():
++    return os.environ.get("SAKIYOMI_COOLDOWN_PATH") or COOLDOWN_FILE
++
++
++def _load_cooldown_state(path=None):
++    target = path or _cooldown_path()
++    try:
++        with open(target, encoding="utf-8") as f:
++            data = json.load(f)
++        return data if isinstance(data, dict) else {}
++    except Exception:
++        return {}
++
++
++def _save_cooldown_state(state, path=None):
++    target = path or _cooldown_path()
++    parent = os.path.dirname(os.path.abspath(target))
++    if parent:
++        os.makedirs(parent, exist_ok=True)
++    tmp_path = None
++    try:
++        with tempfile.NamedTemporaryFile(
++            "w", dir=parent or ".", prefix=".cooldown_", suffix=".tmp",
++            delete=False, encoding="utf-8"
++        ) as tf:
++            tmp_path = tf.name
++            json.dump(state, tf, ensure_ascii=False, indent=2)
++            tf.flush()
++            os.fsync(tf.fileno())
++        os.replace(tmp_path, target)
++    except Exception:
++        if tmp_path and os.path.exists(tmp_path):
++            try:
++                os.unlink(tmp_path)
++            except Exception:
++                pass
++        raise
++
++
++def _utc_date_str(now):
++    return datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d")
++
++
++def _next_utc_midnight(now):
++    dt = datetime.fromtimestamp(now, timezone.utc)
++    return (dt.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)).timestamp()
++
++
++def _cooldown_seconds(err_msg, failures, now):
++    msg = str(err_msg or "").lower()
++    daily_markers = (
++        "daily", "per day", "per_day", "rpd", "tpd", "neurons",
++        "openrouter free quota exhausted", "free quota exhausted",
++        "day limit", "free-models-per-day",
++    )
++    if any(k in msg for k in daily_markers):
++        nxt = _next_utc_midnight(now)
++        sec = nxt - now
++        return sec if sec >= 60.0 else 3600.0
++    if any(k in msg for k in ("429", "rate limit", "rate_limit", "too many requests",
++                              "resource_exhausted", "quota", "exhausted")):
++        return float(min(900 * (2 ** max(0, failures - 1)), 3600))
++    return float(min(300 * (2 ** max(0, failures - 1)), 1800))
++
++
++def _record_cooldown_result(state, key, ok, err_msg="", now=None, path=None):
++    now = time.time() if now is None else float(now)
++    today = _utc_date_str(now)
++    prev = state.get(key) if isinstance(state.get(key), dict) else {}
++    daily_calls = int(prev.get("daily_calls") or 0) if prev.get("daily_date") == today else 0
++    daily_calls += 1
++    if ok:
++        state[key] = {
++            "until": 0.0,
++            "failures": 0,
++            "last_error": "",
++            "daily_date": today,
++            "daily_calls": daily_calls,
++        }
++        _save_cooldown_state(state, path=path)
++        return 0.0
++    failures = int(prev.get("failures") or 0) + 1
++    until = now + _cooldown_seconds(err_msg, failures, now)
++    state[key] = {
++        "until": until,
++        "failures": failures,
++        "last_error": str(err_msg)[:240],
++        "daily_date": today,
++        "daily_calls": daily_calls,
++    }
++    _save_cooldown_state(state, path=path)
++    return until
++
++
++def call_llm_with_source(prompt, timeout=120, kind="propose", validator=None,
+                          flat_prompts=None):
+     """提案者チェーン: Gemini -> OpenRouter無料 -> Cloudflare -> ローカル9B。
+     戻り値 (text, source)。source は results.jsonl に記録され、提案元ごとの
+     採用率を後から測れるようにする。
+-    validator が指定された場合、応答が検証を通らなければ失敗として次段へ進む
+-    (非空だが JSON 解釈不能な応答でチェーンが止まり、ラウンドだけ回るのを防ぐ)。
++    per-(provider, model) クールダウン状態を provider_cooldown.json に永続化し、
++    冷却中のプロバイダは 0ms でスキップする。全候補が冷却中・失敗した場合は
++    AllProvidersCoolingDownError を送出する。
+     SAKIYOMI_PROPOSER_ONLY=local は接続テスト/保守用にローカルだけを叩く。"""
+     errs = []
+-
+-    def accept(text, source):
++    cooldown_untils = []
++    cd_path = _cooldown_path()
++    cd_state = _load_cooldown_state(cd_path)
++
++    def _validate(text, source, is_cf=False):
++        if is_cf and kind == "propose" and len(parse_rules(text)) == 0:
++            return f"{source}: cloudflare response has 0 valid rules"
+         if validator is not None and not validator(text):
+-            errs.append(f"{source}: response failed validation")
+-            return None
+-        return text, source
+-
++            return f"{source}: response failed validation"
++        return None
++
++    candidates = []
+     if os.environ.get("SAKIYOMI_PROPOSER_ONLY") != "local":
+         for model in MODELS:
+-            try:
++            candidates.append(("gemini", model, f"gemini:{model}"))
++        candidates.append(("openrouter", "free", "openrouter:free"))
++        for cf_model in _get_cf_models():
++            candidates.append(("cloudflare", cf_model, f"cloudflare:{cf_model}"))
++    if os.environ.get("SAKIYOMI_LOCAL_DISABLE") != "1":
++        candidates.append(("local", LOCAL_SOURCE.split(":", 1)[1], LOCAL_SOURCE))
++
++    for provider, model, key in candidates:
++        now = time.time()
++        entry = cd_state.get(key)
++        if isinstance(entry, dict):
++            until = float(entry.get("until") or 0.0)
++            if now < until:
++                cooldown_untils.append(until)
++                errs.append(f"{key}: cooling down ({int(until - now)}s left)")
++                continue
++
++        text = None
++        err_msg = None
++        try:
++            if provider == "gemini":
+                 proc = subprocess.run(
+                     [sys.executable, GEMINI, "ask", "--model", model, prompt],
+                     capture_output=True, text=True, timeout=timeout)
+                 if proc.returncode == 0 and proc.stdout.strip():
+-                    got = accept(proc.stdout, f"gemini:{model}")
+-                    if got:
+-                        return got
+-                    continue
+-                tail = proc.stderr.strip().splitlines()
+-                errs.append(f"{model}: {(tail[-1] if tail else proc.stderr.strip())[:160]}")
+-            except subprocess.TimeoutExpired:
+-                errs.append(f"{model}: timeout")
++                    text = proc.stdout
++                else:
++                    tail = (proc.stderr or "").strip().splitlines()
++                    raw_err = (tail[-1] if tail else (proc.stderr or "").strip()) or f"rc={proc.returncode}"
++                    err_msg = f"{key}: {raw_err[:160]}"
++            elif provider == "openrouter":
++                text = call_openrouter(prompt, timeout=timeout)
++            elif provider == "cloudflare":
++                text = call_cloudflare(prompt, model=model)
++            elif provider == "local":
++                text = call_local(prompt, timeout=timeout, kind=kind,
++                                  flat_prompts=flat_prompts)
++        except subprocess.TimeoutExpired:
++            err_msg = f"{key}: timeout"
++        except Exception as e:
++            err_msg = f"{key}: {e}"
++
++        if err_msg is None and text is not None:
++            verr = _validate(text, key, is_cf=(provider == "cloudflare"))
++            if verr is None:
++                _record_cooldown_result(cd_state, key, ok=True, now=time.time(), path=cd_path)
++                return text, key
++            err_msg = verr
++
++        errs.append(err_msg or f"{key}: unknown error")
++        until = _record_cooldown_result(
++            cd_state, key, ok=False, err_msg=err_msg or "unknown error",
++            now=time.time(), path=cd_path)
++        if until > 0:
++            cooldown_untils.append(until)
++
++    if not candidates and os.environ.get("SAKIYOMI_LOCAL_DISABLE") == "1":
++        errs.append("local disabled by env")
++    next_ready = min(cooldown_untils) if cooldown_untils else None
++    raise AllProvidersCoolingDownError(next_ready, errs)
++
++
++def call_llm(prompt, timeout=120, kind="propose"):
++    return call_llm_with_source(prompt, timeout=timeout, kind=kind)[0]
++
++
++_VALID_OPS = {">=", "<=", ">", "<", "=="}
++_VALID_TFS = {"1m", "5m"}
++_VALID_DIR_SOURCES = {"model1m", "model5m", "feature"}
++
++
++def _is_valid_rule_dict(r):
++    if not isinstance(r, dict):
++        return False
++    if r.get("tf") not in _VALID_TFS:
++        return False
++    d = r.get("direction")
++    if not isinstance(d, dict):
++        return False
++    src = d.get("source")
++    if src not in _VALID_DIR_SOURCES:
++        return False
++    if src == "feature" and (not isinstance(d.get("feature"), str) or not d.get("feature")):
++        return False
++    conds = r.get("conditions")
++    if not isinstance(conds, list) or not conds:
++        return False
++    for c in conds:
++        if not isinstance(c, dict):
++            return False
++        if not isinstance(c.get("feature"), str) or not c.get("feature"):
++            return False
++        if c.get("op") not in _VALID_OPS:
++            return False
++        val = c.get("value")
++        if not isinstance(val, (int, float)) or isinstance(val, bool):
++            return False
++    return True
++
++
++def _extract_json_array(text):
++    cleaned = re.sub(r"<think>.*?</think>", "", text or "", flags=re.DOTALL)
++    m = re.search(r"\[.*\]", cleaned, re.DOTALL)
++    if m:
+         try:
+-            got = accept(call_openrouter(prompt), "openrouter:free")
+-            if got:
+-                return got
+-        except Exception as e:
+-            errs.append(f"openrouter: {e}")
++            arr = json.loads(m.group(0))
++            if isinstance(arr, list):
++                return arr
++        except Exception:
++            pass
++    dec = json.JSONDecoder()
++    idx = 0
++    while True:
++        pos = cleaned.find("[", idx)
++        if pos < 0:
++            return None
+         try:
+-            got = accept(call_cloudflare(prompt), "cloudflare:llama-3.3-70b")
+-            if got:
+-                return got
+-        except Exception as e:
+-            errs.append(f"cloudflare: {e}")
+-    try:
+-        got = accept(call_local(prompt, timeout=timeout, kind=kind,
+-                                flat_prompts=flat_prompts), LOCAL_SOURCE)
+-        if got:
+-            return got
+-    except Exception as e:
+-        errs.append(f"local: {e}")
+-    raise RuntimeError("proposer LLM failed: " + " | ".join(errs))
+-
+-
+-def call_llm(prompt, timeout=660, kind="propose"):
+-    return call_llm_with_source(prompt, timeout=timeout, kind=kind)[0]
++            obj, _ = dec.raw_decode(cleaned, pos)
++            if isinstance(obj, list):
++                return obj
++        except Exception:
++            pass
++        idx = pos + 1
+ 
+ 
+ def parse_rules(text):
+-    m = re.search(r"\[.*\]", text, re.DOTALL)
+-    if not m:
+-        return []
+-    try:
+-        arr = json.loads(m.group(0))
+-    except Exception:
++    arr = _extract_json_array(text)
++    if not isinstance(arr, list):
+         return []
+     out = []
+-    for r in arr if isinstance(arr, list) else []:
+-        if isinstance(r, dict) and "tf" in r and "direction" in r and "conditions" in r:
++    for r in arr:
++        if _is_valid_rule_dict(r):
+             r.setdefault("id", None)
+             r.setdefault("parent", None)
+             out.append(r)
+@@ -491,8 +723,8 @@
+         flat_prompts=flat)
+     # 診断用: 生の応答を保存 (parse 失敗時の原因特定用。採点には使わない)
+     try:
+-        with open("raw_proposer_responses.log", "a") as f:
+-            f.write(f"\n=== {__import__('datetime').datetime.now().isoformat()} "
++        with open("raw_proposer_responses.log", "a", encoding="utf-8") as f:
++            f.write(f"\n=== {datetime.now().isoformat()} "
+                     f"source={source} chars={len(raw)} ===\n")
+             f.write(raw[:4000])
+     except Exception:
+@@ -504,9 +736,17 @@
+ 
+ 
+ def reflect(recent_results):
+-    lines = "\n".join(
+-        f"- {r.get('rule_id')}: {r.get('verdict')}, 勝率={r.get('winrate')}, n={r.get('n')}, 条件={r.get('conditions')}"
+-        for r in recent_results)
++    def _fmt(r):
++        rd = r.get("rule") or {}
++        conds = rd.get("conditions") or r.get("conditions")
++        tf = r.get("tf") or rd.get("tf") or "-"
++        sym = " [対称]" if (rd.get("symmetric") or r.get("symmetric")) else ""
++        return (
++            f"- {r.get('rule_id')}{sym} (tf={tf}): {r.get('verdict')}, "
++            f"勝率={r.get('winrate')}, n={r.get('n')}, 条件={conds}"
++        )
++
++    lines = "\n".join(_fmt(r) for r in recent_results)
+     prompt = f"""以下は BTC 予測ルールの採点結果です。次に活かす教訓を1行 (80字以内、日本語) でだけ返してください。説明は不要です。
+ 
+ {lines}"""
+diff --git a/projects/sakiyomi-src/discovery-loop/loop.py b/projects/sakiyomi-src/discovery-loop/loop.py
+--- a/projects/sakiyomi-src/discovery-loop/loop.py
++++ b/projects/sakiyomi-src/discovery-loop/loop.py
+@@ -5,7 +5,13 @@
+   最低限の長さ」を超えて更新されなければ終了。周回数の上限でも終了する。
+ 使い方: python3 loop.py --rounds 5 [--rules-per-round 5]
+ """
+-import argparse, json, os, sys
++import argparse, errno, json, os, sys, time
++from contextlib import contextmanager
++from datetime import datetime, timezone
++try:
++    import fcntl
++except ImportError:
++    fcntl = None
+ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+ import scorer as S
+ import proposer as P
+@@ -14,16 +20,52 @@
+ LESSONS = os.path.join(BASE, "lessons.jsonl")
+ 
+ 
++@contextmanager
++def acquire_lock(lock_path):
++    """Acquire non-blocking exclusive POSIX flock; skip gracefully on Windows or empty path."""
++    if not lock_path or fcntl is None:
++        yield True
++        return
++    parent = os.path.dirname(os.path.abspath(lock_path))
++    if parent:
++        os.makedirs(parent, exist_ok=True)
++    f = open(lock_path, "a+", encoding="utf-8")
++    locked = False
++    try:
++        try:
++            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
++            locked = True
++        except OSError as e:
++            if isinstance(e, BlockingIOError) or e.errno in (errno.EAGAIN, errno.EACCES):
++                yield False
++                return
++            raise
++        f.seek(0)
++        f.truncate()
++        f.write(f"{os.getpid()} {datetime.now(timezone.utc).isoformat()}\n")
++        f.flush()
++        yield True
++    finally:
++        if locked:
++            try:
++                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
++            except Exception:
++                pass
++        f.close()
++
++
+ def load_results():
+     if not os.path.exists(S.RESULTS):
+         return []
+-    return [json.loads(l) for l in open(S.RESULTS) if l.strip()]
++    with open(S.RESULTS, encoding="utf-8") as f:
++        return [json.loads(l) for l in f if l.strip()]
+ 
+ 
+ def load_lessons():
+     if not os.path.exists(LESSONS):
+         return []
+-    return [json.loads(l)["lesson"] for l in open(LESSONS) if l.strip()]
++    with open(LESSONS, encoding="utf-8") as f:
++        return [json.loads(l)["lesson"] for l in f if l.strip()]
+ 
+ 
+ def rule_detail(rule_id):
+@@ -90,96 +132,115 @@
+     ap.add_argument("--rules-per-round", type=int, default=5)
+     ap.add_argument("--parentless-cap", type=int, default=3)
+     ap.add_argument("--patience-min", type=int, default=10)
++    ap.add_argument("--reflect-every", type=int, default=15)
++    ap.add_argument("--max-wall-sec", type=int, default=0)
++    ap.add_argument("--lock-file", type=str, default=os.path.join(BASE, "loop.lock"))
++    ap.add_argument("--no-sleep", action="store_true")
+     args = ap.parse_args()
+ 
+-    S.verify_manifest()
+-    feats = S.load_discovery_feats()
+-    seen = S.load_seen()
+-    trial = S.count_trials()
+-    results = load_results()
+-    lessons = load_lessons()
+-    best = best_winrate(results)
+-    last_improve_round = 0
+-    gaps = []
+-    print(f"start: trials={trial}, best={best}, lessons={len(lessons)}", flush=True)
+-
+-    for rnd in range(1, args.rounds + 1):
+-        state = build_state(results, lessons, args.parentless_cap, feats)
+-        rules = None
+-        attempt = 0
+-        while rules is None:
++    with acquire_lock(args.lock_file) as got_lock:
++        if not got_lock:
++            print(f"skip: lock held ({args.lock_file})", flush=True)
++            return
++
++        t_start = time.monotonic()
++        S.verify_manifest()
++        feats = S.load_discovery_feats()
++        seen = S.load_seen()
++        trial = S.count_trials()
++        results = load_results()
++        lessons = load_lessons()
++        best = best_winrate(results)
++        last_improve_round = 0
++        gaps = []
++        print(f"start: trials={trial}, best={best}, lessons={len(lessons)}", flush=True)
++
++        for rnd in range(1, args.rounds + 1):
++            if args.max_wall_sec > 0 and (time.monotonic() - t_start) >= args.max_wall_sec:
++                print(f"stop: wall-clock budget {args.max_wall_sec}s reached before round {rnd}",
++                      flush=True)
++                break
++            state = build_state(results, lessons, args.parentless_cap, feats)
+             try:
+                 rules = P.propose(state, args.rules_per_round)
++            except P.AllProvidersCoolingDownError as e:
++                wake = (
++                    datetime.fromtimestamp(e.next_ready_epoch, timezone.utc).isoformat()
++                    if e.next_ready_epoch is not None else "unknown"
++                )
++                print(f"round {rnd}: all providers cooling down (next_ready={wake}); exiting cleanly",
++                      flush=True)
++                return
+             except Exception as e:
+-                attempt += 1
+-                wait = min(600 * attempt, 1800)
+-                print(f"round {rnd}: proposer failed ({e}); waiting {wait}s (attempt {attempt})",
+-                      flush=True)
+-                import time as _t
+-                _t.sleep(wait)
+-        if not rules:
+-            print(f"round {rnd}: no valid rules returned")
+-            continue
+-        parentless = 0
+-        round_records = []
+-        used_ids = {r.get("rule_id") for r in results}
+-        for rule in rules:
+-            trial += 1
+-            if rule.get("id") in used_ids:  # 提案側が id を再利用したら一意化する
+-                rule["id"] = f"{rule.get('id')}-t{trial}"
+-            used_ids.add(rule.get("id"))
+-            if not rule.get("parent"):
+-                parentless += 1
+-                if parentless > args.parentless_cap:
+-                    rec = {"rule_id": rule.get("id"), "parent": None,
+-                           "rule_hash": S.canonical_hash(rule) if "tf" in rule else None,
+-                           "tf": rule.get("tf"), "verdict": "rejected_loop_cap",
+-                           "trial": trial,
+-                           "proposer_source": rule.get("_proposer_source")}
+-                    S.append_result(rec)
+-                    results.append(rec)
+-                    round_records.append(rec)
+-                    continue
+-            rec = S.score_rule(feats, rule, seen)
+-            rec["trial"] = trial
+-            rec["proposer_source"] = rule.get("_proposer_source")
+-            rec["rule"] = {"tf": rule.get("tf"), "direction": rule.get("direction"),
+-                           "conditions": rule.get("conditions"), "why": rule.get("why")}
+-            if rule.get("symmetric") is True:
+-                rec["rule"]["symmetric"] = True
+-            if rec.get("rule_hash") and rec.get("verdict") not in S.SEEN_EXCLUDE_VERDICTS:
+-                seen.add(rec["rule_hash"])
+-            S.append_result(rec)
+-            results.append(rec)
+-            round_records.append(rec)
+-        for rec in round_records:
+-            print(f"  trial {rec['trial']}: {rec.get('rule_id')} -> {rec.get('verdict')}"
+-                  f" (n={rec.get('n')}, wr={rec.get('winrate')})")
+-        new_best = best_winrate(results)
+-        if new_best is not None and (best is None or new_best > best):
+-            if last_improve_round:
+-                gaps.append(rnd - last_improve_round)
+-            best = new_best
+-            last_improve_round = rnd
+-            print(f"round {rnd}: new best {best:.3f}")
+-        # 振り返り: 5周ごと
+-        if rnd % 5 == 0:
+-            try:
+-                lesson = P.reflect(results[-25:])
+-                if lesson:
+-                    with open(LESSONS, "a") as f:
+-                        f.write(json.dumps({"round": rnd, "lesson": lesson},
+-                                           ensure_ascii=False) + "\n")
+-                    lessons.append(lesson)
+-                    print(f"round {rnd}: lesson: {lesson}")
+-            except Exception as e:
+-                print(f"round {rnd}: reflect failed: {e}")
+-        # 停止条件
+-        patience = max([2 * max(gaps) if gaps else 0, args.patience_min])
+-        if last_improve_round and (rnd - last_improve_round) >= patience:
+-            print(f"stop: no improvement for {rnd - last_improve_round} rounds (patience {patience})")
+-            break
+-    print(f"done: trials={trial}, best={best}")
++                print(f"round {rnd}: proposer exhausted ({e}); exiting cleanly", flush=True)
++                return
++            if not rules:
++                print(f"round {rnd}: no valid rules returned")
++                continue
++            parentless = 0
++            round_records = []
++            used_ids = {r.get("rule_id") for r in results}
++            for rule in rules:
++                trial += 1
++                if rule.get("id") in used_ids:  # 提案側が id を再利用したら一意化する
++                    rule["id"] = f"{rule.get('id')}-t{trial}"
++                used_ids.add(rule.get("id"))
++                if not rule.get("parent"):
++                    parentless += 1
++                    if parentless > args.parentless_cap:
++                        rec = {"rule_id": rule.get("id"), "parent": None,
++                               "rule_hash": S.canonical_hash(rule) if "tf" in rule else None,
++                               "tf": rule.get("tf"), "verdict": "rejected_loop_cap",
++                               "trial": trial,
++                               "proposer_source": rule.get("_proposer_source")}
++                        S.append_result(rec)
++                        results.append(rec)
++                        round_records.append(rec)
++                        continue
++                rec = S.score_rule(feats, rule, seen)
++                rec["trial"] = trial
++                rec["proposer_source"] = rule.get("_proposer_source")
++                rec["rule"] = {"tf": rule.get("tf"), "direction": rule.get("direction"),
++                               "conditions": rule.get("conditions"), "why": rule.get("why")}
++                if rule.get("symmetric") is True:
++                    rec["rule"]["symmetric"] = True
++                if rec.get("rule_hash") and rec.get("verdict") not in S.SEEN_EXCLUDE_VERDICTS:
++                    seen.add(rec["rule_hash"])
++                S.append_result(rec)
++                results.append(rec)
++                round_records.append(rec)
++            for rec in round_records:
++                print(f"  trial {rec['trial']}: {rec.get('rule_id')} -> {rec.get('verdict')}"
++                      f" (n={rec.get('n')}, wr={rec.get('winrate')})")
++            new_best = best_winrate(results)
++            if new_best is not None and (best is None or new_best > best):
++                if last_improve_round:
++                    gaps.append(rnd - last_improve_round)
++                best = new_best
++                last_improve_round = rnd
++                print(f"round {rnd}: new best {best:.3f}")
++            # 振り返り: --reflect-every 周ごと (0 で無効化)
++            if args.reflect_every > 0 and rnd % args.reflect_every == 0:
++                if args.max_wall_sec > 0 and (time.monotonic() - t_start) >= args.max_wall_sec:
++                    print(f"stop: wall-clock budget {args.max_wall_sec}s reached before reflect",
++                          flush=True)
++                    break
++                try:
++                    lesson = P.reflect(results[-25:])
++                    if lesson:
++                        with open(LESSONS, "a", encoding="utf-8") as f:
++                            f.write(json.dumps({"round": rnd, "lesson": lesson},
++                                               ensure_ascii=False) + "\n")
++                        lessons.append(lesson)
++                        print(f"round {rnd}: lesson: {lesson}")
++                except Exception as e:
++                    print(f"round {rnd}: reflect failed: {e}")
++            # 停止条件
++            patience = max([2 * max(gaps) if gaps else 0, args.patience_min])
++            if last_improve_round and (rnd - last_improve_round) >= patience:
++                print(f"stop: no improvement for {rnd - last_improve_round} rounds (patience {patience})")
++                break
++        print(f"done: trials={trial}, best={best}")
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/projects/sakiyomi-src/discovery-loop/run-loop.sh b/projects/sakiyomi-src/discovery-loop/run-loop.sh
+--- a/projects/sakiyomi-src/discovery-loop/run-loop.sh
++++ b/projects/sakiyomi-src/discovery-loop/run-loop.sh
+@@ -1,9 +1,24 @@
+ #!/bin/bash
+-# サキヨミ探索ループの常駐ランナー。設計どおりに終了 (停止条件/周回上限) したら
+-# マーカーを残して正常終了し、異常終了のときだけ systemd に再起動させる。
++# サキヨミ探索ループのショートチャンク・ランナー (cron 定期実行向け)。
++# 1チャンクあたり短時間 (--max-wall-sec) でクリーン終了し、全プロバイダ冷却中も
++# sleep せず即座に exit 0 で終了する。
+ cd /home/hatch/workspace/sakiyomi-btc-alert/discovery-loop || exit 1
++export SAKIYOMI_LOCAL_DISABLE=${SAKIYOMI_LOCAL_DISABLE:-1}
++ROUNDS=${SAKIYOMI_ROUNDS:-2}
++RULES_PER_ROUND=${SAKIYOMI_RULES_PER_ROUND:-10}
++REFLECT_EVERY=${SAKIYOMI_REFLECT_EVERY:-15}
++MAX_WALL_SEC=${SAKIYOMI_MAX_WALL_SEC:-240}
++PATIENCE_MIN=${SAKIYOMI_PATIENCE_MIN:-40}
++LOCK_FILE=${SAKIYOMI_LOCK_FILE:-loop.lock}
+ rm -f loop-finished.txt
+-python3 loop.py --rounds 100000 --rules-per-round 5 --patience-min 40 >> loop-run.log 2>&1
++python3 loop.py \
++  --rounds "$ROUNDS" \
++  --rules-per-round "$RULES_PER_ROUND" \
++  --reflect-every "$REFLECT_EVERY" \
++  --max-wall-sec "$MAX_WALL_SEC" \
++  --patience-min "$PATIENCE_MIN" \
++  --lock-file "$LOCK_FILE" \
++  --no-sleep >> loop-run.log 2>&1
+ code=$?
+ if [ $code -eq 0 ]; then
+   echo "$(date -Is) finished normally" > loop-finished.txt

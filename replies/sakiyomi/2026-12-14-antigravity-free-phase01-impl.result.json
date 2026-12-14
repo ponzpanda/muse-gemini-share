@@ -1,0 +1,129 @@
+{
+  "schema": "exchange/1",
+  "kind": "result",
+  "task_id": "sakiyomi-20261214-loop-runner-quota-phase01",
+  "from": "antigravity",
+  "status": "done",
+  "summary_ja": "完全無料(USD 0)決定に基づきPhase 0-1の実装一式（proposer/loop/run-loopパッチ＋オフラインCPUマルチシードGAバッチランナー＋単体テスト2本）を独立検証完了した。\nパッチ適用性・新規単体テスト20件(9+11)・既存回帰テスト22件(8+4+10)の計42件がPython 3.14(-B -W error)で全PASSし、--synthetic-test/--dry-run・制約/秘密監査も問題なし。\nprojects/sakiyomi-src/は無変更であり、Muse VMへの-p4パッチ適用とcron設定手順を統合サマリMDに記載した。",
+  "artifacts": [
+    {
+      "path": "replies/sakiyomi/2026-12-14-antigravity-free-loop-runner.patch",
+      "sha256": "588a5c0c08addb4d6e6b18f15a0f97b2280960e174e2a14fe8cd24d87b37e402"
+    },
+    {
+      "path": "replies/sakiyomi/2026-12-14-antigravity-test-free-loop-runner.py",
+      "sha256": "180111a43fdba09741a15fed322e59e762a242b27d074dc6794b92dcb7357286"
+    },
+    {
+      "path": "replies/sakiyomi/2026-12-14-antigravity-ga-batch-runner.py",
+      "sha256": "1151ef073cbc7e4601b1639feba27efd036bdc0495505708264594ade708e796"
+    },
+    {
+      "path": "replies/sakiyomi/2026-12-14-antigravity-test-ga-batch-runner.py",
+      "sha256": "78ce92b622555e790f262dbb976717b68bb73f6e225cd19b3adb47f0a25f96c3"
+    },
+    {
+      "path": "replies/sakiyomi/2026-12-14-antigravity-free-phase01-impl.md",
+      "sha256": "a02eb5a09300ff38cf9f4bd61db9045bc9d2305face544f2b7e2c2481ee39304"
+    }
+  ],
+  "metrics": {
+    "additional_budget_usd": 0,
+    "patch_files_changed": 3,
+    "patch_insertions": 469,
+    "patch_deletions": 153,
+    "unit_tests_new_passed": 20,
+    "unit_tests_new_total": 20,
+    "unit_tests_regression_passed": 22,
+    "unit_tests_regression_total": 22,
+    "unit_tests_all_passed": 42,
+    "unit_tests_all_total": 42,
+    "loop_reflect_every_default": 15,
+    "loop_reflect_every_legacy": 5,
+    "loop_reflect_call_reduction_factor": 3.0,
+    "run_loop_sh_rounds_default": 2,
+    "run_loop_sh_rules_per_round_default": 10,
+    "run_loop_sh_max_wall_sec_default": 240,
+    "ga_batch_default_jobs": 60,
+    "ga_batch_default_seeds": 10,
+    "ga_batch_default_regimes": 3,
+    "ga_batch_default_tfs": 2,
+    "ga_batch_default_max_evals_per_job": 2000,
+    "ga_batch_default_total_evals": 120000,
+    "ga_batch_default_max_wall_sec": 480,
+    "ga_batch_ohlcv_active_features_count": 14,
+    "ga_synthetic_test_elapsed_sec": 1.265,
+    "ga_synthetic_test_completed_jobs": 2,
+    "ga_synthetic_test_evals": 168,
+    "ga_synthetic_test_evals_per_sec": 137.82,
+    "ga_synthetic_test_preoos_pass_unique": 10,
+    "assumptions": {
+      "python_runtime": "Python 3.14 (-B -W error) on Windows host with patched scratch copy of projects/sakiyomi-src/discovery-loop/",
+      "ga_synthetic_test": "2 jobs (seeds 42,43; regime 0; tf 5m; subset ohlcv) on in-memory synthetic feats",
+      "ga_ohlcv_active_features": "Intersection of OHLCV_DEPLOYABLE_FEATURES (20) with current scorer.ALLOWED_FEATURES and preoos_ga.DEFAULT_FEATURE_GRID -> 14 features"
+    }
+  },
+  "verification": [
+    {
+      "cmd": "git -C D:\\agy-workspace\\muse-gemini-share apply --check --stat --summary replies/sakiyomi/2026-12-14-antigravity-free-loop-runner.patch",
+      "exit": 0,
+      "detail": "proposer.py, loop.py, run-loop.sh の3ファイルのみ変更 (469+, 153-)、UTF-8 LF / BOMなし"
+    },
+    {
+      "cmd": "git apply -p4 --check 2026-12-14-antigravity-free-loop-runner.patch (discovery-loop直下コピー)",
+      "exit": 0,
+      "detail": "Muse VM 配置想定 (-p4) でも cleanly apply 可能"
+    },
+    {
+      "cmd": "C:\\Users\\jshos\\AppData\\Local\\Python\\bin\\python.exe -B -W error 2026-12-14-antigravity-test-free-loop-runner.py (SCORER_DIR=patched scratch)",
+      "exit": 0,
+      "detail": "9/9 PASS (0.112s, 0 warnings)"
+    },
+    {
+      "cmd": "C:\\Users\\jshos\\AppData\\Local\\Python\\bin\\python.exe -B -W error 2026-12-14-antigravity-test-ga-batch-runner.py (SCORER_DIR=patched scratch)",
+      "exit": 0,
+      "detail": "11/11 PASS (7.530s, 0 warnings)"
+    },
+    {
+      "cmd": "C:\\Users\\jshos\\AppData\\Local\\Python\\bin\\python.exe -B -W error 2026-12-13-antigravity-test-scorer-symmetric.py (SCORER_DIR=patched scratch)",
+      "exit": 0,
+      "detail": "8/8 PASS (0.051s, 0 warnings)"
+    },
+    {
+      "cmd": "C:\\Users\\jshos\\AppData\\Local\\Python\\bin\\python.exe -B -W error 2026-12-13-antigravity-test-loop-proposer-symmetric.py (SCORER_DIR=patched scratch)",
+      "exit": 0,
+      "detail": "4/4 PASS (0.039s, 0 warnings)"
+    },
+    {
+      "cmd": "C:\\Users\\jshos\\AppData\\Local\\Python\\bin\\python.exe -B -W error 2026-12-13-antigravity-test-preoos-ga.py (SCORER_DIR=patched scratch)",
+      "exit": 0,
+      "detail": "10/10 PASS (2.751s, 0 warnings)"
+    },
+    {
+      "cmd": "C:\\Users\\jshos\\AppData\\Local\\Python\\bin\\python.exe -B -W error 2026-12-14-antigravity-ga-batch-runner.py --scorer-dir <patched> --synthetic-test",
+      "exit": 0,
+      "detail": "status=PASS, 1.265s, 2/2 jobs, 168 evals (137.82 eval/s), preoos_pass_unique_count=10, plateau_pass=true"
+    },
+    {
+      "cmd": "C:\\Users\\jshos\\AppData\\Local\\Python\\bin\\python.exe -B -W error 2026-12-14-antigravity-ga-batch-runner.py --scorer-dir <patched> --dry-run",
+      "exit": 0,
+      "detail": "total_jobs=60, feature_subset=ohlcv, active_allowed_features=14, scorer_supports_symmetric=true"
+    },
+    {
+      "cmd": "git -C D:\\agy-workspace\\muse-gemini-share status --short & secret/constraint audit",
+      "exit": 0,
+      "detail": "projects/sakiyomi-src/ 無変更、time.sleep 0件、SAKIYOMI_LOCAL_DISABLE=${SAKIYOMI_LOCAL_DISABLE:-1} 維持、reflect() 修正確認、秘密/PII 0件"
+    },
+    {
+      "cmd": null,
+      "detail": "未検証: Linux (Muse VM) 上での bash -n run-loop.sh 実バイナリ実行 (Windows サンドボックス内の WSL/Git Bash が E_ACCESSDENIED / NtCreateDirectoryObject 0xC0000022 で起動不可のため静的24行目視＋LF検証のみ実施)"
+    },
+    {
+      "cmd": null,
+      "detail": "未検証: Muse VM の実出口プロキシ・実 API キー下での Gemini / OpenRouter / Cloudflare 実呼び出し応答および discovery_202601_08.json 実データでの GA 評価速度"
+    }
+  ],
+  "decisions_needed": [],
+  "blockers": [],
+  "commits": []
+}
