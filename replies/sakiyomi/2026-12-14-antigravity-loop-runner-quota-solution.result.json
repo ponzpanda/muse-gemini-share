@@ -1,0 +1,261 @@
+{
+  "schema": "exchange/1",
+  "kind": "result",
+  "task_id": "sakiyomi-20261214-loop-runner-quota",
+  "from": "antigravity",
+  "status": "needs_decision",
+  "summary_ja": "無料枠枯渇と長時間ランナー停止の根本原因は(1)CPU決定的探索で回せる閾値試行をLLM(250回/日＋reflect全件条件Noneバグ)に依存し(2)セッション毎失効の出口プロキシ下で最大1800sスリープ常駐を回す設計不整合にある。\n無料完結案としてpreoos_ga.py多seed化(プロキシ不要・CPU無制限)＋LLM 30回/日縮退＋15分ショートチャンクcron＋CF qwen3-30b化(373回/日)を提案する。\nユーザー判断待ち: [1]Dev Program $10/月クレジット($5プリペイド要)でのFlexハイブリッド有効化要否 [2]OpenRouter $10一括チャージ(無料枠1000回/日)要否 [3]Groq無料枠(+66回/日)登録可否。",
+  "artifacts": [
+    {
+      "path": "replies/sakiyomi/2026-12-14-antigravity-loop-runner-quota-solution.md",
+      "sha256": "28842bca42d65622d3a2fc92519df806344bbcfb96862b255ee2daa39270c6da"
+    }
+  ],
+  "metrics": {
+    "demand_measured_calls_per_day": 250,
+    "demand_measured_propose_per_day_task": 125,
+    "demand_measured_reflect_per_day_task": 125,
+    "demand_code_reflect_per_day_at_250_total_5to1": 42,
+    "demand_code_reflect_per_day_at_125_propose_5to1": 25,
+    "demand_measured_tokens_per_call_in": 2500,
+    "demand_measured_tokens_per_call_out": 500,
+    "demand_measured_tokens_per_day": 750000,
+    "proposer_build_prompt_chars": 5475,
+    "proposer_build_prompt_est_tokens": 2997,
+    "proposer_reflect_bug_waste_ratio": 1.0,
+    "proposer_reflect_bug_chars": 1064,
+    "proposer_reflect_fixed_chars": 2289,
+    "proposer_worst_chain_block_sec_excl_cf": 4080,
+    "loop_blocking_sleep_max_sec": 1800,
+    "proposed_calls_per_day": 30,
+    "proposed_propose_calls_per_day": 24,
+    "proposed_rules_per_propose_call": 10,
+    "proposed_llm_rules_per_day": 240,
+    "proposed_seed_directive_calls_per_day": 4,
+    "proposed_reflect_calls_per_day": 2,
+    "proposed_tokens_per_day_excl_thinking": 105000,
+    "proposed_tokens_per_day_incl_thinking": 114000,
+    "demand_reduction_ratio": 0.88,
+    "ga_seed42_default_max_evals": 300,
+    "ga_seed42_default_grid_max_seeds": 80,
+    "ga_plan_jobs": 60,
+    "ga_plan_total_evals": 120000,
+    "ga_plan_vs_seed42_evals_ratio": 400.0,
+    "ga_synthetic_eval_sec_host_min": 0.0231,
+    "ga_synthetic_eval_sec_host_max": 0.1222,
+    "ga_conservative_eval_sec": 0.2,
+    "ga_evals_per_hour_conservative": 18000,
+    "ga_plan_cpu_hours_conservative": 6.67,
+    "supply_openrouter_free_rpd_current": 50,
+    "supply_openrouter_free_rpd_after_10usd_onetime": 1000,
+    "supply_cloudflare_llama70_rpd_current": 59,
+    "supply_cloudflare_llama70_neurons_per_call": 169.07,
+    "supply_cloudflare_qwen30_rpd": 373,
+    "supply_cloudflare_qwen30_neurons_per_call": 26.8,
+    "supply_cloudflare_llama8_rpd": 360,
+    "supply_groq_free_rpd_at_200k_tpd": 66,
+    "supply_guaranteed_free_rpd_phase1_no_groq": 423,
+    "supply_guaranteed_free_rpd_phase1_with_groq": 489,
+    "dev_program_credit_usd_per_month": 10.0,
+    "dev_program_min_prepay_usd": 5.0,
+    "dev_program_hydrogen_std_usd_per_call_2500_500": 0.0075,
+    "dev_program_hydrogen_std_calls_per_month_2500_500": 1333.3,
+    "dev_program_hydrogen_std_calls_per_day_2500_500": 44.44,
+    "dev_program_hydrogen_std_calls_per_month_with_1500_think": 533.3,
+    "dev_program_hydrogen_flex_calls_per_month_2500_500": 2666.7,
+    "dev_program_hydrogen_flex_calls_per_day_2500_500": 88.89,
+    "dev_program_flash_lite_35_std_calls_per_month_2500_500": 5000.0,
+    "dev_program_flash_lite_35_flex_calls_per_month_2500_500": 10000.0,
+    "dev_program_flash_lite_35_flex_calls_per_day_2500_500": 333.33,
+    "dev_program_hybrid_30cpd_flex_think_usd_per_month": 2.93,
+    "dev_program_hybrid_30cpd_flex_think_headroom_usd": 7.07,
+    "dev_program_hybrid_30cpd_flex_think_max_calls_per_day": 102.6,
+    "dev_program_hybrid_30cpd_flex_nothink_h_only_usd_per_month": 1.91,
+    "dev_program_hybrid_30cpd_flex_nothink_h_only_max_calls_per_day": 156.9,
+    "dev_program_hybrid_30cpd_flex_nothink_2500_500_usd_per_month": 1.46,
+    "dev_program_hybrid_30cpd_flex_nothink_2500_500_max_calls_per_day": 205.1,
+    "dev_program_hybrid_50cpd_flex_think_usd_per_month": 3.66,
+    "dev_program_naive_250cpd_std_usd_per_month": 21.93,
+    "dev_program_naive_250cpd_flex_usd_per_month": 10.97,
+    "assumptions": {
+      "days_per_month": 30,
+      "baseline_tokens_per_call": "2500 input + 500 output",
+      "hybrid_30cpd_split": "24 propose/day (gemini-3.5-flash-lite Flex, 2500 in / 1000 out) + 6 high-leverage/day (gemini-4-hydrogen Flex, 3000 in / 2000 out incl. 1500 thinking) -> 114000 tok/day incl. thinking, 105000 tok/day excl. thinking ($2.93/mo)",
+      "hybrid_30cpd_nothink_h_only_split": "24 propose/day (3.5-FL Flex, 2500/1000) + 6 Hydrogen Flex (3000/500, thinking off) -> $1.91/mo (max 156.9 calls/day)",
+      "hybrid_30cpd_nothink_2500_500_split": "24 propose/day (3.5-FL Flex, 2500/500, 5 rules) + 6 Hydrogen Flex (3000/500, thinking off) -> $1.46/mo (max 205.1 calls/day)",
+      "hybrid_50cpd_split": "45 propose/day (3.5-FL Flex, 2500/1000) + 5 high-leverage/day (Hydrogen Flex, 3000/2000 incl. thinking) -> $3.66/mo",
+      "naive_250cpd_split": "208 propose/day (3.5-FL, 2500/500) + 42 reflect/day (Hydrogen, 2500/500) matching loop.py 5:1 ratio -> $21.93/mo (Std) or $10.97/mo (Flex)",
+      "ga_benchmark_host": "Windows host synthetic 349,920-bar array; VM CPU speed unverified"
+    }
+  },
+  "verification": [
+    {
+      "cmd": "C:\\Users\\jshos\\AppData\\Local\\Python\\bin\\python.exe -B bench_eval.py",
+      "exit": 0,
+      "detail": "確認事実(Windowsホスト合成349,920本): scorer.evaluate() 0.0231-0.1222s/回, permutation_p95() 0.0224-0.8445s/回"
+    },
+    {
+      "cmd": "C:\\Users\\jshos\\AppData\\Local\\Python\\bin\\python.exe -B calc_arch.py && calc_supply.py",
+      "exit": 0,
+      "detail": "確認事実: @quota-researcher(#15)検証済み2026年公式単価を基準にPython 3.14で全供給・費用・削減率を再計算一致確認"
+    },
+    {
+      "cmd": "git -C D:\\agy-workspace\\muse-gemini-share status --short",
+      "exit": 0,
+      "detail": "確認事実: projects/sakiyomi-src/ は無変更、__pycache__ なし"
+    },
+    {
+      "cmd": null,
+      "detail": "未検証: Muse VM上の loop-run.log 実態 (125+125内訳の発生源)、プロジェクト固有のGemini Free Tier RPD/RPM実上限 (AI Studio動的表示)、Muse VMでのpreoos_ga.py実データ評価速度、Cloudflare qwen3-30b-a3b-fp8 のサキヨミJSON適合率、Google Developer Blogのクレジット繰越原文直接閲覧"
+    }
+  ],
+  "decisions_needed": [
+    {
+      "id": "DEC-QUOTA-01",
+      "topic": "Google AI Pro 特典 Developer Program 月$10クレジットの有効化と配分",
+      "default_free_tier_alternative": "完全無料のまま Phase 0-1 (preoos_ga多seed + OpenRouter 50回/日 + CF qwen3-30b 373回/日 = 最低423回/日) で運用継続",
+      "options": [
+        {
+          "option": "A_recommended_hybrid_flex",
+          "label": "有効化（最低$5プリペイド入金＋3.5-FL Flex 80% / Hydrogen Flex 20%＋日次$0.25キャップ＋残高$2アラート）",
+          "cost_usd": "月$0実質追加（$10特典枠内・想定消費$2.93/月、初回$5プリペイド預託のみ要）",
+          "capacity": "30回/日運用で余裕$7.07/月、最大102.6回/日（思考抑制時205.1回/日）",
+          "tradeoff": "Google学習オプトアウト＋高精度Hydrogen維持。プリペイド残高が$0になるとプロモ枠が残っていてもHTTP 402で全停止する点と10分課金遅延がリスク。"
+        },
+        {
+          "option": "B_stay_free_only",
+          "label": "見送り（$5プリペイドも入金せず無料枠＋GAのみで運用）",
+          "cost_usd": "$0",
+          "capacity": "最低423回/日（OpenRouter 50 + CF qwen3-30b 373）＋Gemini無料枠＋GA無制限",
+          "tradeoff": "課金リスクゼロ。Gemini無料枠の学習利用・429停止は残り、CF小型モデルのJSON検証失敗率が上がる。"
+        }
+      ]
+    },
+    {
+      "id": "DEC-QUOTA-02",
+      "topic": "OpenRouter $10 一括購入による :free 上限引き上げ（50 -> 1,000回/日）",
+      "options": [
+        {
+          "option": "A_defer_until_phase1_measured",
+          "label": "推奨: Phase 1 (30回/日縮退＋CF qwen3-30b) 適用後、まだ不足する場合のみ判断",
+          "cost_usd": "$0（保留）",
+          "tradeoff": "初期支出を避けられる。30回/日縮退で不足しなければ不要。"
+        },
+        {
+          "option": "B_buy_10usd_once",
+          "label": "一度だけ$10購入（:free モデルを50->1,000回/日へ拡大、$0ハードキャップ維持）",
+          "cost_usd": "初期$10一回のみ（継続月額$0）",
+          "tradeoff": "無料モデル枠が20倍になるが、上流プロバイダ側の混雑429は残る。"
+        }
+      ]
+    },
+    {
+      "id": "DEC-QUOTA-03",
+      "topic": "Groq 無料枠アカウント作成および Phase 0-1 のコード改修着手許可",
+      "options": [
+        {
+          "option": "A_approve_phase0_1_without_groq",
+          "label": "推奨: Groq登録なしで Phase 0-1（proposer.py:508修正、ショートチャンク化、preoos_ga多seed実行）を実装許可",
+          "cost_usd": "$0",
+          "tradeoff": "新規外部登録不要で423回/日＋GA無制限を確保。Groq(+66回/日)は予備として後回し可。"
+        },
+        {
+          "option": "B_add_groq_too",
+          "label": "Groqアカウント作成も実施し +66回/日（gpt-oss-120b / qwen3.8-27b）をチェーンに追加",
+          "cost_usd": "$0",
+          "tradeoff": "8,000 TPM / 200,000 TPD制限（約2.7 RPM）のためバースト用途には不向きだが多様性が増す。"
+        }
+      ]
+    }
+  ],
+  "blockers": [
+    "有料オプション（Dev Program $5プリペイド / OpenRouter $10）および新規登録（Groq）はユーザー承認待ち",
+    "projects/sakiyomi-src/ への実パッチ実装・Muse VMデプロイは本設計レビュー完了後の別実装フェーズ待ち"
+  ],
+  "commits": [],
+  "design": {
+    "root_causes": [
+      {
+        "id": "RC-QUOTA-01",
+        "category": "quota_architecture_mismatch",
+        "fact": "探索ループ全開で250回/日（750k tokens/日）を外部LLMに依存し、proposer.py:508がr.get('conditions')を参照するためloop.py:146(rec['rule']['conditions'])と噛み合わずreflect()全回が条件=Noneで100%無駄撃ちになっている。",
+        "evidence": "proposer.py:508, loop.py:146,166, scorer.py:287-309"
+      },
+      {
+        "id": "RC-QUOTA-02",
+        "category": "chain_and_search_inefficiency",
+        "fact": "CFモデルllama-3.3-70b-fp8-fastが169.07 neurons/回で59回/日上限。preoos_ga.py既定実行はseed=42・max_evals=300・grid_max_seeds=80・全TF/全レジーム混在の薄まき探索であり、またCoinbase互換OHLCV新特徴量がscorer.py ALLOWED_FEATURES未開放。",
+        "evidence": "proposer.py:10,137,425-457, preoos_ga.py:853,859,1050, scorer.py:31-35, #15"
+      },
+      {
+        "id": "RC-EXEC-01",
+        "category": "execution_platform_mismatch",
+        "fact": "セッション単位で失効する出口プロキシ環境上で、loop.py:115-119が最大1800sのブロッキングtime.sleep()を含む単一長時間常駐(run-loop.sh --rounds 100000)を実行している。",
+        "evidence": "loop.py:110-119, run-loop.sh:6, task.json"
+      },
+      {
+        "id": "RC-EXEC-02",
+        "category": "timeout_bandaid_limit",
+        "inference": "実行予算を3600sから21600s(6h)へ延長しても、出口プロキシのトークンが数分〜数十分で失効すれば、プロセスは新鮮なトークンを再取得できず残時間を1800sスリープで空転する。",
+        "evidence": "task.json(systemd不可理由) + loop.py:115"
+      }
+    ],
+    "execution_architecture": {
+      "track_a_offline_cpu": {
+        "purpose": "決定論的Grid+GA探索（preoos_ga.py 複数seed/regime/tf分割）とローカル採点",
+        "proxy_required": false,
+        "target_evals": "10 seeds x 3 regimes x 2 tfs x 2000 evals = 120,000 evals (~6.67 CPU hours conservative)",
+        "cadence": "5-10分チャンクまたは単独バッチ、results.jsonlへ原子的追記"
+      },
+      "track_b_online_llm": {
+        "purpose": "特徴量仮説・GA空間設計・バッチ振り返り・少数精鋭ルール提案",
+        "proxy_required": true,
+        "cadence": "15分毎cron (1回あたり --max-rounds 1..2, --max-wall-sec 240..300)",
+        "state_files": [
+          "provider_cooldown.json (provider×model単位のuntil/backoff/daily_count、原子的os.replace)",
+          "loop_state.json (連続停滞数・最終GA連携位置)",
+          "loop.lock (flock排他ロックで二重起動防止)"
+        ],
+        "sleep_policy": "time.sleep(600..1800)を完全撤去し、全プロバイダ冷却中なら即exit 0"
+      }
+    },
+    "developer_program_10usd_allocation": {
+      "recommended_tier": "Flex API (service_tier='flex', 50% off, 同期1-15m, Standard自動フォールバック禁止)",
+      "why_flex_over_batch": "同じ50%割引で同期呼出が可能なためショートチャンクcronへ直結でき、Batch API(最大24h非同期JSONL)のジョブ追跡複雑性を回避できる",
+      "split": {
+        "propose": {"model": "gemini-3.5-flash-lite", "tier": "flex", "share_calls": 0.8, "calls_per_day": 24, "tokens": "2500in/1000out", "rules_per_call": 10},
+        "strategy_and_reflect": {"model": "gemini-4-hydrogen", "tier": "flex", "share_calls": 0.2, "calls_per_day": 6, "tokens": "3000in/2000out(incl.1500think)", "breakdown": "4 seed-directives/day + 2 batch-reflects/day"}
+      },
+      "monthly_usd": 2.93,
+      "headroom_usd": 7.07,
+      "safety_controls": [
+        "Prepay最低残高$5入金後も残高$2未満でアラート/自動停止（$0到達時の全キー402連鎖停止を防止）",
+        "アプリ側日次支出ソフトキャップ $0.25/日",
+        "Cloud Billing予算アラート ($5 / $8)"
+      ]
+    },
+    "rollout_phases": [
+      "Phase 0 ($0): proposer.py:508 reflectバグ修正、MODELSリスト整理(3.5-flash-lite追加)、CF既定をqwen3-30b-a3b-fp8化＋JSON厳格検証、新規OHLCV特徴量ホワイトリスト段階開放の検討",
+      "Phase 1 ($0): time.sleep(600..1800)撤去＋flock＋provider_cooldown.json＋ショートチャンクcron化、需要250->30回/日削減、preoos_ga.py多seed実行開始",
+      "Phase 2 (要ユーザー決定): Dev Program $10/月Flexハイブリッド有効化（またはOpenRouter $10 / Groq無料枠追加）"
+    ],
+    "what_not_to_do": [
+      "ゲームPCでのローカルLLM自動再開 (SAKIYOMI_LOCAL_DISABLE=1 維持)",
+      "systemd --user への固執 (D-Bus不可＋プロキシ失効と非互換)",
+      "21600s延長のみの放置 (プロキシ失効後の空転継続)",
+      "第2 Geminiプロジェクト/複数アカウントによる無料枠回避 (Google ToS 403/Restrictedリスク)",
+      "Hydrogen Standardへの250回/日無制限投入 ($21.93/月以上で$10+$5即枯渇)",
+      "ホールドアウト再照会・本番ルール/しきい値変更",
+      "廃止済みAPI利用 (GitHub Models 2026-07-30終了, Mistral無料なし, Groq Llama3.3/3.1 2026-08-16終了)"
+    ],
+    "sources_cited": [
+      "board:#15 (@quota-researcher verified 2026 pricing/quotas & official URLs)",
+      "inbox/sakiyomi/2026-12-14-claude-loop-runner-quota-solution.task.json",
+      "inbox/sakiyomi/2026-12-14-anti-swarm-applied-receipt.md",
+      "inbox/sakiyomi/2026-12-14-gemini-v2-nextgen-daily-receipt.md",
+      "inbox/sakiyomi/2026-12-14-gemini-nonstop-receipt.md",
+      "projects/sakiyomi-src/discovery-loop/{loop.py,proposer.py,run-loop.sh,scorer.py,features.py}",
+      "replies/sakiyomi/2026-12-13-antigravity-preoos-ga.py"
+    ]
+  }
+}
