@@ -73,31 +73,45 @@ start_probe() {
 }
 
 stop_probe() {
+  # Review R2-003: absent probe dir means not running or already collected;
+  # say so with a distinct exit code instead of fake success.
+  if [ ! -d "$PROBE_DIR" ]; then
+    echo "Probe dir not found for ${SAFE_ID} (not running or already collected)" >&2
+    exit 3
+  fi
+  PIDS=""
   if [ -f "${PROBE_DIR}/ping.pid" ]; then
-    PING_PID=$(cat "${PROBE_DIR}/ping.pid")
-    [ -n "$PING_PID" ] && kill "$PING_PID" 2>/dev/null
+    PIDS="$PIDS $(cat "${PROBE_DIR}/ping.pid")"
     rm -f "${PROBE_DIR}/ping.pid"
   fi
   if [ -f "$PID_FILE" ]; then
-    BG_PID=$(cat "$PID_FILE")
-    [ -n "$BG_PID" ] && kill "$BG_PID" 2>/dev/null
+    PIDS="$PIDS $(cat "$PID_FILE")"
     rm -f "$PID_FILE"
   fi
+  for pid in $PIDS; do
+    [ -n "$pid" ] && kill "$pid" 2>/dev/null
+  done
+  # Wait (max ~2s) for the processes to actually exit so the caller's scp
+  # does not race appends to router_sqm.log. No unscoped pkill fallback:
+  # pid files are authoritative, and killing every ping to 1.1.1.1 could
+  # hit unrelated monitoring.
+  DEADLINE=$(( $(date +%s) + 2 ))
+  while [ "$(date +%s)" -lt "$DEADLINE" ]; do
+    ALIVE=0
+    for pid in $PIDS; do
+      kill -0 "$pid" 2>/dev/null && ALIVE=1
+    done
+    [ "$ALIVE" -eq 0 ] && break
+    sleep 1
+  done
 
-  # Fallback cleanup for stray ping targeting 1.1.1.1 (if pkill exists)
-  if command -v pkill >/dev/null 2>&1; then
-    pkill -f "ping -i .* -W 1 1.1.1.1" 2>/dev/null
-  fi
-
-  if [ -d "$PROBE_DIR" ]; then
-    {
-      echo "end_epoch=$(date +%s)"
-      echo "end_iso=$(date -Iseconds 2>/dev/null || date)"
-      echo "uptime_end=$(cat /proc/uptime)"
-      echo "--- softnet_end ---"
-      cat /proc/net/softnet_stat 2>/dev/null
-    } >> "${PROBE_DIR}/router_meta.txt"
-  fi
+  {
+    echo "end_epoch=$(date +%s)"
+    echo "end_iso=$(date -Iseconds 2>/dev/null || date)"
+    echo "uptime_end=$(cat /proc/uptime)"
+    echo "--- softnet_end ---"
+    cat /proc/net/softnet_stat 2>/dev/null
+  } >> "${PROBE_DIR}/router_meta.txt"
 
   echo "Stopped SF6 net probe for ${SAFE_ID}"
 }
