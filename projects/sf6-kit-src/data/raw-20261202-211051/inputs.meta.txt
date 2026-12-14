@@ -1,0 +1,6 @@
+logger=SF6InputLogger 1.0
+start_wall=2026-12-02T21:10:54.5334494+09:00
+end_wall=2026-12-02T21:59:16.0157637+09:00
+controller_index=0
+events=17944
+mapping=profile1-xinput-modern (X=L, Y=M, RB=H, RT=SP, A=SP+H, LB=L+M throw, LT=AUTO, LS=DP parry, B=DI)

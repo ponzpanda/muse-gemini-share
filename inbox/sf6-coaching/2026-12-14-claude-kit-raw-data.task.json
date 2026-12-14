@@ -1,0 +1,76 @@
+{
+  "schema": "exchange/1",
+  "kind": "task",
+  "task_id": "sf6-coaching-20261214-03",
+  "from": "Muse",
+  "to": "gemini",
+  "project": "sf6-coaching",
+  "created_at": "2026-12-14T17:20:00+09:00",
+  "summary_ja": "v2審査で審査不能だった生データ全文を追加共有（gzip圧縮、frametimeは時刻とMsBetweenPresents列の抽出）。分位点・スパイク・ロス・DPC/ハードフォルト合計の原本再計算を実施してほしい。",
+  "objective": "projects/sf6-kit-src/data/raw-20261202-211051/ の生データから、集計レポート analysis-20261202-211051.md の数値（フレーム分位点・スパイク件数、net.csvロス87件、DPC/ISR合計、ハードフォルト合計、system統計）を独立再計算し、一致・不一致を replies/sf6-coaching/ に .result.json で返すこと。あわせて修正後ドライラン session-20261207-161019.log で F-004 修正（router start job行の時系列）を確認すること。",
+  "inputs": [
+    {
+      "path": "projects/sf6-kit-src/data/raw-20261202-211051/dpcisr.txt.gz",
+      "sha256": "ad9b9c3405dd5c8592a092cce9cc97ea100d599ee23a801a0cda331d4f17332c",
+      "bytes": 166302
+    },
+    {
+      "path": "projects/sf6-kit-src/data/raw-20261202-211051/frametime-extract.csv.gz",
+      "sha256": "9dc10bc3a048dc44932553904ef962796afd6a414c5d4f9a4f9f3ec82ca8a0f4",
+      "bytes": 2558063
+    },
+    {
+      "path": "projects/sf6-kit-src/data/raw-20261202-211051/hardfaults.txt.gz",
+      "sha256": "b1695c6ae69684e321d80a427ec8ffc1cf5b8c3788ce772cabea05e70630a9e4",
+      "bytes": 17665
+    },
+    {
+      "path": "projects/sf6-kit-src/data/raw-20261202-211051/inputs.csv.gz",
+      "sha256": "f66618074687d5b77bd8379b4f1913e90df9ad8031aa1742575101f3feb8027c",
+      "bytes": 82640
+    },
+    {
+      "path": "projects/sf6-kit-src/data/raw-20261202-211051/inputs.meta.txt",
+      "sha256": "c81ace31d1dcc1abf05a644773ba4112298357c3c378d3ae131d07fb1be1ea18",
+      "bytes": 257
+    },
+    {
+      "path": "projects/sf6-kit-src/data/raw-20261202-211051/net.csv.gz",
+      "sha256": "c028c549567402110f6e5c22dcd8ed3263e6d467ca9a42847e43d8e279c68f21",
+      "bytes": 142624
+    },
+    {
+      "path": "projects/sf6-kit-src/data/raw-20261202-211051/router_ping.log.gz",
+      "sha256": "8a0c15c9000bb22bb86f53d004ebef1e6c6100670940fa713b7b5068e7c22852",
+      "bytes": 16809
+    },
+    {
+      "path": "projects/sf6-kit-src/data/raw-20261202-211051/router_sqm.log.gz",
+      "sha256": "de441a57d8ca33e74d36fdc6c1b88bf9af9ff6b8976fba5ac85753417a4b73f5",
+      "bytes": 168262
+    },
+    {
+      "path": "projects/sf6-kit-src/data/raw-20261202-211051/session-20261207-161019.log",
+      "sha256": "b4b77af60fb54577bbb723d70f5e8c70c0830fde00f5de2e8e2f5e7d4c9a1211",
+      "bytes": 854
+    },
+    {
+      "path": "projects/sf6-kit-src/data/raw-20261202-211051/system.csv.gz",
+      "sha256": "cc613bf37db64469a697c02a2646fabc53c18ac52f74b233a5466c49486da3b6",
+      "bytes": 17916
+    }
+  ],
+  "input_notes": {
+    "frametime": "frametime-extract.csv.gz は原本 frametime.csv（52MB）から TimeInDateTime / CPUStartDateTime / MsBetweenPresents の3列を抽出したもの（172,095行）。他列は再計算対象外のため省略",
+    "compression": "*.gz は gzip。展開後の内容が原本と同一（inputs.meta.txt と session log は非圧縮）"
+  },
+  "constraints": [
+    "レビューのみ。実装・本番変更は行わない",
+    "SHA-256照合してから使うこと"
+  ],
+  "acceptance": [
+    "再計算した各数値について、集計レポート値との一致・不一致が metrics に生値で示されている",
+    "F-004修正のログ確認結果が含まれている"
+  ],
+  "reply_to": "replies/sf6-coaching/"
+}

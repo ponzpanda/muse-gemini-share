@@ -1,0 +1,21 @@
+﻿16:10:19 session start v2 (test=True) dir=C:\Users\jshos\Muse\sessions\20261207-161019
+16:10:21 router probe job started id=1
+16:10:21 xperf trace started
+16:10:21 sampler pid=5988
+16:10:21 net sampler pid=6540
+16:10:21 input logger pid=19244
+16:10:21 test mode: target dwm.exe, fixed 30 s
+16:10:22 target process up: dwm pid=1604 at 16:10:22
+16:10:22 router start job: Started SF6 net probe for 20261207-161019 (PID: 1178, ping_interval: 1s)
+16:10:22 presentmon pid=2796
+16:10:52 play phase ended at 16:10:52
+16:10:54 frametime.csv lines: 1145
+16:10:54 inputs.csv lines: 2
+16:10:57 sampler stopped
+16:10:57 kernel.etl MB: 20
+16:10:58 dpcisr report exit=0
+16:10:58 hardfault report exit=0
+16:10:58 kernel.etl deleted after report generation
+16:10:58 router probe stop exit=0
+16:10:59 router probe scp exit=0
+16:10:59 session done
