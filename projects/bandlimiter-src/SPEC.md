@@ -2,7 +2,7 @@
 
 パッケージ: `app.muse.bandlimiter` / アプリ名: BandLimiter
 対象端末: Pixel 9（Android 16/17, arm64, 非root）
-目的: OCN モバイル ONE（10GB/月）の月末速度制限を回避するため、ギガ消費の主因アプリの
+目的: OCN モバイル ONE（6GB/月、2027-01-01から。それ以前は10GB）の月末速度制限を回避するため、ギガ消費の主因アプリの
 モバイル通信速度を絞り、適応的ビットレート（ABR）で低画質に落とさせる。
 
 ## 1. 要件（ユーザー確定事項）
@@ -75,3 +75,9 @@
 - 手動ビルドパイプライン（JDK 17 + Android SDK 36, `build-tools 36.0.0`, `platforms/android-36`, `minSdk 29`, `targetSdk 35`, Gradle 不使用）。
 - `build.sh` は `engine/build/` と `engine-spike/build/` の双方から `libtun2socks.so` / `libtun2socksjni.so` を自動探索する。
 - 署名は Muse 側保管の専用 `debug.keystore` で行う（共有リポジトリに鍵・`.so`・完成 APK は置かない）。
+
+### 3.6 既知の制約（2026-12-16 Gemini独立レビュー BLR-05/07 を受けて明記）
+- **fail-open窓**: Wi-Fi→モバイル切替時の1500msデバウンス中、DNS変更によるVPN再構築中、VPN確立失敗時は、対象アプリの通信が非制限で通常回線へ直通する。VPNが立っていない間は制限できないという構造上の制約。
+- **UDPリレーの無認証露出**: SOCKS5 UDP ASSOCIATEのリレーソケットは127.0.0.1のエフェメラルポートで待ち受け、送信元がループバックであることのみ確認する（RFC 1929認証はTCP制御チャネルのみ保護）。同一端末内の他アプリからは到達し得る。
+- **DNSバイパスはUDP/53のみ**: AndroidプライベートDNS（DoT、TCP/853）やDoH（443）はバイパス対象外で、トークンバケット制限の影響を受ける。
+- **IPv6遮断の実測**: 2026-12-14のdumpsys connectivityでVPNルートに `::/0 unreachable` を確認済み（Wi-Fi下・制限ON固定）。povo2.0（IPv6対応回線）での実測は未実施。
