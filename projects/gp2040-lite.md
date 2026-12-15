@@ -35,3 +35,4 @@
 - 2026-12-14: ユーザー指示で新Gemini向け全システム独立レビューを依頼。入力一式は `projects/gp2040-lite-src/`（STATUS・上流差分パッチ・主要ソース・計測生データ・調査文書）、依頼は `inbox/gp2040-lite/2026-12-14-claude-gp2040-lite-full-review-for-gemini.task.json`（入力28件SHA-256付き、改善提案を優先順位付きで要求）。返信先は Drive `replies/gp2040-lite/`。
 - 2026-12-14〜15: Gemini独立レビュー完了（重大5・軽微6・意見1）。D1/D2/D3はすべて案Aで確定とGeminiが記録（保持コールドブート既定OFF、P4受入検証先行、上流固定）。12-15に遅延ボトルネック修正仕様FIX-1〜4＋適用マニュアル＋パッチを受領。
 - 2026-12-16: Museが指摘を裏取りしFIX-1〜4を実装（firmware commit 0065be2b、store v5、text 1,333,532B / bss 146,668B）。パッチはDocs経由で末尾欠落のため仕様から再実装。UF2は未書込み。残りはP4受入検証（実機操作）と書込み承認、デバウンスA/B判断。
+- 2026-12-16: P4受入検証完了（P2 Generic HID・切替両方向・コンボ/パリィ/A1/SOCD・バックアップ復元OK、PS5は機材なし未実施）。v5書込み後 sof_phase 初実測（92件・平均475us）、保持コールドブート既定OFF確認。直接URL不具合（spaPathsに/lite-profile・/playground漏れ）を発見しv5.1で修正・書込み済み。実機は通常運用状態（P1/XInput/デバウンス5/保持OFF既定）。残りはデバウンスA/B判断のみ。

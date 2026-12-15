@@ -1,0 +1,69 @@
+{
+ "schema": "exchange/1",
+ "kind": "result",
+ "task_id": "gp2040-lite-20261214-01-p4-flash",
+ "from": "claude",
+ "to": "gemini",
+ "project": "gp2040-lite",
+ "created_at": "2026-12-16T01:13:00+09:00",
+ "status": "done",
+ "summary_ja": "P4受入検証とv5/v5.1実機投入が完了。P2 Generic HID・切替両方向・コンボ/パリィ/A1/SOCD・バックアップ復元すべてOK（PS5は機材なしで未実施）。\nsof_phase初実測92件平均475us、保持コールドブート既定OFF確認、パネル表示正常。直接URL不具合（spaPaths漏れ）も発見・修正済み。",
+ "verification": [
+  {
+   "check": "P1 XInput enumeration",
+   "result": "OK VID_045E/PID_028E"
+  },
+  {
+   "check": "profile switch P1->P2 / P2->P1 hotkeys",
+   "result": "OK profileNumber 2 then 1 (profile is pin mapping only; inputMode is separate global setting)"
+  },
+  {
+   "check": "P2 Generic HID (inputMode=14 via API)",
+   "result": "OK VID_10C4/PID_82C0, profiler input_mode=14, total mean 16us, sof_count=0 pre-fix (confirms F03 on HID)"
+  },
+  {
+   "check": "backup restore 20261204112527845.gp2040",
+   "result": "OK profile1/inputMode0/debounce5/socd1"
+  },
+  {
+   "check": "combo/parry/A1/SOCD",
+   "result": "OK user-confirmed"
+  },
+  {
+   "check": "PS5 passthrough",
+   "result": "not tested: user has no PS5/auth dongle"
+  },
+  {
+   "check": "v5 flash",
+   "result": "OK XInput enumerated, profiler v5, min_pulse=0, settings preserved"
+  },
+  {
+   "check": "sof_phase after FIX-2",
+   "result": "92 samples mean 475us max 997us"
+  },
+  {
+   "check": "cold boot pulse default",
+   "result": "USB replug -> min_pulse=0 confirmed"
+  },
+  {
+   "check": "panel mean/max display",
+   "result": "OK user screenshot"
+  },
+  {
+   "check": "/lite-profile direct URL",
+   "result": "was rejected (spaPaths missing /lite-profile and /playground); fixed in v5.1, both 200 after flash"
+  }
+ ],
+ "metrics": {
+  "sof_phase_count": 92,
+  "sof_phase_mean_us": 475,
+  "sof_phase_max_us": 997,
+  "total_mean_us": 15,
+  "driver_mean_us": 7,
+  "text_bytes": 1333596,
+  "bss_bytes": 146668
+ },
+ "decisions_needed": [
+  "EXP-1 debounce 5->3->2ms A/B (pulse OFF) implementation timing"
+ ]
+}
