@@ -451,14 +451,14 @@ def parse_router_logs(
             m_pi = re.match(r"^ping_interval=([0-9.]+)", ln.strip())
             if m_pi:
                 ping_interval = float(m_pi.group(1))
-            if "softnet_stat" in ln:
+            if "softnet_init" in ln or "softnet_end" in ln or "softnet_stat" in ln:
                 in_softnet = True
                 continue
             if in_softnet:
                 toks = ln.strip().split()
                 if len(toks) >= 2 and all(re.match(r"^[0-9a-fA-F]+$", t) for t in toks[:2]):
                     softnet_vals.append(int(toks[1], 16))
-                elif ln.startswith("===") or ln.startswith("end_"):
+                elif ln.startswith("===") or ln.startswith("---") or ln.startswith("end_"):
                     in_softnet = False
         if len(softnet_vals) >= 2 and len(softnet_vals) % 2 == 0:
             half = len(softnet_vals) // 2
@@ -998,6 +998,20 @@ def analyze_session(
         f"LANロス {net_data['lan_loss']}/{net_data['lan_n']}、ルーターpingロス {router_data['r_ping_loss']}/{router_data['r_ping_n']}、空きメモリ最小 {sys_agg['mem_min_mb']}MB。"
     )
 
+    # Infer measurement-time kit_ver / probe_type separately from parser_ver (AGY-REV-02).
+    is_v3_sys = False
+    if sys_path:
+        with open_maybe_gz(sys_path) as f:
+            hdr = f.readline()
+            is_v3_sys = hdr.startswith("Timestamp,")
+    inferred_kit_ver = kit_ver_override or session_meta.get("kit_ver") or ("v3.1" if is_v3_sys else "v2")
+    inferred_probe_type = session_meta.get("probe_type") or ("native_exe" if is_v3_sys else "powershell_v2")
+
+    # Inherit bg_apps from meta.json when CLI --bg-apps was omitted (AGY-REV-01).
+    effective_bg_apps = list(bg_apps)
+    if not effective_bg_apps and isinstance(session_meta.get("bg_apps"), list):
+        effective_bg_apps = [str(x) for x in session_meta["bg_apps"] if str(x).strip()]
+
     return {
         "schema": "exchange/1",
         "kind": "task",
@@ -1021,11 +1035,11 @@ def analyze_session(
             "dur_s": round(dur_s, 1),
             "mode": mode_str,
             "deep_trace": deep_flag,
-            "kit_ver": kit_ver_override or session_meta.get("kit_ver", "v3.1"),
+            "kit_ver": inferred_kit_ver,
             "parser_ver": "v3.1",
-            "probe_type": session_meta.get("probe_type", "native_exe"),
+            "probe_type": inferred_probe_type,
             "cpu_count": session_meta.get("cpu_count", 12),
-            "bg_apps": bg_apps,
+            "bg_apps": effective_bg_apps,
             "pm_cols_used": pm_cols_used,
             "pm_shift_corrected_h": pm_shift_hours,
         },

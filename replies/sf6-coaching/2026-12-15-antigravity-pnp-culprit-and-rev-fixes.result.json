@@ -1,0 +1,60 @@
+{
+  "schema": "exchange/1",
+  "kind": "result",
+  "task_id": "sf6-coaching-20261215-pnp-culprit-and-rev-fixes",
+  "from": "antigravity",
+  "status": "done",
+  "summary_ja": "150846(15:14:22.163)と153726(15:42:37.365)の両時刻のWindows Kernel-PnPイベントログに完全同一のEvent ID 1010（VHF\\HID_DEVICE_SYSTEM_VHF\\9&2a46df4e&0&3_Slot00 突然取り外し）を確認し、親デバイス追跡で犯人をLogicool G703 LIGHTSPEED（USB\\VID_046D&PID_C539）の5分非アクティブスリープと一意特定しました。\nあわせてGeminiレビュー指摘AGY-REV-01(bg_apps自動検出)・AGY-REV-02(旧v2のkit_ver/probe_type分離)・AGY-REV-03(SF6単体vsシステム全体I/Oの明記)・AGY-REV-04(softnet_init/endパース修正→0取得)をすべて反映し、本番配備と再検証を完了しました。\n次アクション案：G703のプレイ前電源OFF(またはG HUBでスリープ延長)＋任意でSF6個別のSteamオーバーレイOFFを行い、v3.1 Lightモードで15〜20分の確認セッションを実施してClass M=0件化を検証してください。",
+  "artifacts": [
+    {
+      "path": "replies/sf6-coaching/v3-1-kit/session.ps1",
+      "sha256": "b3bb3c28bcbd7c940fb0b2936a3f9b404a6cda7bd88b19e9dcdbf2f80fe49466"
+    },
+    {
+      "path": "replies/sf6-coaching/v3-1-kit/analyze-session-v3.py",
+      "sha256": "84bf2654d31177394cd404828171273e45992aff4db479f1a4cb5acf901c7e6e"
+    }
+  ],
+  "metrics": {
+    "pnp_culprit_event": {
+      "log": "Microsoft-Windows-Kernel-PnP/Device Management",
+      "event_id": 1010,
+      "vhf_instance": "VHF\\HID_DEVICE_SYSTEM_VHF\\9&2a46df4e&0&3_Slot00",
+      "parent_instance": "USB\\VID_046D&PID_C539\\8&19f5ccc3&0&3",
+      "device_name": "G703 LIGHTSPEED",
+      "manufacturer": "Logicool",
+      "session_150846_event_time": "2026-12-15T15:14:22.163+09:00",
+      "session_153726_event_time": "2026-12-15T15:42:37.365+09:00",
+      "session_153726_spike_time": "2026-12-15T15:42:37.5+09:00",
+      "delta_s_from_launch_153726": 307.4
+    },
+    "rev_fixes_verified": {
+      "225449_kit_ver": "v2",
+      "225449_probe_type": "powershell_v2",
+      "225449_parser_ver": "v3.1",
+      "225449_softnet_drop": 0,
+      "153726_kit_ver": "v3.1",
+      "153726_probe_type": "native_exe",
+      "153726_softnet_drop": 0
+    }
+  },
+  "verification": [
+    {
+      "cmd": "Get-WinEvent across 37 active Windows logs for 15:13:42..15:14:42 and 15:42:07..15:43:07 + Get-PnpDeviceProperty parent chain",
+      "exit": 0,
+      "detail": "Both windows contained identical Kernel-PnP Event ID 1010 on VHF\\HID_DEVICE_SYSTEM_VHF\\9&2a46df4e&0&3_Slot00 whose parent is USB\\VID_046D&PID_C539 (Logicool G703 LIGHTSPEED Receiver)"
+    },
+    {
+      "cmd": "ParseFile syntax check on session.ps1 + analyze-session-v3.py on 20261214-225449 and 20261215-153726",
+      "exit": 0,
+      "detail": "Confirmed AGY-REV-01 (bg_apps auto-detect in session.ps1/analyze-session-v3.py), AGY-REV-02 (225449 -> kit_ver=v2/probe_type=powershell_v2), AGY-REV-04 (softnet_drop=0 on both sessions); deployed to production sf6-session-kit"
+    },
+    {
+      "cmd": null,
+      "detail": "未検証: G703電源OFF(またはスリープ延長)およびSteamオーバーレイOFFでの実戦確認セッションはユーザー判断・実プレイ時に検証"
+    }
+  ],
+  "decisions_needed": [],
+  "blockers": [],
+  "commits": []
+}

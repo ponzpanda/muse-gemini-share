@@ -92,6 +92,21 @@ function Clear-StaleKernelTraces {
   }
 }
 
+function Get-RunningBgApps {
+  $watch = @(
+    'chrome', 'brave', 'msedge', 'firefox', 'discord', 'obs64',
+    'Antigravity', 'language_server', 'lghub_agent',
+    'GPU Tweak III', 'Intelligent standby list cleaner ISLC'
+  )
+  $found = New-Object System.Collections.Generic.List[string]
+  foreach ($name in $watch) {
+    if (Get-Process -Name $name -ErrorAction SilentlyContinue) {
+      $found.Add($name)
+    }
+  }
+  return @($found)
+}
+
 function Write-SessionMeta {
   param(
     [Parameter(Mandatory=$true)][string]$SessionDir,
@@ -104,6 +119,7 @@ function Write-SessionMeta {
   )
   $tz = [System.TimeZoneInfo]::Local
   $now = Get-Date
+  $bgApps = Get-RunningBgApps
   $meta = [ordered]@{
     session_id          = $Stamp
     session_mode        = $SessionMode
@@ -114,6 +130,7 @@ function Write-SessionMeta {
     probe_type          = 'native_exe'
     cpu_count           = [Environment]::ProcessorCount
     sys_interval_ms     = $SysInterval
+    bg_apps             = $bgApps
     start_local_iso     = $now.ToString('o')
     start_utc_iso       = $now.ToUniversalTime().ToString('o')
     timezone_id         = $tz.Id
