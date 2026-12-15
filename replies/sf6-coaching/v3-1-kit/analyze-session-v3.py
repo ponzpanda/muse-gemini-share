@@ -296,7 +296,7 @@ def parse_hardfaults(path: Path) -> dict[str, Any]:
                 unknown_faults += nf
             elif fname:
                 # Strip any user-specific path prefix before storing.
-                clean_f = re.sub(r"[A-Za-z]:\\Users\\[^\\]+\\", "<USER>\\", fname)
+                clean_f = re.sub(r"[A-Za-z]:\\Users\\[^\\]+\\", lambda _m: "<USER>\\", fname)
                 by_file[clean_f] += nf
 
     top_procs = [[k, v] for k, v in sorted(by_proc.items(), key=lambda kv: -kv[1])[:8]]

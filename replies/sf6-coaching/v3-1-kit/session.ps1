@@ -216,6 +216,22 @@ if (Test-Path $lockFile) {
 # --- flags for Muse --------------------------------------------------------
 [IO.File]::WriteAllText((Join-Path $flags "STARTED-$stamp.txt"), $sessionDir)
 Get-ChildItem $flags -Filter 'STOP-*.txt' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+
+# One-shot flag files so elevated SF6SessionStart can run a single DeepTrace / KeepEtl
+# session without modifying the scheduled task, then automatically revert to Light mode.
+$deepOnceFlag = Join-Path $kit 'deep-trace-once.enabled'
+if (Test-Path $deepOnceFlag) {
+  $DeepTrace = $true
+  Remove-Item $deepOnceFlag -Force -ErrorAction SilentlyContinue
+  Log 'one-shot deep-trace-once.enabled detected and consumed'
+}
+$keepEtlOnceFlag = Join-Path $kit 'keep-etl-once.enabled'
+if (Test-Path $keepEtlOnceFlag) {
+  $KeepEtl = $true
+  Remove-Item $keepEtlOnceFlag -Force -ErrorAction SilentlyContinue
+  Log 'one-shot keep-etl-once.enabled detected and consumed'
+}
+
 Log "session start v3.1 (test=$Test deepTrace=$DeepTrace keepEtl=$KeepEtl sysIntervalMs=$SysIntervalMs) dir=$sessionDir"
 
 # --- session meta & OpenWrt probe start -------------------------------------
@@ -406,11 +422,20 @@ if ($probeProc) {
 
 # --- stop xperf and build reports (-DeepTrace only) ---------------------------------
 if ($xperfStarted) {
-  & $xperf -stop 2>$null | Out-Null
-  if (Test-Path $etlFile) { Log "kernel.etl MB: $([math]::Round((Get-Item $etlFile).Length / 1MB, 1))" }
-  & $xperf -i $etlFile -o (Join-Path $sessionDir 'dpcisr.txt') -a dpcisr 2>$null | Out-Null
+  # Use xperf -d to stop AND merge FileName/Image rundown events so hardfaults.txt
+  # resolves actual file paths instead of "Unknown (0xffff...)".
+  $mergedEtl = Join-Path $sessionDir 'kernel-merged.etl'
+  & $xperf -d $mergedEtl 2>$null | Out-Null
+  $mergeExit = $LASTEXITCODE
+  Log "xperf -d merge exit=$mergeExit"
+  if ($mergeExit -ne 0 -or -not (Test-Path $mergedEtl)) {
+    & $xperf -stop 2>$null | Out-Null
+  }
+  $reportEtl = if (Test-Path $mergedEtl) { $mergedEtl } else { $etlFile }
+  if (Test-Path $reportEtl) { Log "report etl MB: $([math]::Round((Get-Item $reportEtl).Length / 1MB, 1)) ($(Split-Path $reportEtl -Leaf))" }
+  & $xperf -i $reportEtl -o (Join-Path $sessionDir 'dpcisr.txt') -a dpcisr 2>$null | Out-Null
   Log "dpcisr report exit=$LASTEXITCODE"
-  & $xperf -i $etlFile -o (Join-Path $sessionDir 'hardfaults.txt') -a hardfault 2>$null | Out-Null
+  & $xperf -i $reportEtl -o (Join-Path $sessionDir 'hardfaults.txt') -a hardfault 2>$null | Out-Null
   Log "hardfault report exit=$LASTEXITCODE"
 
   $dpcFile = Join-Path $sessionDir 'dpcisr.txt'
@@ -418,12 +443,18 @@ if ($xperfStarted) {
   $reportsOk = ((Test-Path $dpcFile) -and ((Get-Item $dpcFile).Length -gt 1024)) -and `
                ((Test-Path $hfFile) -and ((Get-Item $hfFile).Length -gt 1024))
   if ($KeepEtl) {
-    Log 'kernel.etl KEPT (-KeepEtl requested; delete after analysis to save SSD space)'
-  } elseif ((Test-Path $etlFile) -and $reportsOk) {
-    Remove-Item $etlFile -Force -ErrorAction SilentlyContinue
-    if (Test-Path $etlFile) { Log 'kernel.etl delete FAILED' } else { Log 'kernel.etl deleted after report generation' }
-  } elseif (Test-Path $etlFile) {
-    Log 'kernel.etl KEPT: report generation looks incomplete'
+    # Keep only the merged ETL (delete raw unmerged ETL to avoid doubling SSD usage).
+    if ((Test-Path $mergedEtl) -and (Test-Path $etlFile)) {
+      Remove-Item $etlFile -Force -ErrorAction SilentlyContinue
+    }
+    Log 'merged ETL KEPT (-KeepEtl requested; delete after analysis to save SSD space)'
+  } elseif ($reportsOk) {
+    foreach ($ef in @($etlFile, $mergedEtl)) {
+      if (Test-Path $ef) { Remove-Item $ef -Force -ErrorAction SilentlyContinue }
+    }
+    Log 'kernel ETL files deleted after report generation'
+  } else {
+    Log 'kernel ETL KEPT: report generation looks incomplete'
   }
 }
 

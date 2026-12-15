@@ -1,0 +1,87 @@
+{
+  "schema": "exchange/1",
+  "kind": "result",
+  "task_id": "sf6-coaching-20261215-deeptrace-rootcause",
+  "from": "antigravity",
+  "status": "done",
+  "summary_ja": "1回限定DeepTrace(20261215-153726, 18.5分)のETWマイクロ秒ダンプにより、SF6のpagefile.sysハードフォルト0件・DPC最大<=2.05ms・LAN/ルーターロス0を確定し、メモリ圧迫/DPC/回線説を完全に棄却しました。\n真の戦闘中スパイク(Class M)の直接原因は2系統と判明：①t=303.5s(153.4ms)はHardFault/DiskRead 0件でWindows PnP通知に伴うSF6のinput.PNF/keyboard.PNF/hidserv.PNF一斉再列挙、②t=107.3s(396.9ms×2)は初回オンライン接続時のsteamwebrtc64.dll(130件)/steamclient64.dll(49件)+Steamオーバーレイのコールドロード。\n一時ETL(356MB)は削除済み・analyze-session-v3.pyのre.subバグも修正済み。Geminiレビュー用に全成果物をGitHubとDrive(inbox/sf6-coaching/)へ共有しました。",
+  "artifacts": [
+    {
+      "path": "replies/sf6-coaching/2026-12-15-antigravity-deeptrace-rootcause.md",
+      "sha256": "efb32573e1efd9a03b6bd73fe9ae0c4e428727d7638434c97fb2252a2b9d1325"
+    },
+    {
+      "path": "replies/sf6-coaching/2026-12-15-antigravity-session-153726-deeptrace.task.json",
+      "sha256": "e891632c70fe7a940804896e2770a64061bacacd37b72eef7ef75c676c20517f"
+    },
+    {
+      "path": "replies/sf6-coaching/v3-1-kit/session.ps1",
+      "sha256": "2ef426f0ff881f0fce5efaf405181b0f69ddefb6ec5282ed37c1679f9f0b27b4"
+    },
+    {
+      "path": "replies/sf6-coaching/v3-1-kit/analyze-session-v3.py",
+      "sha256": "4d58fd05615af3e249ffb5f50b5cfc90c37e55910f644f05273ab7a780ec1655"
+    }
+  ],
+  "metrics": {
+    "session_20261215_153726": {
+      "period": "2026-12-15T15:37:26+09:00..2026-12-15T15:56:03+09:00",
+      "n_frames": 66090,
+      "fps_avg": 59.73,
+      "low1_fps": 35.53,
+      "gt25": 144,
+      "gt50_total": 49,
+      "gt50_after60s_active": 40,
+      "gt50_after60s_true_combat_m": 4,
+      "gt50_after60s_transition_t": 36,
+      "mem_min_mb": 5182,
+      "lan_ping_n": 1091,
+      "lan_ping_loss": 0,
+      "router_ping_n": 1151,
+      "router_ping_loss": 0,
+      "sqm_wan_drop": 0,
+      "sqm_ifb_drop": 0,
+      "dpc_max_bucket_us": 2048,
+      "isr_max_bucket_us": 1024,
+      "sf6_hardfaults_total": 1840,
+      "sf6_pagefile_hardfaults": 0,
+      "sf6_re_chunk_pak_hardfaults": 0,
+      "unknown_file_faults": 4
+    },
+    "forensic_t303_5s_153ms": {
+      "ft_ms": 153.4,
+      "cpu_busy_ms": 146.6,
+      "gpu_busy_ms": 6.4,
+      "sf6_hardfaults_in_window": 0,
+      "sf6_disk_reads_in_window": 0,
+      "sf6_pnf_inf_creates": 41,
+      "explorer_pnp_dll_faults": 42
+    },
+    "forensic_t107_3s_397ms": {
+      "ft_ms_max": 396.9,
+      "sf6_hardfaults_in_window": 199,
+      "steamwebrtc64_faults": 130,
+      "steamclient64_faults": 49,
+      "crashhandler64_faults": 9
+    }
+  },
+  "verification": [
+    {
+      "cmd": "xperf -i kernel-merged.etl -a dumper -range 307500000 311500000 & -range 111500000 115500000",
+      "exit": 0,
+      "detail": "Confirmed t=303.5s (153.4ms) had 0 SF6 HardFaults/DiskReads and coincided with SF6 opening input.PNF/keyboard.PNF/hidserv.PNF + explorer wpdshext/PlayToDevice PnP DLLs; confirmed t=107.3s (396.9ms) coincided with 199 Steam WebRTC/client HardFaults + gameoverlay_renderer"
+    },
+    {
+      "cmd": "python analyze-session-v3.py --session-dir sessions/20261215-153726 && python exchange_tool.py validate",
+      "exit": 0,
+      "detail": "Fixed re.sub trailing backslash escape on resolved paths; generated 9.00 KB exchange/1 valid JSON (0 errors, 0 warnings); deleted temporary 356MB kernel-merged.etl"
+    },
+    {
+      "cmd": null,
+      "detail": "未検証: Windows Kernel-PnP イベントログでの15:42:37前後デバイス特定およびSteamオーバーレイOFF A/B検証は次ステップとしてGeminiレビュー後に実施"
+    }
+  ],
+  "decisions_needed": [],
+  "blockers": [],
+  "commits": []
+}
