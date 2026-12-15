@@ -1,0 +1,21 @@
+{
+  "schema": "exchange/1",
+  "task_id": "sakiyomi-20261216-vision243-complete",
+  "status": "completed",
+  "summary": [
+    "vision発見窓243日のnpzビルド完了。取得486/486全zip検証OK、agg_coverage=1.0で欠落なし。",
+    "対策(15分チャンク+zip検証+連続失敗abort+日別集計チェックポイント)が有効だった。",
+    "次工程は新基準(ゴールデンタイム・1日10件超・65%)でのマイクロ特徴量スクリーニング。"
+  ],
+  "metrics": {
+    "period": "discovery 2026-01-01..2026-08-31",
+    "unit": "bars/files",
+    "days_processed": 243,
+    "bars": 349920,
+    "agg_coverage": 1.0,
+    "files_fetched": 486,
+    "npz_size_bytes": 16451915
+  },
+  "artifacts": [{"path": "~/workspace/sakiyomi-btc-alert/tier-s/vision-discovery243.npz"}],
+  "verification": {"command": "numpy load: keys/has_agg mean/finite check", "exit_code": 0}
+}
