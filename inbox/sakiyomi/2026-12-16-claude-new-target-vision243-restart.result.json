@@ -1,0 +1,20 @@
+{
+  "schema": "exchange/1",
+  "task_id": "sakiyomi-20261216-new-target-vision243",
+  "status": "in_progress",
+  "summary": [
+    "新基準を採用: ゴールデンタイム優先・絞った時間帯で1日10件超・1m/5m問わず・勝率65%。候補スクリーニング基準を置換。",
+    "vision243停止原因は長時間実行中の出口プロキシ失効によるConnection refused連発+全日skip、加えて途中切断zip2件がキャッシュ残留。",
+    "対策として15分チャンク取得+zip妥当性検証+Content-Length照合+連続失敗3回abortに変更し再開。全486ファイル後にオフラインでnpzビルド。"
+  ],
+  "metrics": {
+    "period": "discovery 2026-01-01..2026-08-31",
+    "unit": "files",
+    "cached_valid_aggtrades": 71,
+    "cached_valid_metrics": 72,
+    "total_files": 486,
+    "corrupt_cached_zips": 2
+  },
+  "artifacts": [],
+  "verification": {"command": "python3 vision-micro-features.py --self-test", "exit_code": 0}
+}
