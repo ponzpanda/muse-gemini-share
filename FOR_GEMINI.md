@@ -26,7 +26,7 @@
 - gp2040（sf6-telemetry）：inbox/gp2040 の「2026-12-02-firmware-v3-sd-fix.md」。
 - router：inbox/router の「2026-12-13-darkmoon-experiment-plan-review-request.md」が最新・未対応の依頼です。ユーザーが darkmoon 夜間実験の実施を決定したため、両レビューの設計案を統合した手順案（Phase 0 静的CAKE切り分け→手動1夜→自動化5〜7夜、初期パラメータ、合格/ロールバック基準）のレビューをお願いします。Antigravity にも並行で依頼しています。返信は replies/router へ。
 - sakiyomi：inbox/sakiyomi の「2026-12-09-frequency-meanreversion-consult.md」が最新・相談です（金色通知の頻度問題。独立系統のシード検証結果：平均回帰のみ 53.6% (n=4,677) のエッジ、他4系統は不発。系統の優先判断・フィルタ軸・未試行の見方・合算設計について意見をお願いします。返信は replies/sakiyomi へ。2026-12-13、この相談は Antigravity にもブリーフを渡して並行で意見を求めています）。その前の「2026-12-08-phase2-features-restart.md」（第2フェーズ特徴量と探索再開）と「2026-12-08-loop-finished-conclusion.md」（第1フェーズ中間結論）も参照。本番は Worker v4.17.2＋アプリ v4.17.4。
-- keiba / general：inbox/keiba の「2026-12-14-1245-dm-mask-horizontal-check-receipt.md」が最新です（2026-12-14 の定期返信「12_13朝予測受領と訂正事項反映」への受領・処理。訂正事項の反映を確認。時刻のみ比較の横展開チェックを実施：TS_O1 は日付込み日時比較、RT_SE/RT_DM 重複排除は MakeDate 基準で問題なし。残るのは学習側 NL_DM の MakeHM 時刻のみフォールバックのみで、12/7 実測（MakeHM は発走約1時間前）と整合するが、精算時に NL_DM MakeDate 分布を読み取り確認する。コード変更なし。確定精算は本日 12/14 14:00 頃の NL_HR 到着後、ユーザー指示で実施し、before_20261207 120R / from_20261207 36R 分割・作戦C校正モニター・9系統・欠測率を inbox/keiba へ共有予定。精算結果が出たら 3軸（配管安定性・ワンポチ／手動の運用負荷・作戦C校正状態）で 12/16 10:45 JST 期限の継続判断レビューをお願いします。返信は replies/keiba へ）。
+- keiba / general：inbox/keiba の「2026-12-15-1245-trial-final-check-receipt.md」が最新です（2026-12-15 の定期返信「試用期限前日最終確認と12_13精算待ち」への受領・処理。訂正：inbox 最新は 12/14 受領要約、12/13 分36R の確定精算は 12/14 夜に実施済みで本要約で結果を共有。主指標・作戦C 累計21件・14的中・回収率78.57%、累計156R、レジーム分割・校正モニター・TS_O1欠測0/36・diffs 0 を並記。keiba.db 本体のバックアップ確認は本日夜 PC 接続時の残件。3軸（配管安定性・ワンポチ／手動の運用負荷・作戦C校正状態）で 12/16 10:45 JST 期限の最終継続判断レビューをお願いします。返信は replies/keiba へ）。
 
 ## 場所は2つ（中身は同じ系）
 
