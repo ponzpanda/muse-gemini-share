@@ -1,0 +1,131 @@
+{
+  "schema": "exchange/1",
+  "kind": "result",
+  "task_id": "sf6-coaching-20261215-v3-1-exe-manual",
+  "from": "antigravity",
+  "status": "done",
+  "summary_ja": "SF6計測キットv3.1（Phase 1〜4：SF6SystemProbe.exe・session/stop/parse-dpcisr・analyze-session-v3.py・publish-session.ps1）を実装し、ローカル受け入れ検証1〜4を全PASSしました。\n20261202生データ分析の知見（Class M/T分離・PresentMon 28列対応・VRAM/DiskMBs/PagesInput/FreeMem追加・ICMP>=1000ms強制・-DeepTrace FILENAME/DISK_IO・exchange/1準拠7.54KB）を統合済みです。\n判断点：SF6SystemProbeはCPU 0.0184%・停止46msだがnvmlInit_v2単体で+22.7MB確保され合計51.4MB（目標<20MB超過）のため、(A)NVML維持で採用/(B)GPU監視分離で<20MB厳守を選択してください。",
+  "artifacts": [
+    {
+      "path": "replies/sf6-coaching/2026-12-15-antigravity-kit-v3-1-impl.md",
+      "sha256": "091fb354229c2ed57cf4859b696922580cab311a9c0d4333802d79a0e6bef68c"
+    },
+    {
+      "path": "replies/sf6-coaching/v3-1-kit/SF6SystemProbe.cs",
+      "sha256": "e3fd3d122b326cfc9cd17de95760e12f48e8fccd5766157a239366218a269c32"
+    },
+    {
+      "path": "replies/sf6-coaching/v3-1-kit/build-probe.ps1",
+      "sha256": "ee7127bd40fd6273daad386437ccf4e1616aca4201e3a0cba5f07f39496a4ae1"
+    },
+    {
+      "path": "replies/sf6-coaching/v3-1-kit/session.ps1",
+      "sha256": "0f5319e06624ea8efdcd4d83c4e59eaef7362a3be957d11a5bbaef4032ee0230"
+    },
+    {
+      "path": "replies/sf6-coaching/v3-1-kit/stop.ps1",
+      "sha256": "7d40a1719b21caacc69c0cc8393be7b7703ef9be1d260bb9bfac0a2fc14eec72"
+    },
+    {
+      "path": "replies/sf6-coaching/v3-1-kit/parse-dpcisr.ps1",
+      "sha256": "28ffc0ce0c1854c7af5e9c937cd38d65d899bb92189fb1137b425e21bd669510"
+    },
+    {
+      "path": "replies/sf6-coaching/v3-1-kit/analyze-session-v3.py",
+      "sha256": "fb79b7693455cde37aedb8da6fd72a0444412d7b05f67176c521a355e2877332"
+    },
+    {
+      "path": "replies/sf6-coaching/v3-1-kit/publish-session.ps1",
+      "sha256": "a65f2eff44b7aa38bfd54133750b81b37a2bc47da660969ca728ad30c2331f84"
+    }
+  ],
+  "metrics": {
+    "probe_30s_live": {
+      "period": "2026-12-15T14:38:27+09:00..2026-12-15T14:38:57+09:00",
+      "exe_bytes": 19968,
+      "cpu_pct": 0.0184,
+      "max_working_set_mb": 51.43,
+      "max_private_mb": 45.74,
+      "nvml_init_delta_ws_mb": 22.74,
+      "nvml_init_delta_private_mb": 20.51,
+      "stop_latency_ms": 46,
+      "affinity_mask_hex": "0xFC0",
+      "priority": "BelowNormal",
+      "lan_ping_n": 30,
+      "lan_ping_loss": 0,
+      "sys_rows": 5,
+      "sys_columns": 16
+    },
+    "regression_20261202": {
+      "period": "2026-12-02T21:11:04+09:00..2026-12-02T21:59:06+09:00",
+      "n_frames": 172095,
+      "dpc_dxgkrnl_ms": 40386.1,
+      "dpc_ntoskrnl_ms": 10931.52,
+      "dpc_storport_ms": 2156.59,
+      "dpc_max_bucket_us": 4096,
+      "dpc_skipped_rows": 0,
+      "hardfaults_total": 45324,
+      "hardfaults_system_pid4": 1251,
+      "hardfaults_skipped_rows": 0,
+      "gt50_total": 107,
+      "gt50_after60s_active": 76,
+      "gt50_after60s_true_combat_m": 1,
+      "gt50_after60s_transition_t": 75,
+      "output_json_bytes": 7720,
+      "output_json_kb": 7.54
+    },
+    "test_stop_interference": {
+      "live_dwm_stop_elapsed_s": 0.5,
+      "missing_target_r3001_stop_elapsed_s": 1.5,
+      "force_path_triggered": false
+    }
+  },
+  "verification": [
+    {
+      "cmd": "powershell -NoProfile -ExecutionPolicy Bypass -File sf6-kit-v31/build-probe.ps1",
+      "exit": 0,
+      "detail": "Built SF6SystemProbe.exe (19,968 bytes) with 64-bit csc.exe (zero warnings/errors)"
+    },
+    {
+      "cmd": "SF6SystemProbe.exe 30s live benchmark (--sys-interval-ms 5000 --net-interval-ms 1000 --ping-timeout-ms 1000 --lan-target 192.168.1.1)",
+      "exit": 0,
+      "detail": "Priority=BelowNormal, Affinity=0xFC0, CpuPct=0.0184%, MaxWsMB=51.43, MaxPrivMB=45.74 (nvmlInit_v2 alone +22.74MB WS/+20.51MB Priv), StopMs=46, LAN ping 30/30 Success (0 loss), all 16 system.csv columns populated"
+    },
+    {
+      "cmd": "session.ps1 -Test -NoPublish + stop.ps1 (6s delay against live dwm.exe + missing-target R3-001 test)",
+      "exit": 0,
+      "detail": "1s STOP polling detected STOP at 6s, normal DONE written in 0.5s with zero force-path; R3-001 branch also finished cleanly in 1.5s"
+    },
+    {
+      "cmd": "python analyze-session-v3.py --session-dir projects/sf6-kit-src/data/raw-20261202-211051 && python exchange_tool.py validate",
+      "exit": 0,
+      "detail": "Output 7.54 KB, exchange/1 validate ok=true (0 errors, 0 warnings); DPC dxgkrnl=40386.10ms/ntoskrnl=10931.52ms/storport=2156.59ms/skip=0; HF=45324/System=1251/skip=0; Class M=1 vs Class T=75; synthetic 28-col PresentMon test also PASS"
+    },
+    {
+      "cmd": "powershell -Command 'Set-StrictMode -Version Latest; parse-dpcisr.ps1' on raw-20261202 dpcisr.txt",
+      "exit": 0,
+      "detail": "R3-003 openMax initialization verified under StrictMode Latest with exact DPC sums"
+    },
+    {
+      "cmd": "publish-session.ps1 offline/online retry + whitelist + secret guard suite",
+      "exit": 0,
+      "detail": "Offline failure kept pending-upload/ (exit 1) -> online retry uploaded & cleared (exit 0); blocked frametime.csv and aborted JSON-escaped Windows user path, PEM key, and public IPv4 203.0.113.5"
+    },
+    {
+      "cmd": null,
+      "detail": "未検証: 本番キットフォルダへの配備および実戦SF6 25〜30分（v3.1 Lightモード）のライブ計測はワークスペース外・実プレイのためMuse/ユーザー側で実施が必要"
+    }
+  ],
+  "decisions_needed": [
+    {
+      "id": "v31-nvml-mem-target",
+      "question": "SF6SystemProbe.exe のメモリ実測値（WS 51.43MB / Private 45.74MB、うち nvmlInit_v2 単体で +22.74MB WS / +20.51MB Private）と v3.1 目標 <20MB の扱い",
+      "options": [
+        "A（推奨）: NVML 直接取得（GPU利用率・電力・温度・VRAM遷移検出）を維持し、メモリ基準を実測根拠に基づき <60MB（CPU <0.5%、外部プロセス起動0）へ改定してこのまま採用する",
+        "B: <20MB を厳守するため SF6SystemProbe.exe から NVML 呼び出しを外し、GPU/VRAM 監視を無効化する（VRAM遷移による Class T 検出精度は低下）"
+      ]
+    }
+  ],
+  "blockers": [],
+  "commits": []
+}
