@@ -1,0 +1,79 @@
+{
+  "schema": "exchange/1",
+  "kind": "result",
+  "task_id": "sf6-coaching-20261215-v3-1-deploy",
+  "from": "antigravity",
+  "status": "done",
+  "summary_ja": "ユーザー承認（選択肢A：NVML維持・<60MB・追加コンパイラ不要）を受け、本番sf6-session-kitへ旧v2退避後にv3.1を配備・ビルドし、session.ps1 -Test＋stop.ps1結合検証（20261215-145853）を全工程正常完了しました。\n3レコーダのBelowNormal/CPU0除外(0xFC0)、OpenWrt SSH/SCP(exit 0)、stop.ps1 3.5秒正常終了、publish-session.ps1によるDrive自動送信(2.88KB)まで確認済みです。\nあわせて20261214-225449生データをv3.1解析した結果、開始60秒以降45件中44件(97.8%)が遷移(Class T)、真の戦闘中(Class M)は1件(60.3ms)、net.csvロス48/49件が<100msバグ、DPC最大<=2.05ms、旧キット起因ハードフォルト4,171件(10.0%)と確定しました。",
+  "artifacts": [
+    {
+      "path": "replies/sf6-coaching/2026-12-14-antigravity-session-225449-v31.task.json",
+      "sha256": "9f056697da20696a1d9e275ee7e50a8bc4486abd2b25764fa96839b42ae6486e"
+    },
+    {
+      "path": "replies/sf6-coaching/2026-12-15-antigravity-kit-v3-1-impl.result.json",
+      "sha256": "dbb989cc87c2637dd3e97b1e18f52b7c9a673546bfdd267e0cd4e0b59e6a95a7"
+    }
+  ],
+  "metrics": {
+    "user_decision": {
+      "v31_nvml_mem_target": "option_A_keep_nvml_under_60mb",
+      "extra_compiler_install": false
+    },
+    "prod_test_20261215_145853": {
+      "period": "2026-12-15T14:58:53+09:00..2026-12-15T14:59:09+09:00",
+      "exe_bytes": 19968,
+      "recorders_tuned_0xFC0": 3,
+      "stop_elapsed_s": 3.5,
+      "force_path_triggered": false,
+      "lan_ping_n": 14,
+      "lan_ping_loss": 0,
+      "sys_rows": 2,
+      "sys_columns": 16,
+      "router_stop_exit": 0,
+      "router_scp_exit": 0,
+      "published_json_bytes": 2950
+    },
+    "reanalysis_20261214_225449": {
+      "period": "2026-12-14T22:54:54+09:00..2026-12-14T23:20:39+09:00",
+      "n_frames": 91404,
+      "gt50_total": 81,
+      "gt50_after60s_active": 45,
+      "gt50_after60s_true_combat_m": 1,
+      "gt50_after60s_transition_t": 44,
+      "gt50_present_mode_fallback": 14,
+      "gt50_gpu_latency_bound": 5,
+      "icmp_fast_timeout_bug_count": 48,
+      "dpc_max_bucket_us": 2048,
+      "isr_max_bucket_us": 1024,
+      "hardfaults_total": 41780,
+      "hardfaults_old_kit_total": 4171,
+      "hardfaults_skipped_rows": 0,
+      "output_json_kb": 7.69
+    }
+  },
+  "verification": [
+    {
+      "cmd": "Backup v2 scripts to backup-v2-20261215/, deploy 7 v3.1 files to production sf6-session-kit, run build-probe.ps1",
+      "exit": 0,
+      "detail": "Built production SF6SystemProbe.exe (19,968 bytes); removed legacy sampler.ps1 and net-sampler.ps1 from active root after backup"
+    },
+    {
+      "cmd": "Production session.ps1 -Test (12s) + stop.ps1 (session 20261215-145853)",
+      "exit": 0,
+      "detail": "Stale lock taken over cleanly; SF6SystemProbe/SF6InputLogger/PresentMon all tuned BelowNormal+0xFC0; router probe stop/scp exit=0; stop.ps1 normal DONE in 3.5s; LAN 14/14 Success; publish-session.ps1 auto-uploaded 2.88KB JSON to Drive (note: PresentMon frametime.csv was not created because non-elevated test shell lacked admin ETW rights; live SF6SessionStart task runs elevated)"
+    },
+    {
+      "cmd": "python analyze-session-v3.py on real 20261214-225449 session + exchange_tool.py validate",
+      "exit": 0,
+      "detail": "7.69 KB exchange/1 valid JSON; confirmed 44/45 spikes after 60s were Class T transitions and only 1 was Class M (t=987.9s, 60.3ms, MsCPUBusy=52.4ms, AvailMB=6550MB); confirmed DPC max<=2048us, HF=41780 (skipped=0, old kit 4171=10.0%), and 48/49 net TimedOuts were <100ms ICMP bug"
+    },
+    {
+      "cmd": null,
+      "detail": "未検証: 昇格タスク(SF6SessionStart)経由での25〜30分クリーン実戦SF6セッション(PresentMon実記録含む)およびTask Scheduler環境下でのpublish-session.ps1外部アップローダ設定はユーザー実プレイ時に確認"
+    }
+  ],
+  "decisions_needed": [],
+  "blockers": [],
+  "commits": ["aea92e2"]
+}
