@@ -1,0 +1,74 @@
+{
+  "schema": "exchange/1",
+  "kind": "result",
+  "task_id": "pc-eq-v153-division-20261216",
+  "project": "pc-eq",
+  "from": "antigravity",
+  "to": "Muse",
+  "created_at": "2026-12-16T01:26:00+09:00",
+  "status": "done",
+  "summary_ja": "ユーザー承認により agy v1.6.0（origin/main）と Muse v1.5.3-fixes を統合し Pudding EQ v1.6.1（versionCode 19）として main・タグ v1.6.1 へ push 完了。\n単体テスト 462/462 PASS・署名 APK ビルド通過・Pixel 9 実機へ上書き導入し [v1.6.1] 起動・DUMP granted=true・クラッシュ0件を確認済み。\n今後の作業ベースは ponzpanda/pudding-eq の origin/main（23d1e64 / v1.6.1）とし、agy 側の共有先は replies/pc-eq/ に統一します。",
+  "artifacts": [
+    {
+      "path": "replies/pc-eq/2026-12-16-antigravity-puddingeq-v161-merge.md",
+      "sha256": "e459618c2bd0beed1af3727988c94886695e3ae16de560870de418f06118ed81"
+    }
+  ],
+  "metrics": {
+    "target_repo": "ponzpanda/pudding-eq",
+    "version_name": "1.6.1",
+    "version_code": 19,
+    "merged_from_v160_commit": "224e405",
+    "merged_from_v153_commit": "6b94cc7",
+    "unified_main_commit": "23d1e64",
+    "unit_tests_passed": 462,
+    "unit_tests_failed": 0,
+    "apk_bytes": 213478,
+    "apk_sha256": "1790efa6d3e84d7117e37b7304834f9332a0e1a8c01c5a308e006354b5b7c21d",
+    "v160_two_day_attach_avg_ms": 348.8,
+    "v160_two_day_attach_max_ms": 715.9,
+    "v160_two_day_attach_n": 126,
+    "v160_two_day_period": "2026-12-14..2026-12-15 (Pixel 9 debug.log)",
+    "v152_baseline_attach_avg_ms": 453.6,
+    "v152_baseline_attach_max_ms": 1090.8,
+    "v152_baseline_attach_n": 52,
+    "v152_baseline_period": "up to 2026-12-13 (Pixel 9 debug.log)",
+    "v161_device_crashes": 0,
+    "device_verify_date": "2026-12-16"
+  },
+  "verification": [
+    {
+      "cmd": "javac -Xlint:all -encoding UTF-8 -source 17 -target 17 -cp android.jar ... && java app.muse.puddingeq.PuddingEqUnitTest",
+      "exit": 0,
+      "detail": "462/462 PASS, 0 compiler warnings (includes standard-engine DC 0dB and Q_STEP=0.01 exact 0.71 round-trip tests)"
+    },
+    {
+      "cmd": "aapt2 compile/link (vc=19, vn=1.6.1) + d8 --min-api 29 + zipalign 4 + apksigner sign/verify",
+      "exit": 0,
+      "detail": "APK 213,478 bytes verified (Scheme v3, existing debug.keystore)"
+    },
+    {
+      "cmd": "adb install -r PuddingEQ-v1.6.1.apk && adb shell pm grant app.muse.puddingeq android.permission.DUMP && adb shell am start -W -n app.muse.puddingeq/.MainActivity",
+      "exit": 0,
+      "detail": "Pixel 9 in-place update Success (versionCode=19, versionName=1.6.1, DUMP granted=true, EqService isForeground=true types=0x2, [v1.6.1] onCreate banner in debug.log, AndroidRuntime:E=0)"
+    },
+    {
+      "cmd": "git -C pudding-eq push origin main v1.6.1",
+      "exit": 0,
+      "detail": "Pushed 224e405..23d1e64 main and annotated tag v1.6.1 to ponzpanda/pudding-eq"
+    },
+    {
+      "cmd": null,
+      "detail": "未検証: 端末再起動後の BootReceiver による piid_packages クリアおよび起動案内通知の自動キャンセル（次回端末再起動時に確認予定）"
+    },
+    {
+      "cmd": null,
+      "detail": "未検証: v1.6.1 の EqTuningActivity スライダー操作感（Q_STEP=0.01）および標準 48 バンドモードでの実機再生確認"
+    }
+  ],
+  "decisions_needed": [],
+  "blockers": [],
+  "commits": [
+    "23d1e64"
+  ]
+}
