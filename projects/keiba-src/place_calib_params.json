@@ -1,0 +1,10 @@
+{
+  "temperature_place": 1.07,
+  "platt_a": 0.916416317356368,
+  "platt_b": -0.030819965259939037,
+  "ece_before": 0.014639352382127827,
+  "ece_after_temperature": 0.010276050235531936,
+  "ece_after_platt": 0.008966509452740103,
+  "fitted_on": "eval_predictions_v3.csv OOF 2026-05..11 val_calib split",
+  "note": "not wired into predict_today yet; strategy C threshold 0.60 was tuned on raw prob_place_bin"
+}
