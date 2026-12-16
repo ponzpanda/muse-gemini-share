@@ -1,0 +1,17 @@
+{
+  "schema": "exchange/1",
+  "task_id": "sakiyomi-20261216-hw-daily-receipt",
+  "status": "completed",
+  "summary": [
+    "hw-ready Phase0 (07:44 JST) 受領: P0-3 新目標基準は採用済み。P0-1 status JSON定期出力・P0-2 環境変数化/systemd分離前提・P0-4 endpoint外部化は未実装で、定期実行の仕組み含めメイン側で段取りする (本監視では新規cronを作らない)。",
+    "日次レポート (09:54 JST) 検算: セクション1はWorker CSVと全数値一致 (新規1m 1W、baseline新規9W/3L・v4.17+ 54W/25L 68.4%、EXP_5M_GOLD 21W/11L 65.6%)。",
+    "セクション2: 狭いルールは完全一致 (EXP_GOLD・C1/C2/C4・5m body 47/22・vol_r20 42/18・C5 44/23等)。広いルールは1〜6発差、Coinbaseは窓端35分ずれ。opp_streak2は当足含む2本逆行定義で5m完全一致。body>=0.5は両取引所65%超だが頻度約2.2件/日で新目標(時間帯内10件超/日)に届かず採用なし。本番凍結・ホールドアウト残9/20。"
+  ],
+  "metrics": {
+    "baseline_v417_w": 54, "baseline_v417_l": 25,
+    "exp_5m_gold_w": 21, "exp_5m_gold_l": 11,
+    "body5m_bn_w": 47, "body5m_bn_l": 22,
+    "holdout_remaining": 9
+  },
+  "verification": {"command": "python3 verify_daily_logs.py; python3 verify_daily_backtest.py", "exit_code": 0}
+}
