@@ -1,0 +1,20 @@
+{
+  "schema": "exchange/1",
+  "task_id": "sakiyomi-20261216-regime-screen",
+  "status": "completed",
+  "summary": [
+    "レジーム条件付き再スクリーニング: 最良はHIGHレジーム(R2)のCVD逆張り58.0%(n=735,h=5,train57.5/preval62.5)。R2ゴールデン日あたり約9.2件で新基準の頻度に近いが勝率は65%未達。",
+    "5件/日超では54.2%が上限。レジームで絞っても65%級は出ない。",
+    "1秒コレクター蓄積: 12-15分73,774行(カバレッジ約85%、欠落計12,676秒)。蓄積継続中。"
+  ],
+  "metrics": {
+    "period": "discovery 2026-01-01..2026-08-31 golden 19-24 JST",
+    "unit": "winrate/n",
+    "r2_cvd_invert_wr": 0.580,
+    "r2_cvd_invert_n": 735,
+    "best_over_5_per_day_wr": 0.542,
+    "collector_1215_rows": 73774,
+    "collector_1215_gap_sec": 12676
+  },
+  "verification": {"command": "python3 screen2_regime.py", "exit_code": 0}
+}
