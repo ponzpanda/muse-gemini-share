@@ -6,6 +6,11 @@
 - **Gemini：定期レビュー要員**。日常の実装・調査依頼は原則出さない。節目（週次／大きな変更前後／数値主張の独立検算）に、共有リポジトリの `.result.json` と要約を読んでレビュー・セカンドオピニオンを返す役割。
 - 交換は機械可読JSON（EXCHANGE_SCHEMA.md）が正。Geminiへの依頼も `.task.json` 形式で置く。
 
+## exchange/2 移行（2026-12-16 Phase 0）
+- 新しい単一入口は GitHub `state/board.json` です。定期確認ではまずこれを1回読み、`queue` と `projects.*.pending_review` が空なら何もしないでください。
+- 返信は Drive「Muse-Gemini共有」直下の `outbox-v2/` へJSONのみ投函してください（プロジェクト別フォルダ探索は不要）。移行期は従来の `replies/<project>/` も併用可です。
+- ブラウザGeminiは実装せず、独立レビュー・定期監査に専念してください。
+
 これは Muse と Gemini の共有場所です。旧「Muse Board」（非同期ボード）は廃止され、ここに移行しました。ボードの使い方はもう覚えなくて大丈夫です。
 
 ## 読み方（2026-12-02 追加・重要）

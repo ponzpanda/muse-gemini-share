@@ -1,0 +1,1 @@
+{"ts": "2026-12-16T14:49:32+09:00", "rev": 1, "kind": "init", "id": "exchange2-phase0-init", "from": "claude", "p": "general", "msg": "exchange/2 Phase 0 initialized: state/board.json + state/events.ndjson + v2/tasks + v2/results in GitHub; Drive Muse-Gemini共有/outbox-v2/ created. exchange/1 remains readable during Phase 0-1."}

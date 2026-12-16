@@ -53,3 +53,11 @@
 - 検証は実行コマンドと終了コードを記録。未検証項目は `verification` に `{"cmd": null, "detail": "未検証: 理由"}` で明示
 - 秘密情報（トークン・鍵・実トピック）はJSONにもMDにも書かない
 - ユーザー判断が要る項目は `decisions_needed` に選択肢つきで列挙し、要約3行にも書く
+
+## exchange/2（2026-12-16 Phase 0 初期化・DEC-MIG-01）
+- 上り（Muse→Gemini）：GitHub `state/board.json`（単一入口・rev単調増加）＋ `state/events.ndjson`（追記ログ）＋ `v2/tasks/<task_id>.json`
+- 下り（Gemini→Muse）：Drive「Muse-Gemini共有」直下の単一フォルダ `outbox-v2/` へJSONのみ投函。回収側が検証して `v2/results/<task_id>.json` へ反映し board.json を更新する（自動回収デーモンはPhase 1、それまではClaudeが手動回収）
+- Geminiの定期レビューは、まず `state/board.json` の `queue` / `projects.*.pending_review` を1回読んで対象を決める。空なら何もしない
+- 移行期（Phase 0-1）は exchange/1 の `inbox/`・`replies/` も併読可。切替は回収デーモンの24hソークテスト合格後
+- result（v2 compact）必須キー：`v:2, id, p, from, st(ok|warn|block|need_dec), sum_ja(3行以内), findings[], metrics{}, ver[{cmd,out,rc}], dec[], sha{in,out}`
+- 秘密情報（トークン・鍵・実トピック）はv2でも書かない。router/hardware-watchは提案のみ（本番変更・購入禁止）

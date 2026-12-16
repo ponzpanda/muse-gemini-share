@@ -1,0 +1,128 @@
+{
+  "decisions": {
+    "DEC-MIG-01": {
+      "note": "2026-12-16 user instruction to proceed with Phase 0 initialization. exchange/1 inbox/ and replies/ stay readable during Phase 0-1; cutover of Gemini scheduled reviews only after collector soak test.",
+      "q": "Adopt exchange/2 (GitHub state/board.json uplink + Drive outbox-v2/ auto-drain)?",
+      "rec": "adopt",
+      "st": "adopted_phase0"
+    }
+  },
+  "hosts": {
+    "linux-sff": {
+      "role": "primary_24x7_hub_planned",
+      "t3": "not_provisioned_yet"
+    },
+    "pixel9": {
+      "role": "fallback_entry_via_t3_connect",
+      "t3": "pairing_pending"
+    },
+    "windows-pc": {
+      "agy": "1.5.31",
+      "role": "phase0_and_windows_only_builds",
+      "t3": "not_installed_yet",
+      "workspace": "D:\\agy-workspace"
+    }
+  },
+  "projects": {
+    "bandlimiter": {
+      "last_commit": null,
+      "last_review": null,
+      "pending_review": [],
+      "policy": [
+        "verify_gradle_and_go_build"
+      ],
+      "repo": "projects/bandlimiter-src",
+      "t3": true,
+      "worker": "antigravity"
+    },
+    "gp2040-lite": {
+      "last_commit": null,
+      "last_review": null,
+      "pending_review": [],
+      "policy": [
+        "no_unverified_pinout_change",
+        "flash_requires_user_approval"
+      ],
+      "repo": "projects/gp2040-lite-src",
+      "t3": true,
+      "worker": "antigravity"
+    },
+    "hardware-watch": {
+      "last_commit": null,
+      "last_review": null,
+      "pending_review": [],
+      "policy": [
+        "proposal_only_no_purchase_bid_cart"
+      ],
+      "repo": "projects/hardware-watch-src",
+      "t3": false,
+      "worker": "claude+gemini_audit"
+    },
+    "keiba": {
+      "last_commit": null,
+      "last_review": null,
+      "pending_review": [],
+      "policy": [
+        "keep_raw_data_local",
+        "paper_trade_only",
+        "frozen_until_user_restart"
+      ],
+      "repo": "projects/keiba-src",
+      "t3": true,
+      "worker": "antigravity+opencode"
+    },
+    "pc-eq": {
+      "last_commit": null,
+      "last_review": null,
+      "pending_review": [],
+      "policy": [
+        "preserve_lhdc_v5_profile",
+        "reference_profile_always"
+      ],
+      "repo": "projects/pudding-eq-src",
+      "t3": true,
+      "worker": "antigravity"
+    },
+    "router": {
+      "last_commit": null,
+      "last_review": null,
+      "pending_review": [],
+      "policy": [
+        "proposal_only_no_prod_router_change"
+      ],
+      "repo": "projects/router.md",
+      "t3": false,
+      "worker": "claude+gemini_audit"
+    },
+    "sakiyomi": {
+      "last_commit": null,
+      "last_review": null,
+      "pending_review": [],
+      "policy": [
+        "no_paid_data_without_approval",
+        "no_holdout_leak",
+        "prod_frozen"
+      ],
+      "repo": "projects/sakiyomi-src",
+      "t3": true,
+      "worker": "antigravity+opencode"
+    },
+    "sf6-coaching": {
+      "last_commit": null,
+      "last_review": null,
+      "pending_review": [],
+      "policy": [
+        "zero_impact_on_sf6_latency",
+        "own_play_only_no_ban_risk_methods"
+      ],
+      "repo": "projects/sf6-kit-src",
+      "t3": true,
+      "worker": "antigravity"
+    }
+  },
+  "queue": [],
+  "rev": 1,
+  "schema": "exchange/2",
+  "ts": "2026-12-16T14:49:32+09:00",
+  "v": 2
+}
