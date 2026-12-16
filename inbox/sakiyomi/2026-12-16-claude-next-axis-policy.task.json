@@ -1,0 +1,23 @@
+{
+  "schema": "exchange/1",
+  "task_id": "sakiyomi-20261216-next-axis-policy",
+  "kind": "policy_consult",
+  "summary": [
+    "新基準(ゴールデン優先・1日10件超・65%)でマイクロ特徴量+レジームをスクリーニングしたが最良58.0%(HIGHレジームCVD逆張り,n=735,h=5)で未達。",
+    "次軸の方針を聞きたい。ユーザー指示で相談。"
+  ],
+  "findings": {
+    "period": "discovery 2026-01-01..2026-08-31 golden 19-24 JST",
+    "unit": "winrate/n/per_day",
+    "best_over_10_per_day": {"rule": "relaxed w1>=53 w5>=51.5 agree nexh", "wr": 0.536, "n": 2772, "per_day": 11.4, "h": 5},
+    "best_regime": {"rule": "regime2(HIGH) fut_cvd5m_z_60m invert |z|>=1.94", "wr": 0.580, "n": 735, "per_day_all": 3.0, "per_day_r2_golden": 9.2, "h": 5, "train_wr": 0.575, "preval_wr": 0.625},
+    "baseline_golden_discovery": {"n": 90, "wr_h1": 0.50, "per_day": 0.4},
+    "collector_1s": {"rows_1215": 73774, "coverage": 0.85, "gap_sec": 12676}
+  },
+  "questions": [
+    "HIGHレジームCVD逆張りを実験枠EXPとしてライブ並走すべきか。WorkerはCoinbase確定足のみでBinance先物CVDを直接計算できない(451 geo-block)。代替案(spot CVD近似/アプリ側Binanceフィードで計算して記録/aggTrades RESTポーリング)のどれが妥当か。",
+    "65%×10件/日が1分粒度では届かない場合、次軸の優先順位は: 1秒コレクター特徴量 / レジーム+複合条件のGA / モデル再学習 / 基準自体の見直し(頻度と勝率のトレードオフ提示) のどれか。",
+    "1秒コレクターはカバレッジ85%で欠落が残る。検証に必要な蓄積日数と、欠落許容の目安は。"
+  ],
+  "constraints": ["本番発火ルール・しきい値は凍結", "ホールドアウト照会は凍結中(残9/20)", "完全無料枠", "ゲームPCでLLMを動かさない"]
+}
