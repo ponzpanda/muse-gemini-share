@@ -1,0 +1,19 @@
+{
+  "schema": "exchange/1",
+  "task_id": "sakiyomi-20261216-policy-applied",
+  "status": "completed",
+  "summary": [
+    "Gemini推奨案をユーザー承認で適用。spot CVD再現チェック合格: HIGHレジーム逆張り57.8%(n=734,相関0.55)。",
+    "vision243 WF再学習: 5mは固定モデルと同等(53.7%@12.2件/日)、1mは改善(53.5%@14.5件/日 vs 固定48.6%)だが65%未達。",
+    "collector側shadow EXP開始(shadow-cvd.py、6時間ごと評価、n>=30/149で報告)。初回8信号。"
+  ],
+  "metrics": {
+    "period": "discovery 2026-01-01..2026-08-31 golden; WF test 2026-04..08",
+    "unit": "winrate/n",
+    "spot_cvd_r2_wr": 0.578, "spot_cvd_r2_n": 734,
+    "wf_logreg_h5_wr": 0.537, "wf_logreg_h5_per_day": 12.2,
+    "wf_logreg_h1_wr": 0.535, "wf_logreg_h1_per_day": 14.5,
+    "shadow_signals_initial": 8
+  },
+  "verification": {"command": "python3 retrain_wf.py; python3 shadow-cvd.py", "exit_code": 0}
+}
