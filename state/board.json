@@ -14,12 +14,12 @@
     },
     "pixel9": {
       "role": "fallback_entry_via_t3_connect",
-      "t3": "pairing_pending"
+      "t3": "paired_via_t3_connect_approval_test_passed"
     },
     "windows-pc": {
       "agy": "1.5.31",
       "role": "phase0_and_windows_only_builds",
-      "t3": "pilot_passed_readonly_thread",
+      "t3": "phase0_complete",
       "workspace": "D:\\agy-workspace",
       "pilot": {
         "project": "muse-gemini-share",
@@ -134,8 +134,13 @@
     }
   },
   "queue": [],
-  "rev": 4,
+  "rev": 5,
   "schema": "exchange/2",
-  "ts": "2026-12-16T15:03:00+09:00",
-  "v": 2
+  "ts": "2026-12-16T15:09:00+09:00",
+  "v": 2,
+  "phase0": {
+    "st": "complete",
+    "exit_gate": "Pixel 9 can dispatch & approve 1 Antigravity task on Windows T3 Code; board.json readable",
+    "evidence": "Phone thread visible, approval test file v2/approval-test.txt created via Supervised approval (content verified, then cleaned by Muse), board.json rev2 read correctly by pilot thread"
+  }
 }
