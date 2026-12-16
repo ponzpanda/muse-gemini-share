@@ -19,7 +19,7 @@
     "windows-pc": {
       "agy": "1.5.31",
       "role": "phase0_and_windows_only_builds",
-      "t3": "installed_0.1.16_signin_pending",
+      "t3": "installed_0.1.16_antigravity_signed_in_supervised_default",
       "workspace": "D:\\agy-workspace"
     }
   },
@@ -121,8 +121,8 @@
     }
   },
   "queue": [],
-  "rev": 2,
+  "rev": 3,
   "schema": "exchange/2",
-  "ts": "2026-12-16T14:55:00+09:00",
+  "ts": "2026-12-16T15:00:00+09:00",
   "v": 2
 }
