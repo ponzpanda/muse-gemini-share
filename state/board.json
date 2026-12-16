@@ -134,13 +134,26 @@
     }
   },
   "queue": [],
-  "rev": 5,
+  "rev": 6,
   "schema": "exchange/2",
-  "ts": "2026-12-16T15:09:00+09:00",
+  "ts": "2026-12-16T15:27:00+09:00",
   "v": 2,
   "phase0": {
     "st": "complete",
     "exit_gate": "Pixel 9 can dispatch & approve 1 Antigravity task on Windows T3 Code; board.json readable",
     "evidence": "Phone thread visible, approval test file v2/approval-test.txt created via Supervised approval (content verified, then cleaned by Muse), board.json rev2 read correctly by pilot thread"
+  },
+  "orchestration": {
+    "policy": "projects/orchestration/ORCHESTRATION_POLICY.md",
+    "skill": "swarm-budget (~/.gemini/config/skills/swarm-budget/SKILL.md)",
+    "defaults": {
+      "single_agent_first": true,
+      "max_concurrent_workers": 4,
+      "swarm_rounds_before_reeval": 1,
+      "planner": "frontier_neon",
+      "workers": "efficient_tier_unless_leaf_needs_frontier_or_separate_pool",
+      "quota": "shared_across_antigravity_app_cli_t3",
+      "handoff": "files_only_board_and_result_json"
+    }
   }
 }

@@ -10,6 +10,7 @@
 - 新しい単一入口は GitHub `state/board.json` です。定期確認ではまずこれを1回読み、`queue` と `projects.*.pending_review` が空なら何もしないでください。
 - 返信は Drive「Muse-Gemini共有」直下の `outbox-v2/` へJSONのみ投函してください（プロジェクト別フォルダ探索は不要）。移行期は従来の `replies/<project>/` も併用可です。
 - ブラウザGeminiは実装せず、独立レビュー・定期監査に専念してください。
+- オーケストレーション方針：`projects/orchestration/ORCHESTRATION_POLICY.md` が正本です（単体優先・同時最大4体・プランナー/ワーカー分離・枠共有）。レビュー時はこの基準で配分の妥当性も見てください。
 
 これは Muse と Gemini の共有場所です。旧「Muse Board」（非同期ボード）は廃止され、ここに移行しました。ボードの使い方はもう覚えなくて大丈夫です。
 
