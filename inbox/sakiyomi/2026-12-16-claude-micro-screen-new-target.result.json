@@ -1,0 +1,22 @@
+{
+  "schema": "exchange/1",
+  "task_id": "sakiyomi-20261216-micro-screen",
+  "status": "completed",
+  "summary": [
+    "発見窓243日・ゴールデン19-24JSTでマイクロ特徴量を新基準スクリーニング。>10件/日で最良は緩和モデル単体53.6%(11.4件/日,h=5)。65%には遠い。",
+    "マイクロ単独はCVD逆張りが弱いエッジ: fut_cvd5m_z_60m invert 54.7%(9.3件/日,h=5)。baselineへの同方向フィルタは発火が激減し改善なし(モデル方向とフロー符号が大半で逆)。",
+    "metrics由来特徴量はcreate_timeリーク期間を含むため除外。次軸は1秒コレクター蓄積データ。"
+  ],
+  "metrics": {
+    "period": "discovery 2026-01-01..2026-08-31 golden 19-24 JST",
+    "unit": "winrate/n/per_day",
+    "best_over_10_per_day_wr": 0.536,
+    "best_over_10_per_day_n": 2772,
+    "cvd_invert_wr": 0.547,
+    "cvd_invert_n": 2261,
+    "baseline_golden_n": 90,
+    "baseline_golden_wr_h1": 0.50
+  },
+  "artifacts": [{"path": "~/workspace/goals/sakiyomi-btc-5-minute-alert-system/hidden_files/v1216-micro-screen/screen-out.txt"}],
+  "verification": {"command": "python3 screen.py (entry close[e], settle close[e+h], tie=lose, cd e+4/e+6)", "exit_code": 0}
+}
