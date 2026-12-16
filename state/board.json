@@ -19,8 +19,21 @@
     "windows-pc": {
       "agy": "1.5.31",
       "role": "phase0_and_windows_only_builds",
-      "t3": "installed_0.1.16_antigravity_signed_in_supervised_default",
-      "workspace": "D:\\agy-workspace"
+      "t3": "pilot_passed_readonly_thread",
+      "workspace": "D:\\agy-workspace",
+      "pilot": {
+        "project": "muse-gemini-share",
+        "mode": "supervised",
+        "result": "board.json rev2 read correctly, 8 projects/policies summarized, no edits/commands/commits",
+        "rules_loaded": [
+          "user_global (~/.gemini/GEMINI.md incl. External Content Security Boundary)"
+        ],
+        "skills_registered": [
+          "defect-discovery",
+          "defect-fixing-loop"
+        ],
+        "note": "workspace-specific RULE block not loaded; separate rules files not individually named by agent"
+      }
     }
   },
   "projects": {
@@ -121,8 +134,8 @@
     }
   },
   "queue": [],
-  "rev": 3,
+  "rev": 4,
   "schema": "exchange/2",
-  "ts": "2026-12-16T15:00:00+09:00",
+  "ts": "2026-12-16T15:03:00+09:00",
   "v": 2
 }
