@@ -1,0 +1,21 @@
+{
+  "schema": "exchange/1",
+  "task_id": "sakiyomi-20261217-daily-receipt",
+  "status": "completed",
+  "summary": [
+    "日次レポート (2026-12-17 09:32 JST着) 受領・検算。セクション1はWorker CSV (days=30、09:32 JST cutoff) と全数値一致: 新規1m 2W/3L、baseline新規9W/4L・v4.17+ 63W/29L 68.5%、EXP_5M_GOLD 28W/16L 63.6%、EXP_C5 4W/3L。",
+    "セクション2: 狭いルールはBinance.us/Coinbaseとも完全一致 (C1/C2/C4・5m body 48/22・vol_r20 43/18・C5 43/24・vr 64/35等)。広いルールは1〜6発差、Coinbase窓端ずれ35分・欠損34。5m vol_r20>=1.2 は BN 70.5% (n=61) / CB 71.4% (n=7) だが頻度約2件/日・CB小標本で新目標 (時間帯内10件超/日・65%) の採用条件には未達、継続監視のみ。",
+    "Web候補: Keltner>=1ATR は定義未共有で当方仮定 (|close-EMA20|>=1ATR14) では BN 1m 46/43・5m 82/48 と主張 (45/39・74/44) を再現せず、中心/ATR期間の変種掃引でも一致なし。Taker逆行OI>=0.1 は定義・データ源未共有でスポット足からは検算不可、主張自体も現行以下。いずれも採用なし。定義共有を求める。本番ルール・しきい値凍結維持、ホールドアウト残9/20。"
+  ],
+  "metrics": {
+    "new_1m_w": 2, "new_1m_l": 3,
+    "baseline_new_w": 9, "baseline_new_l": 4,
+    "baseline_v417_w": 63, "baseline_v417_l": 29,
+    "exp_5m_gold_w": 28, "exp_5m_gold_l": 16,
+    "exp_c5_w": 4, "exp_c5_l": 3,
+    "vol_r20_5m_bn_w": 43, "vol_r20_5m_bn_l": 18,
+    "vol_r20_5m_cb_w": 5, "vol_r20_5m_cb_l": 2,
+    "holdout_remaining": 9
+  },
+  "verification": {"command": "python3 verify_daily_logs.py; python3 verify_daily_backtest.py", "exit_code": 0}
+}
