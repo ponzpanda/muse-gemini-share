@@ -16,7 +16,31 @@ SAFE_ID=$(echo "$SESSION_ID" | tr -cd 'A-Za-z0-9_-')
 PROBE_DIR="/tmp/sf6_probe_${SAFE_ID}"
 PID_FILE="${PROBE_DIR}/probe.pid"
 
+# Safety caps (2026-12-17 incident: a probe whose stop never ran filled
+# the router /tmp tmpfs with a 238.7MB router_sqm.log). The worker now
+# self-terminates after MAX_RUNTIME_SEC and keeps each log under
+# MAX_LOG_BYTES by truncating to the newest quarter. Env overrides exist
+# only for testing.
+MAX_RUNTIME_SEC="${SF6_PROBE_MAX_RUNTIME_SEC:-21600}"
+MAX_LOG_BYTES="${SF6_PROBE_MAX_LOG_BYTES:-10485760}"
+
+cleanup_stale_probes() {
+  # Kill and remove probe dirs from earlier sessions (any dir but ours).
+  for d in /tmp/sf6_probe_*; do
+    [ -d "$d" ] || continue
+    [ "$d" = "$PROBE_DIR" ] && continue
+    for pf in "$d/ping.pid" "$d/probe.pid"; do
+      if [ -f "$pf" ]; then
+        pid=$(cat "$pf" 2>/dev/null)
+        [ -n "$pid" ] && kill "$pid" 2>/dev/null
+      fi
+    done
+    rm -rf "$d"
+  done
+}
+
 start_probe() {
+  cleanup_stale_probes
   if [ -f "$PID_FILE" ]; then
     OLD_PID=$(cat "$PID_FILE")
     if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
@@ -55,14 +79,31 @@ start_probe() {
     PING_PID=$!
     echo "$PING_PID" > "${PROBE_DIR}/ping.pid"
 
+    START_TS=$(date +%s)
+    ITER=0
     while true; do
       TS=$(date +%s)
+      if [ $((TS - START_TS)) -ge "$MAX_RUNTIME_SEC" ]; then
+        echo "probe self-terminated: max runtime ${MAX_RUNTIME_SEC}s reached" >> "${PROBE_DIR}/router_meta.txt"
+        [ -n "$PING_PID" ] && kill "$PING_PID" 2>/dev/null
+        exit 0
+      fi
       LOAD=$(cut -d ' ' -f1-3 /proc/loadavg 2>/dev/null)
       {
         echo "=== TS:${TS} LOAD:${LOAD} ==="
         tc -s qdisc show dev wan 2>/dev/null
         tc -s qdisc show dev ifb4wan 2>/dev/null
       } >> "${PROBE_DIR}/router_sqm.log"
+      ITER=$((ITER + 1))
+      if [ $((ITER % 30)) -eq 0 ]; then
+        for logf in "${PROBE_DIR}/router_sqm.log" "${PROBE_DIR}/router_ping.log"; do
+          SZ=$(wc -c < "$logf" 2>/dev/null || echo 0)
+          if [ "$SZ" -gt "$MAX_LOG_BYTES" ]; then
+            tail -c $((MAX_LOG_BYTES / 4)) "$logf" > "${logf}.tmp" 2>/dev/null && mv "${logf}.tmp" "$logf"
+            echo "log truncated: $logf was ${SZ} bytes (cap ${MAX_LOG_BYTES})" >> "${PROBE_DIR}/router_meta.txt"
+          fi
+        done
+      fi
       sleep 1 &
       wait $!
     done

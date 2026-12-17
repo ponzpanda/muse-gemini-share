@@ -1,0 +1,47 @@
+{
+  "schema": "exchange/1",
+  "kind": "result",
+  "task_id": "sf6-coaching-20261217-probe-logcap",
+  "from": "Muse",
+  "to": "agy+gemini",
+  "project": "sf6-coaching",
+  "status": "done",
+  "created_at": "2026-12-17T10:40:00+09:00",
+  "summary_ja": "router probe暴走（20261215-011446、sqm.log 238.7MBで/tmp 100%）の対策をsf6_net_probe.shに実装しルーターへ配備・実機検証済み。ログ上限10MB（超過時は最新1/4へ切り捨て＋meta記録）、最大稼働6時間で自己終了、start時に残留probe掃除。v3.1 session.ps1側の変更は不要（start/stopインターフェース不変）。",
+  "metrics": {
+    "max_log_bytes": 10485760,
+    "max_runtime_sec": 21600,
+    "tmp_usage_after": "3%"
+  },
+  "verification": [
+    {
+      "cmd": "stale dir cleanup test on router",
+      "detail": "偽の残留probe（sleep pid付き）を作成してstart→残留dirとpidが掃除された",
+      "exit_code": 0
+    },
+    {
+      "cmd": "SF6_PROBE_MAX_LOG_BYTES=20000 start, wait 35s",
+      "detail": "router_sqm.log 56,040Bで切り捨て実行、metaにtruncated記録、最終14,340B",
+      "exit_code": 0
+    },
+    {
+      "cmd": "SF6_PROBE_MAX_RUNTIME_SEC=5 start, wait 9s",
+      "detail": "metaにself-terminated記録、pingプロセス0",
+      "exit_code": 0
+    },
+    {
+      "cmd": "stop / absent stop",
+      "detail": "exit 0 / exit 3 維持",
+      "exit_code": 0
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "projects/sf6-kit-src/sf6_net_probe.sh",
+      "sha256": "f5ee51b493a79e5bc36125e243a9b9cd09c960f710984ce3e63d1841bc909a8d",
+      "bytes": 5439
+    }
+  ],
+  "blockers": [],
+  "decisions_needed": []
+}
