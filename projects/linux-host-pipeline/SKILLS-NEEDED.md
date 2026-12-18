@@ -39,7 +39,13 @@ Muse→SSH→T3/agyスレッド起動→結果回収の手順書。
 - 内容: powertop適用前後のアイドル電力（ワットチェッカー実測 or 推定）、ガバナー/C-state/ASPM設定、性能影響の有無（コレクター欠落・ビルド時間）。
 - 理由: 設定を変えたときに「前はどうだったか」を残す。数値は実測のみ、推定は推定と明記。
 
-### 5. host-health-report（優先度: 低、稼働安定後）
+### 5. gadget-notification（優先度: 中、Phase 8で作成）
+Muse Gadget SDKでD588/Vをガジェット登録し、サーバー→Muse通知（異常検知・コレクター欠落・agy作業完了）を送る手順。
+- 内容: 初回BLEペアリング手順（Bluetooth有無・USB子機要否）、認証ファイルの保存先と権限（本機1台保持・600・Git管理外）、広告コマンドの定義と疎通確認、Hooks+Long-Poll代替との使い分け。
+- 前提知識: Tailscale直接着信は仕様上不可（Muse VM→Tailnet片方向のみ）。Muse→サーバーはSSH、サーバー→MuseはGadget SDK、片方向通知の代替はHooks+Long-Poll（入力安全審査拒否・8.7〜13.5秒遅延の課題あり）。
+- 理由: 「Museが定期的に見に行く」方式では異常検知の即時性が足りない。通知経路の知識をファイルに固定する。
+
+### 6. host-health-report（優先度: 低、稼働安定後）
 週次要約の自動生成。
 - 内容: 稼働率、コレクター欠落率、ディスク、温度最大値、探索ループ進捗（trial数・best）、異常一覧を1通にまとめる。
 - 理由: 正常時は無言が原則だが、週1の要約があると劣化に気づける。
@@ -51,7 +57,11 @@ Muse→SSH→T3/agyスレッド起動→結果回収の手順書。
 - T3 provider の settings.json 書き直し問題: permissions は引き継がれない。rules/skills 読込は実測確認する。
 - ゲームPCでのLLM運用中止は確定事項。本機でもローカルLLMは動かさない（性能不足）。RTX 3060機計画は見張り無効化中、開始条件はOpenRouter入金＋本機稼働後の必要性確定。
 - サキヨミ本番発火ルール・しきい値凍結、ホールドアウト分離、照会予算は移行作業でも触れない。
-- 秘密情報の扱い: 共有リポジトリはpublic。鍵・トークン・LAN IP・メールアドレスを書かない。push前にgrep確認。
+- 秘密情報の扱い: 共有リポジトリはpublic。鍵・トークン・LAN IP・メールアドレスを書かない。push前にgrep確認。rclone等の認証設定もGit管理外（600）＋grep対象。
+- LUKS暗号化はなしが必須条件（無人起動・AC復帰・WoLのため）。機密保護はファイル権限600＋Tailscale/SSH鍵制限。
+- powertop --auto-tuneはNIC電源管理をautoにしてWoL不能・WS瞬断を起こし得る。NIC power/control=on維持＋ethtool wol g固定と、適用後のWoL/24h WS連続性テストが必須。
+- ヘッドレスT3/agy: ssh -L OAuthコールバック、keyring不在時の認証ファイル保存先、loginctl enable-linger（またはシステムunit化）。
+- 通信方向の制約: Muse VM→Tailnetは片方向のみでサーバー→MuseのTailscale直接着信は不可。サーバー→Muse通知はGadget SDK（初回BLEペアリング、認証ファイルは常駐機1台保持）、代替はHooks+Long-Poll（片方向通知限定）。
 
 ## 作成順序の目安
 
@@ -59,4 +69,5 @@ Muse→SSH→T3/agyスレッド起動→結果回収の手順書。
 2. Phase 2完了時: linux-host-ops を実測値で確定、power-tuning-profile 記録
 3. Phase 4前: collector-migration-runbook 確定
 4. Phase 5完了時: t3-bridge 作成（実測ベース）
-5. 稼働安定後: host-health-report 自動化
+5. Phase 8: gadget-notification 作成（実測ベース）
+6. 稼働安定後: host-health-report 自動化
