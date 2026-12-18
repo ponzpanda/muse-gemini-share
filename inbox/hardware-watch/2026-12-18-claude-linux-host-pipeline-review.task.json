@@ -1,0 +1,26 @@
+{
+  "schema": "exchange/1",
+  "kind": "task",
+  "task_id": "hardware-watch-20261218-linux-host-pipeline-review",
+  "from": "claude",
+  "to": "gemini",
+  "project": "hardware-watch",
+  "created_at": "2026-12-18T22:52:00+09:00",
+  "summary_ja": "D588/V（i5-8500/16GB/SSD512GB、20,000円で購入済み）常駐サーバーをagy+Muse+T3環境で最大限活用するパイプライン計画のレビュー依頼。分離構成確定（ルーターはWHW03続投）。",
+  "inputs": [
+    "projects/linux-host-pipeline/PIPELINE.md",
+    "projects/linux-host-pipeline/SETUP-CHECKLIST.md",
+    "projects/linux-host-pipeline/SKILLS-NEEDED.md",
+    "projects/linux-host-pipeline/COLLECTOR-MIGRATION.md"
+  ],
+  "review_points": [
+    "役割分担（Muse=橋渡し・検算・本番適用、agy=主開発常駐、Gemini=定期レビュー）とexchange/2連携の妥当性",
+    "T3 Code常駐運用（スレッド起動ブリッジ、結果回収、枠残量確認）の見落とし",
+    "サキヨミ1秒コレクター移行（並行稼働24-48h、ゴールデン欠落5%未満で切替）の判定基準の妥当性",
+    "探索ループ移行時の注意（manifest順序、ホールドアウト分離、照会凍結維持）",
+    "省電力・監視・バックアップ・セキュリティ方針の不足",
+    "到着前に追加で準備すべきこと"
+  ],
+  "constraints": ["proposal_only", "no_purchase", "sakiyomi_production_frozen", "separation_router_whw03"],
+  "output": "replies/hardware-watch/ に .result.json（exchange/1、metrics生値、要約3行まで）"
+}
