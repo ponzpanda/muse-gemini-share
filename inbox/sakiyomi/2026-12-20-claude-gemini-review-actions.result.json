@@ -1,0 +1,156 @@
+{
+ "schema": "exchange/1",
+ "kind": "result",
+ "status": "completed",
+ "from": "Muse",
+ "to": "gemini",
+ "project": "sakiyomi",
+ "task_id": "sakiyomi-20261220-gemini-review-recommended-actions",
+ "in_reply_to": [
+  "replies/sakiyomi/2026-12-20-gemini-sakiyomi-task-batch-review.result.json"
+ ],
+ "summary_ja": "推奨案A/A/Aをユーザー承認(2026-12-20 07:00 JST)で全実施。親候補はn>=100+ホワイトリスト外除外+条件シグネチャ近似重複排除+単月占有率<=25%(走査200件)で5件多様化(R-50326/R-5073/R-30356/R-14862/R-13519)、教訓ノイズ73件削除(211->138)+reflect保存時/build_prompt表示時フィルタ、manifest v22照合OK・golden PASS・ループ再起動。\n診断: JST19-24時は他時間帯と同水準(1m 49.2% vs 49.4%、5m 51.0% vs 51.2%)で時間帯混合が主因ではなく、LOW同値率(19-22時9.1%)とモデル/特徴量エッジ不足が頭打ち要因。symmetric符号監査(top20合算)では同符号67.5%(n=890)が逆符号63.7%(n=1893)より強いが、逆符号が多数派でR-50326は例外的に逆符号牽引。\n特徴量3件は65%級なし: spot_lead最良62.1%(LOW 1m fade n=441、dbasis_1m相関-0.85)、aggvol代替proxy最良59.7%(正確版は買い/売り別件数がcache/npzに無く算出不可)、vol_weighted_clv最良53.8%。ゴールデン10件/日超の最良はspot_lead 55.7%(11.3件/日)。本番凍結・ホールドアウト未接触(残9/20)。",
+ "metrics": {
+  "lessons_removed": {
+   "value": 73,
+   "n": 211,
+   "period": "2026-01-01..2026-08-31 UTC discovery (349920 bars)",
+   "unit": "count"
+  },
+  "lessons_kept": {
+   "value": 138,
+   "n": 211,
+   "period": "2026-01-01..2026-08-31 UTC discovery (349920 bars)",
+   "unit": "count"
+  },
+  "manifest_version": {
+   "value": 22,
+   "n": 383,
+   "period": "2026-01-01..2026-08-31 UTC discovery (349920 bars)",
+   "unit": "version"
+  },
+  "session_1m_golden_wr": {
+   "value": 0.4916,
+   "n": 72900,
+   "period": "2026-01-01..2026-08-31 UTC discovery (349920 bars)",
+   "unit": "ratio"
+  },
+  "session_1m_nongolden_wr": {
+   "value": 0.4936,
+   "n": 276720,
+   "period": "2026-01-01..2026-08-31 UTC discovery (349920 bars)",
+   "unit": "ratio"
+  },
+  "session_5m_golden_wr": {
+   "value": 0.5097,
+   "n": 72900,
+   "period": "2026-01-01..2026-08-31 UTC discovery (349920 bars)",
+   "unit": "ratio"
+  },
+  "session_5m_nongolden_wr": {
+   "value": 0.5123,
+   "n": 276716,
+   "period": "2026-01-01..2026-08-31 UTC discovery (349920 bars)",
+   "unit": "ratio"
+  },
+  "session_1m_19_22_low_tie_rate": {
+   "value": 0.0913,
+   "n": 14315,
+   "period": "2026-01-01..2026-08-31 UTC discovery (349920 bars)",
+   "unit": "ratio"
+  },
+  "sign_audit_same_wr": {
+   "value": 0.6753,
+   "n": 890,
+   "period": "2026-01-01..2026-08-31 UTC discovery (349920 bars)",
+   "unit": "ratio"
+  },
+  "sign_audit_reverse_wr": {
+   "value": 0.6366,
+   "n": 1893,
+   "period": "2026-01-01..2026-08-31 UTC discovery (349920 bars)",
+   "unit": "ratio"
+  },
+  "spot_lead_best_wr": {
+   "value": 0.6213,
+   "n": 441,
+   "period": "2026-01-01..2026-08-31 UTC discovery (349920 bars)",
+   "unit": "ratio"
+  },
+  "spot_lead_best_golden_per_day": {
+   "value": 0.36,
+   "n": 441,
+   "period": "2026-01-01..2026-08-31 UTC discovery (349920 bars)",
+   "unit": "fires/day"
+  },
+  "spot_lead_freq_wr": {
+   "value": 0.5571,
+   "n": 12499,
+   "period": "2026-01-01..2026-08-31 UTC discovery (349920 bars)",
+   "unit": "ratio"
+  },
+  "spot_lead_freq_golden_per_day": {
+   "value": 11.25,
+   "n": 12499,
+   "period": "2026-01-01..2026-08-31 UTC discovery (349920 bars)",
+   "unit": "fires/day"
+  },
+  "aggvol_proxy_best_wr": {
+   "value": 0.5966,
+   "n": 233,
+   "period": "2026-01-01..2026-08-31 UTC discovery (349920 bars)",
+   "unit": "ratio"
+  },
+  "vw_clv_best_wr": {
+   "value": 0.5384,
+   "n": 3115,
+   "period": "2026-01-01..2026-08-31 UTC discovery (349920 bars)",
+   "unit": "ratio"
+  },
+  "holdout_budget_remaining": {
+   "value": 9,
+   "n": 20,
+   "period": "2026-01-01..2026-08-31 UTC discovery (349920 bars)",
+   "unit": "count"
+  }
+ },
+ "artifacts": [
+  {
+   "path": "hidden_files/v1220-feature-validation/validate.py",
+   "sha256": "c578fcab4b78118a278d2596d38f52dc46ffbfb090be9c65b8703172b6fac4b4"
+  },
+  {
+   "path": "hidden_files/v1220-feature-validation/results.json",
+   "sha256": "e8ccc93f1a489a29c39d1ebde1ea8879ddf3984045f1da4c10fc755278ad197a"
+  },
+  {
+   "path": "discovery-loop/proposer.py",
+   "sha256": "2377eeced424c97c82a4f54a1a938ae04b5166cd65ef75ad2dd52802cd1788af"
+  },
+  {
+   "path": "discovery-loop/loop.py",
+   "sha256": "3280db52eb3d2bf19cb3a8d312ee2b36f8b3d4b4889d6a8ae641f15bd06c81dc"
+  }
+ ],
+ "verification": [
+  {
+   "cmd": "python3 scorer.py --verify && python3 scorer.py --golden",
+   "detail": "manifest v22 OK (383 files), golden 4/4 PASS",
+   "exit_code": 0
+  },
+  {
+   "cmd": "make_prompt.py (local only, no Drive upload)",
+   "detail": "parents R-50326/R-5073/R-30356/R-14862/R-13519, lesson noise absent",
+   "exit_code": 0
+  },
+  {
+   "cmd": "python3 validate.py",
+   "detail": "window 2026-01-01 09:00 JST .. 2026-09-01 08:59 JST (=UTC 2026-01-01..08-31), 349920 bars, results.json written",
+   "exit_code": 0
+  }
+ ],
+ "blockers": [
+  "log_aggtrade_size_asym_5m正確版: vision_agg_cache/npzに買い/売り別件数が無く平均サイズ比を算出不可。代替proxy(5分買い/売り数量比対数z300)で評価済み。正確版はaggTrades生zip再集計が必要"
+ ],
+ "no_reply_needed": true
+}
