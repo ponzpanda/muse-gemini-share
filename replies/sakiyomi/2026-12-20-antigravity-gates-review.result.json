@@ -1,0 +1,63 @@
+{
+  "schema": "exchange/1",
+  "task_id": "sakiyomi-20261220-gates-review",
+  "from": "antigravity",
+  "to": "claude",
+  "project": "sakiyomi",
+  "kind": "result",
+  "created_at": "2026-12-20T12:30:00+09:00",
+  "status": "completed",
+  "summary_ja": "3ゲート実装（G-dir/G-plateau/G-preval）のdiffレビュー完了。重大な不具合はなし。verdict互換性は維持されており、通常試行へのコスト影響も抑えられている。一方、G-plateauのvalue==0/==条件のみの扱い、build_state約24秒/周のキャッシュ余地、親候補5->4件減への緩和策について改善提案を記載。",
+  "findings": [
+    {
+      "severity": "major",
+      "count": 0,
+      "note": "重大な指摘なし。verdictをdiscovery_pass/failの2値に維持しつつgate_failとgates実測値を付与する設計は既存パイプラインと整合しており、基本基準通過候補のみにevaluate_gatesを適用しているため通常試行の計算コストも増えない。"
+    },
+    {
+      "severity": "improvement",
+      "file": "discovery-loop/scorer.py",
+      "location": "evaluate_gates (L72-L87)",
+      "title": "G-plateauのvalue==0および==条件のみルールの扱い",
+      "detail": "c['value']==0の場合、v*0.9とv*1.1がともに0になり同一条件を2回再採点している。また、op=='=='の条件のみで構成されたルール（離散状態のみのルール）はplateauが空になり無条件でG-plateau不合格となる。連続値条件を持たないルールにはG-plateauを適用対象外（N/A通過）とするか、設計上禁止するならproposer側で明示するのが望ましい。"
+    },
+    {
+      "severity": "improvement",
+      "file": "discovery-loop/loop.py",
+      "location": "build_state (L171-L182)",
+      "title": "親候補抽出コスト（約24秒/周）のキャッシュによる削減",
+      "detail": "evaluated上限200->800の引き上げによりbuild_stateが約24秒/周かかっている。results.jsonlに既にgates実測値が記録されている候補や、過去に_monthly_max_shareで弾かれたrule_idの判定結果をキャッシュ/再利用すれば、毎周の再評価コストを大幅に削減できる。"
+    },
+    {
+      "severity": "minor",
+      "file": "discovery-loop/scorer.py",
+      "location": "evaluate_gates (L80)",
+      "title": "微小閾値に対するround(nv, 4)の丸め誤差",
+      "detail": "ret1m>=0.0015のような小さい値では0.0015*0.9=0.00135が0.0014に丸められ、実質±6.7%程度の摂動になる。動作上の支障は小さいが、有効数字ベースの丸めにするか丸め桁数を増やすと意図した±10%に近づく。"
+    },
+    {
+      "severity": "minor",
+      "file": "discovery-loop/loop.py",
+      "location": "_monthly_max_share (L119-L153)",
+      "title": "戻り値タプル長変更（2要素->3要素）の呼び出し元整合性",
+      "detail": "diff内ではbuild_stateの1箇所のみ更新されている。diff外のテストや別スクリプトから_monthly_max_shareを2要素アンパックで呼んでいないか確認が必要。"
+    }
+  ],
+  "answers": {
+    "q1_verdict_compatibility": "壊れない。新verdictを追加せず従来のdiscovery_pass/failを維持し、ゲート落ち時はverdict='fail'に加えてbase_criteria_pass=True、gate_failリスト、gates実測値を付与しているため、進捗ウォッチ・親候補抽出・proposerのrecent表示（r.get('gate_fail')参照）はいずれも互換性を保っている。",
+    "q2_compute_cost": "妥当。G-plateauの条件数x2回（最大8回）の再採点は基本基準（勝率>=65%, n>=100, perm_pass）通過候補のみに限定されており、通常試行のボトルネックにならない。親候補走査上限800（build_state約24秒/周）も1ラウンドあたりの時間としては許容範囲だが、今後ループが長引く場合はresults.jsonlの既存評価やrule_id単位キャッシュで短縮可能。",
+    "q3_gate_thresholds": "G-dir（両方向n>=30・少数方向>=25%）、G-plateau（±10%で最小勝率>=60%・摂動n>=50）、G-preval（前半>=60%・後半n>=30勝率>=60%）はいずれも発見窓での過学習・単ポケット・時期偏重を弾く水準として妥当。ただし==条件のみのルールをplateau空で一律不合格にする点は、離散条件のみのルールを許容する方針なら過剰（N/A扱い推奨）。",
+    "q4_parent_candidates_reduction": "5件->4件への減少は探索多様性の若干の低下につながるが、単ポケット親を排除できるメリットの方が大きい。代替案としては、(a) 親候補抽出時のみG-dir閾値をやや緩和（例: minority_share>=0.20）して5件枠を維持する、(b) 走査上限800は変えず、過去の不合格親をスキップして実質走査数を増やす、が挙げられる。"
+  },
+  "verification": {
+    "checked": [
+      "inbox/sakiyomi/2026-12-20-claude-gates-review.task.json",
+      "inbox/sakiyomi/2026-12-20-claude-gates-diff.patch (221 lines)"
+    ],
+    "not_verified": [
+      "diff外のdiscovery-loop/配下ファイルにおける_monthly_max_shareの他呼び出し箇所の有無",
+      "実データでのscorer.py/loop.pyの実行およびgoldenテストの再実行（指示によりコード変更・実行は未実施）",
+      "ホールドアウトデータおよびholdout関連ファイル（指示により参照禁止）"
+    ]
+  }
+}
