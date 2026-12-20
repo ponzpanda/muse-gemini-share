@@ -35,3 +35,9 @@ agy／T3／ブラウザGeminiも同じ前提で動くこと。実装スキルは
 - Cursor "Agent swarms and the new model economics" の知見要約（planner/worker分離、ワーカーがトークンの69〜90%超）
 - GitHub上の agent-orchestration / subagent-design 系スキル・研究（単体から始め評価で割る、文脈隔離、予算ルーティング）
 - Antigravity rules/skills 配置仕様（global skill は ~/.gemini/config/skills/<name>/SKILL.md、progressive disclosure）
+
+## 2026-12-20 体制更新（ユーザー決定）
+- agy（Antigravity）にレビューだけでなく、システム設計・コーディングを最初から積極的に任せる。
+- モデルは枠上限に合わせて良いものを使う。計画・コーディネーター役はNeon（計画用Googleモデル）。Helium固定は枠節約時の選択肢として残し、既定ではない。
+- Museは配分判断・検算と、最後の実装適用・検証・本番反映を担う。
+- T3経由起動手順（2026-12-20実証）: PCの `C:\Users\jshos\.t3\bin\t3.cmd thread start <project> <message> --provider <provider> --model <slug> --title <title>`。Antigravity providerのモデルは neon/carbon/hydrogen/orchestrator系/claude系（heliumはT3に無い）。Supervised（approval-required）の承認はユーザーが行い、Museは勝手に承認しない。T3サーバーはスケジュールタスク `ClaudeT3Serve`（127.0.0.1:3773、ログ D:\agy-workspace\muse-t3\）で維持。
