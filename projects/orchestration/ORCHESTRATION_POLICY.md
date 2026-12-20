@@ -38,6 +38,6 @@ agy／T3／ブラウザGeminiも同じ前提で動くこと。実装スキルは
 
 ## 2026-12-20 体制更新（ユーザー決定）
 - agy（Antigravity）にレビューだけでなく、システム設計・コーディングを最初から積極的に任せる。
-- モデルは枠上限に合わせて良いものを使う。計画・コーディネーター役はNeon（計画用Googleモデル）。Helium固定は枠節約時の選択肢として残し、既定ではない。
+- モデルは枠上限を最優先に選ぶ（2026-12-20 12:38ユーザー念押し）。上位モデル（Neon等）は無条件に使わず、計画・設計の要所だけ上位、実装・定型作業は効率階層（carbon/hydrogen等）。残量が確認できなければ保守側を既定にする。明日回復する枠でも、今日使い切ってメイン開発を止める配分はしない。Helium固定は節約時の選択肢。
 - Museは配分判断・検算と、最後の実装適用・検証・本番反映を担う。
 - T3経由起動手順（2026-12-20実証）: PCの `C:\Users\jshos\.t3\bin\t3.cmd thread start <project> <message> --provider <provider> --model <slug> --title <title>`。Antigravity providerのモデルは neon/carbon/hydrogen/orchestrator系/claude系（heliumはT3に無い）。Supervised（approval-required）の承認はユーザーが行い、Museは勝手に承認しない。T3サーバーはスケジュールタスク `ClaudeT3Serve`（127.0.0.1:3773、ログ D:\agy-workspace\muse-t3\）で維持。
