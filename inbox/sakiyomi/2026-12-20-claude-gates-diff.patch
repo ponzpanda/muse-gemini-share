@@ -1,0 +1,221 @@
+--- a/discovery-loop/scorer.py
++++ b/discovery-loop/scorer.py
+@@ -6,12 +6,17 @@
+ - 決済参照の前にタイムスタンプ連続性を検証し、欠損足ではスキップする (Gemini 指摘の重大事項)。
+ - 結果は不合格も含めて results.jsonl に全件記録する。
+ - 合格基準 (2026-12-07 ユーザー固定): 発見窓で 勝率>=65%・n>=100・permutation 通過。
++- 追加ゲート (2026-12-20 ユーザー承認、ホールドアウト不合格3系統の発見窓postmortem反映):
++  基本基準通過候補にのみ G-dir / G-plateau / G-preval を適用し、全通過で discovery_pass。
++  落ちた場合は verdict="fail" + gate_fail 理由リスト + gates 実測値を記録する
++  (既存の verdict 体系・進捗ウォッチ・親候補抽出を壊さないため新verdictは作らない)。
+ 使い方:
+   python3 scorer.py --golden            ゴールデンテスト (固定データで本番モデルとの完全一致を確認)
+   python3 scorer.py --verify            ハッシュ照合のみ
+   python3 scorer.py rule.json [...]     ルールを採点して results.jsonl に記録
+ """
+-import hashlib, json, math, os, sys
++import copy, hashlib, json, math, os, sys
++from datetime import datetime, timezone
+ import numpy as np
+ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+ import features as F
+@@ -25,6 +30,17 @@
+     "coinbase": os.path.expanduser("~/workspace/sakiyomi-btc-alert/v416/verify/klines_coinbase_10500_20261205.json"),
+ }
+ CRITERIA = {"min_winrate": 0.65, "min_fires": 100, "perm_p95": True}
++# 追加ゲート (2026-12-20)。発見窓のみで計算し、基本基準通過候補にだけ適用する
++# (plateau は閾値摂動の再採点が増えるため通常試行には適用しない)。
++GATES = {
++    "dir_min_n": 30,            # G-dir: 上下両方向の発火数下限
++    "dir_minority_share": 0.25,  # G-dir: 少数方向シェア下限
++    "plateau_min_winrate": 0.60,  # G-plateau: 閾値±10%摂動の最小勝率下限
++    "plateau_min_fires": 50,    # G-plateau: 摂動評価に使う最小発火数
++    "preval_min_n": 30,         # G-preval: 後半 (7-8月) 発火数下限
++    "preval_min_winrate": 0.60,  # G-preval: 後半勝率下限
++    "train_min_winrate": 0.60,  # G-preval: 前半 (1-6月) 勝率下限
++}
+ # ルール条件に使える特徴量のホワイトリスト。t (時刻) と close (絶対価格) は
+ # 時期狙い撃ち・レジーム逆引きの過学習を招くため遮断し、内部参照専用とする。
+ # basis の生値も非定常のため遮断する (正規化した basis_z60 は可)。
+@@ -296,6 +312,53 @@
+     return max(float(np.percentile(rates_a, 95)), float(np.percentile(rates_b, 95)))
+ 
+ 
++def evaluate_gates(feats, rule, res):
++    """基本基準通過候補への追加3ゲート (発見窓のみ)。返り値: (metrics, fails)。
++    - G-dir: 上下両方向 n>=30 かつ少数方向シェア>=25%
++      (symmetric表記でも実発火が片方向86-88%の単ポケットだった教訓)
++    - G-plateau: 各条件の閾値を±10%摂動 (w1/w5は50中心、==条件は除く) し、
++      n>=50 の摂動の最小勝率>=60% (閾値の崖を弾く。摂動が1つも測れない場合は不合格)
++    - G-preval: 前半1-6月勝率>=60% かつ 後半7-8月 n>=30・勝率>=60%
++    """
++    fails = []
++    up = res["_up"]
++    up_n = int(np.sum(up)); down_n = int(res["n"] - up_n)
++    minority_share = min(up_n, down_n) / res["n"] if res["n"] else 0.0
++    metrics = {"dir_up_n": up_n, "dir_down_n": down_n,
++               "dir_minority_share": round(minority_share, 4)}
++    if up_n < GATES["dir_min_n"] or down_n < GATES["dir_min_n"] \
++            or minority_share < GATES["dir_minority_share"]:
++        fails.append("G-dir")
++    months = np.array([datetime.fromtimestamp(int(t) / 1000, timezone.utc).month
++                       for t in res["_fire_t"]])
++    won = res["_won"]
++    for label, mask in (("train", months <= 6), ("preval", months >= 7)):
++        n = int(np.sum(mask))
++        metrics[f"{label}_n"] = n
++        metrics[f"{label}_winrate"] = round(float(np.mean(won[mask])), 4) if n else None
++    if metrics["preval_n"] < GATES["preval_min_n"] \
++            or (metrics["preval_winrate"] or 0) < GATES["preval_min_winrate"] \
++            or (metrics["train_winrate"] or 0) < GATES["train_min_winrate"]:
++        fails.append("G-preval")
++    plateau = []
++    for i, c in enumerate(rule["conditions"]):
++        if c["op"] == "==":
++            continue
++        for f in (0.9, 1.1):
++            r2 = copy.deepcopy(rule)
++            v = float(c["value"])
++            nv = 50 + (v - 50) * f if c["feature"] in ("w1", "w5") else v * f
++            r2["conditions"][i]["value"] = round(nv, 4)
++            pr = evaluate(feats, r2, strict_time=True)
++            if pr["n"] >= GATES["plateau_min_fires"] and pr["winrate"] is not None:
++                plateau.append(pr["winrate"])
++    metrics["plateau_min_winrate"] = round(min(plateau), 4) if plateau else None
++    metrics["plateau_perturbations"] = len(plateau)
++    if not plateau or min(plateau) < GATES["plateau_min_winrate"]:
++        fails.append("G-plateau")
++    return metrics, fails
++
++
+ def score_rule(feats, rule, seen_hashes):
+     errs = precheck(rule, seen_hashes)
+     rec = {"rule_id": rule.get("id"), "parent": rule.get("parent"),
+@@ -317,7 +380,18 @@
+     rec["perm_pass"] = bool(res["winrate"] > p95)
+     ok = (res["winrate"] >= CRITERIA["min_winrate"] and res["n"] >= CRITERIA["min_fires"]
+           and rec["perm_pass"])
+-    rec["verdict"] = "discovery_pass" if ok else "fail"
++    if ok:
++        # 基本基準通過候補にだけ追加3ゲートを適用 (通常試行の計算コストを増やさない)
++        rec["base_criteria_pass"] = True
++        gate_metrics, gate_fails = evaluate_gates(feats, rule, res)
++        rec["gates"] = gate_metrics
++        if gate_fails:
++            rec["gate_fail"] = gate_fails
++            rec["verdict"] = "fail"
++        else:
++            rec["verdict"] = "discovery_pass"
++    else:
++        rec["verdict"] = "fail"
+     return rec
+ 
+ 
+--- a/discovery-loop/loop.py
++++ b/discovery-loop/loop.py
+@@ -86,11 +86,12 @@
+ 
+ 
+ def _monthly_max_share(feats, rd_eval):
+-    """単月占有率 (最大月の発火数/全発火数) と月別文字列を返す。
+-    評価できない場合は (None, "-")。"""
++    """単月占有率・月別文字列・方向メトリクスを返す。
++    評価できない場合は (None, "-", None)。
++    方向メトリクスは G-dir (2026-12-20) 用: 少数方向シェアと両方向発火数。"""
+     from datetime import datetime, timezone
+     if not rd_eval or not rd_eval.get("conditions"):
+-        return None, "-"
++        return None, "-", None
+     rule = {"id": "-", "parent": None, "tf": rd_eval["tf"],
+             "direction": rd_eval["direction"],
+             "conditions": rd_eval["conditions"]}
+@@ -99,9 +100,9 @@
+     try:
+         res = S.evaluate(feats, rule, strict_time=True)
+     except Exception:
+-        return None, "-"
++        return None, "-", None
+     if res["n"] == 0:
+-        return None, "発火なし"
++        return None, "発火なし", None
+     parts = {}
+     for t, w in zip(res["_fire_t"], res["_won"]):
+         m = datetime.fromtimestamp(int(t) / 1000, timezone.utc).strftime("%m")
+@@ -109,7 +110,11 @@
+         parts[m] = (a + 1, b + int(w))
+     monthly = ", ".join(f"{m}月:{n}件/{(w / n):.0%}"
+                         for m, (n, w) in sorted(parts.items()))
+-    return max(n for n, _ in parts.values()) / res["n"], monthly
++    up_n = int(sum(1 for u in res["_up"] if u))
++    down_n = res["n"] - up_n
++    dir_metrics = {"up_n": up_n, "down_n": down_n,
++                   "minority_share": min(up_n, down_n) / res["n"]}
++    return max(n for n, _ in parts.values()) / res["n"], monthly, dir_metrics
+ 
+ 
+ def build_state(results, lessons, parentless_cap, feats=None):
+@@ -119,6 +124,8 @@
+     #     (リーク無効の王者系 oi_z300/taker_ls_z300 等を親にしない)
+     # (3) 条件シグネチャ方式の近似重複排除 (閾値差<=max(0.1, 15%))
+     # (4) 単月占有率<=25% (feats がある場合のみ、上位候補から最大200件評価 (実測176件で5件確保・約5秒))
++    # (5) G-dir 方向シェア (2026-12-20): 両方向 n>=30 かつ少数方向シェア>=25%。
++    #     symmetric表記でも実発火が片方向86-88%の単ポケット親を弾く (scorer側ゲートと同一基準)
+     scored = [r for r in results if r.get("winrate") is not None and (r.get("n") or 0) >= 100]
+     scored.sort(key=lambda r: r["winrate"], reverse=True)
+     top, kept_rds, evaluated = [], [], 0
+@@ -139,12 +146,17 @@
+             continue
+         monthly = "-"
+         if feats is not None:
+-            if evaluated >= 200:
++            if evaluated >= 800:  # G-dir追加で通過率が下がったため200->800 (2026-12-20)
+                 break
+             evaluated += 1
+-            share, monthly = _monthly_max_share(feats, rd_eval)
++            share, monthly, dir_metrics = _monthly_max_share(feats, rd_eval)
+             if share is None or share > 0.25:
+                 continue
++            if dir_metrics is None \
++                    or dir_metrics["up_n"] < S.GATES["dir_min_n"] \
++                    or dir_metrics["down_n"] < S.GATES["dir_min_n"] \
++                    or dir_metrics["minority_share"] < S.GATES["dir_minority_share"]:
++                continue
+         kept_rds.append(rd_eval)
+         top.append({"rule_id": r["rule_id"], "tf": r["tf"], "winrate": r["winrate"],
+                     "n": r["n"], "conditions": conds,
+--- a/discovery-loop/proposer.py
++++ b/discovery-loop/proposer.py
+@@ -50,7 +50,12 @@
+ - clv>=0.9・ret1m>=0.0015・bb_z20>=2.0・taker_z300>=2.0・basis_z60>=1.5 など符号付き／方向付き条件を使うルールでは、原則 "symmetric": true を付けること (付けないと片方向固定になり permutation 検定を構造的に通過できない)。
+ - "symmetric": true を付けると正側条件だけを書けばよく、採点側が自動でミラー側 (例: clv<=-0.9・ret1m<=-0.0015・反対方向) を1ルールとして統合評価する。発火数 n も両側合算される。
+ - 無符号・状態条件 (w1, w5, regime_id, vol_ratio, exhausted, dir_agree, sustained, trades_ratio60, ats_ratio300) のみのルールには "symmetric": true を付けないこと (事前チェックで棄却される)。
+-合格基準: 発見窓 (2026年1〜8月) で 勝率>=65%・発火 n>=100・permutation 通過。
++合格基準: 発見窓 (2026年1〜8月) で 勝率>=65%・発火 n>=100・permutation 通過に加え、追加3ゲート全通過が必要 (2026-12-20 追加):
++- G-dir: 上下両方向とも発火 n>=30 かつ少数方向シェア>=25%。symmetric を付けても実発火が片方向に偏るルール (例: 下方向88%) は不合格になる。両方向に実際に発火する条件にすること
++- G-plateau: 各条件の閾値を±10%動かしても勝率>=60% を保つこと。閾値の崖 (少し緩めると勝率が崩壊する) の上に立つルールは不合格
++- G-preval: 前半 (1〜6月) 勝率>=60% かつ後半 (7〜8月) 発火 n>=30・勝率>=60%。特定時期だけ効くルールは不合格
++冗長条件 (外しても発火・勝率がほぼ変わらない条件。例: dir_agree の付け足し) は入れないこと。実効条件が少ないルールは過学習しやすい。
++why の先頭に狙いを申告すること: ゴールデン帯 (JST 19〜24時) で1日10件超を狙うなら「[頻度]」、件数を絞って勝率を狙うなら「[超厳選]」を付け、仮説はその後ろに40字以内で書くこと。
+ 発火が少なすぎるルール (n<10) は評価不能になる。絞り込みすぎに注意。
+ レジーム方針 (2026-12-09 変更): ルールは原則として regime_id == 0/1/2 のいずれか1つを条件に含め、そのレジーム専用として設計すること。レジーム専用ルールの合格・最終評価はそのレジーム内だけで判定される (全天候で勝つ必要はない)。regime_id を含まない全天候ルールも可だが、最終評価は全レジーム合算ではなく従来どおり両期間での判定になる。
+ LOW (regime_id == 0) を狙う場合の注意: 高ボラ期間は LOW バー自体が全体の数%しか出現しないため、最終評価の両期間 n>=5 を満たすには発火密度が要る。発見窓で n>=400〜500 を目安に、細く絞りすぎないこと。LOW では本番モデルの確率 (w1/w5) がしきい値に届きにくいので、無次元指標 (taker_z300, basis_z60, oi_btc_z300, log_taker_ls_z300, tt_ls_z300, clv, vol_ratio, vwap_z20, ret1m_z60) を主軸にし、決済は同値負けを避けるため 5m を優先すること。"""
+@@ -92,7 +97,9 @@
+         for r in top) if top else "(まだない)"
+     recent = state.get("recent", [])
+     recent_text = "\n".join(
+-        f"- {r.get('rule_id')}{' [対称]' if r.get('symmetric') else ''}: {r.get('verdict')}, 勝率={r.get('winrate')}, n={r.get('n')}"
++        f"- {r.get('rule_id')}{' [対称]' if r.get('symmetric') else ''}: {r.get('verdict')}"
++        f"{' gate_fail=' + ','.join(r['gate_fail']) if r.get('gate_fail') else ''}"
++        f", 勝率={r.get('winrate')}, n={r.get('n')}"
+         for r in recent) if recent else "(まだない)"
+     return f"""あなたは BTC 1分足の方向予測ルールを設計する担当です。コードは書かず、決められた JSON 書式でルールだけを出してください。
+ 
+@@ -113,7 +120,7 @@
+   "symmetric": true (符号付き／方向付き条件を売り買い両側で統合評価するときのみ付与。不要時は省略または false),
+   "direction": {{"source": "model1m"}} の形 (feature の場合は {{"source": "feature", "feature": "taker_z300", "invert": false}}),
+   "conditions": [{{"feature": "w1", "op": ">=", "value": 57.5}}] (op は >=, <=, >, <, == のみ、条件は最大4つまで),
+-  "why": "なぜ効くはずかの仮説を40字以内で"}}
++  "why": "[頻度] または [超厳選] で始まる仮説を40字以内で"}}
+ 親なしの新案は最大 {state.get('parentless_cap', 3)} 件まで。残りは上位ルールの改良にすること。
+ 注意: 最終評価は性質の異なる2つの期間で行われる。レジーム専用ルール (regime_id 条件つき) は、そのレジーム内での合算で発火数30件以上・勝率65%以上が必要で、片方の期間だけに発火が集中するルールは失格になる。全天候ルールは両期間とも各30件以上・勝率65%以上が必要。月別内訳を見て、複数の月にわたって発火するルールを優先すること。
+ 各ルールには必ず why (仮説) を書くこと。{f"今回は特に「{angle}」の角度で設計すること。" if angle else ""}"""
