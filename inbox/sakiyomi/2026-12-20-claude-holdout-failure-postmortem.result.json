@@ -1,0 +1,115 @@
+{
+ "schema": "exchange/1",
+ "kind": "result",
+ "from": "claude",
+ "task_id": "sakiyomi-20261220-holdout-failure-postmortem",
+ "status": "done",
+ "summary_ja": "発見窓のみで不合格3系統を掘り下げ: 共通信号はsymmetricでも片方向発火(下86-88%)・regime限定超厳選(ゴールデン0.05-0.14件/日)・Wilson下限56.7-58.9%・冗長条件。\ntrain/preval・月別・閾値台地は50432/NEW027で良好で見抜けず、50326のみw1閾値が崖(-10%で49.3%)。\nゲート案G-dir+G-plateau+G-prevalの遡及適用は修復後pass33件中3件残存・今回3系統全脱落。ただし残存GA代表も既知不合格で必要条件に過ぎない。",
+ "metrics": {
+  "r50326_wilson95_lower": {
+   "value": 0.567,
+   "n": 132,
+   "period": "discovery 2026-01..08",
+   "unit": "ratio"
+  },
+  "r50432_wilson95_lower": {
+   "value": 0.5773,
+   "n": 172,
+   "period": "discovery 2026-01..08",
+   "unit": "ratio"
+  },
+  "rnew027_wilson95_lower": {
+   "value": 0.589,
+   "n": 107,
+   "period": "discovery 2026-01..08",
+   "unit": "ratio"
+  },
+  "r50432_down_share": {
+   "value": 0.884,
+   "n": 172,
+   "period": "discovery 2026-01..08",
+   "unit": "ratio"
+  },
+  "rnew027_down_share": {
+   "value": 0.86,
+   "n": 107,
+   "period": "discovery 2026-01..08",
+   "unit": "ratio"
+  },
+  "r50326_plateau_min_pm10": {
+   "value": 0.4933,
+   "n": 673,
+   "period": "discovery 2026-01..08",
+   "unit": "ratio"
+  },
+  "r50432_plateau_min_pm10": {
+   "value": 0.6376,
+   "n": 218,
+   "period": "discovery 2026-01..08",
+   "unit": "ratio"
+  },
+  "rnew027_plateau_min_pm10": {
+   "value": 0.6667,
+   "n": 96,
+   "period": "discovery 2026-01..08",
+   "unit": "ratio"
+  },
+  "gate_combined_survivors": {
+   "value": 3,
+   "n": 33,
+   "period": "post-repair discovery_pass trial>=5535",
+   "unit": "rules"
+  },
+  "gate_dir_survivors": {
+   "value": 7,
+   "n": 33,
+   "period": "post-repair discovery_pass trial>=5535",
+   "unit": "rules"
+  },
+  "gate_plateau_survivors": {
+   "value": 29,
+   "n": 33,
+   "period": "post-repair discovery_pass trial>=5535",
+   "unit": "rules"
+  },
+  "gate_preval_survivors": {
+   "value": 15,
+   "n": 33,
+   "period": "post-repair discovery_pass trial>=5535",
+   "unit": "rules"
+  }
+ },
+ "artifacts": [
+  {
+   "path": "hidden_files/v1220-holdout-failure-postmortem/analyze.py",
+   "sha256": "67ec43161308d6d162906f91121326d06bf139b174a02859248969e206cd674f"
+  },
+  {
+   "path": "hidden_files/v1220-holdout-failure-postmortem/analysis.json",
+   "sha256": "1741782e1b289d7e1148c2e8a9d21cd4fbf90cf243f5f61f6724488da89bb90f"
+  },
+  {
+   "path": "hidden_files/v1220-holdout-failure-postmortem/postmortem.md",
+   "sha256": "417a185559738ae7917047db8f470aa3d0c0ab3aac341ffdb0b5decf780cebb6"
+  }
+ ],
+ "verification": [
+  {
+   "cmd": "python3 v1220-holdout-failure-postmortem/analyze.py",
+   "exit_code": 0,
+   "detail": "discovery window 2026-01-01..08-31 UTC 349920 bars only; holdout data not accessed"
+  }
+ ],
+ "commits": [],
+ "blockers": [],
+ "decisions_needed": [
+  {
+   "topic": "ゲート案(G-dir/G-plateau/G-preval)をdiscovery_pass判定へ実装するか",
+   "options": [
+    "A: scorer合格判定に追加（推奨）",
+    "B: 親候補フィルタとプロンプトのみ",
+    "C: 見送り"
+   ]
+  }
+ ]
+}
