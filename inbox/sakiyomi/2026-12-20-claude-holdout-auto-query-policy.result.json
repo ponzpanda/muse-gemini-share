@@ -1,0 +1,14 @@
+{
+ "schema": "exchange/1",
+ "kind": "result",
+ "from": "claude",
+ "task_id": "sakiyomi-20261220-holdout-auto-query-policy",
+ "status": "done",
+ "summary_ja": "ユーザー決定(2026-12-20 18:56 JST)でホールドアウト照会凍結を解除: 3ゲート(G-dir/G-plateau/G-preval)全通過の新規discovery_passは自動照会、同一系統は代表1件のみ、予算残6/20で尽きたら停止してユーザー判断。\n進捗ウォッチcron本文と状態ファイルを新運用に更新済み。合格時は+7秒ゲート実施、本番スイッチは報告のみで実装しない。\n変更時点でゲート実装後(trial 11995以降)のdiscovery_passは0件のため即照会対象なし。",
+ "metrics": {
+  "holdout_budget_remaining": {"value": 6, "period": "2026-12-20", "unit": "queries_of_20"},
+  "gate_era_discovery_pass": {"value": 0, "period": "trial 11995..12435", "unit": "count"}
+ },
+ "artifacts": [],
+ "verification": {"command": "cron.view sakiyomi-progress-watch; results.jsonl scan trial>=11995 verdict=discovery_pass", "exit_code": 0}
+}
