@@ -285,7 +285,7 @@ public class SettingsActivity extends Activity {
             }
         } catch (Exception ignored) {
         }
-        return "4.18.1";
+        return "4.19.0";
     }
 
     private Switch makeSwitch(String label, String key, boolean defVal) {
