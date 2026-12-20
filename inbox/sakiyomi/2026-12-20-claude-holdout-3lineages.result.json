@@ -1,0 +1,112 @@
+{
+  "schema": "exchange/1",
+  "kind": "result",
+  "from": "claude",
+  "task_id": "sakiyomi-20261220-holdout-3lineages",
+  "status": "done",
+  "summary_ja": "凍結一部解除で3系統代表を照会し全て不合格: R-50326 58.06%(n=62)、R-50432 44.78%(n=67)、R-NEW-027 43.90%(n=41)。\nR-50405派生はR-50432の同一ポケット（R-50405が親）で独立系統ではないため未照会。\n予算残6/20、他系統・派生は凍結継続、本番無変更。",
+  "metrics": {
+    "r50326_discovery_winrate": {
+      "value": 0.6515,
+      "n": 132,
+      "period": "discovery 2026-01..08",
+      "unit": "ratio"
+    },
+    "r50326_holdout_winrate": {
+      "value": 0.5806,
+      "n": 62,
+      "period": "holdout regime_id=1, 2026-09..12",
+      "unit": "ratio"
+    },
+    "r50326_holdout_range_winrate": {
+      "value": 0.4857,
+      "n": 35,
+      "period": "holdout range 2026-09..10, regime_id=1",
+      "unit": "ratio"
+    },
+    "r50326_holdout_highvol_winrate": {
+      "value": 0.7037,
+      "n": 27,
+      "period": "holdout highvol 2026-11..12, regime_id=1",
+      "unit": "ratio"
+    },
+    "r50432_discovery_winrate": {
+      "value": 0.6512,
+      "n": 172,
+      "period": "discovery 2026-01..08",
+      "unit": "ratio"
+    },
+    "r50432_holdout_winrate": {
+      "value": 0.4478,
+      "n": 67,
+      "period": "holdout regime_id=1, 2026-09..12",
+      "unit": "ratio"
+    },
+    "r50432_holdout_range_winrate": {
+      "value": 0.4667,
+      "n": 45,
+      "period": "holdout range 2026-09..10, regime_id=1",
+      "unit": "ratio"
+    },
+    "r50432_holdout_highvol_winrate": {
+      "value": 0.4091,
+      "n": 22,
+      "period": "holdout highvol 2026-11..12, regime_id=1",
+      "unit": "ratio"
+    },
+    "rnew027_discovery_winrate": {
+      "value": 0.6822,
+      "n": 107,
+      "period": "discovery 2026-01..08",
+      "unit": "ratio"
+    },
+    "rnew027_holdout_winrate": {
+      "value": 0.439,
+      "n": 41,
+      "period": "holdout regime_id=1, 2026-09..12",
+      "unit": "ratio"
+    },
+    "rnew027_holdout_range_winrate": {
+      "value": 0.4815,
+      "n": 27,
+      "period": "holdout range 2026-09..10, regime_id=1",
+      "unit": "ratio"
+    },
+    "rnew027_holdout_highvol_winrate": {
+      "value": 0.3571,
+      "n": 14,
+      "period": "holdout highvol 2026-11..12, regime_id=1",
+      "unit": "ratio"
+    },
+    "holdout_budget_remaining": {
+      "value": 6,
+      "n": 20,
+      "period": "2026-12-20 after 3 queries",
+      "unit": "queries"
+    }
+  },
+  "artifacts": [
+    {
+      "path": "hidden_files/rule-R-50326.json",
+      "sha256": "2f0c4105d5af8f2523822499f954d64bdb2adc52762405be85d794ddf958479c"
+    },
+    {
+      "path": "hidden_files/rule-R-50432.json",
+      "sha256": "cca3a193f1db3776bbab4f90b803c812e938c2e1d284ec22fbc6885624338cbf"
+    },
+    {
+      "path": "hidden_files/rule-R-NEW-027.json",
+      "sha256": "da964b40eea9d35d4bb9fd02ee57e6e90ded4a42aefde99635eb228adc060cb3"
+    }
+  ],
+  "verification": [
+    {
+      "cmd": "cd discovery-loop && python3 holdout.py rule-<id>.json (x3, after --check eligible total 11/20)",
+      "exit_code": 0,
+      "detail": "verdict holdout_fail x3; no +7s gate (gate only on pass); holdout_log.jsonl queries 11->14"
+    }
+  ],
+  "commits": [],
+  "blockers": [],
+  "decisions_needed": []
+}
