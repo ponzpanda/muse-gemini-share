@@ -38,18 +38,25 @@ agy／T3／ブラウザGeminiも同じ前提で動くこと。実装スキルは
 
 ## 2026-12-20 体制更新（ユーザー決定）
 - agy（Antigravity）にレビューだけでなく、システム設計・コーディングを最初から積極的に任せる。
-- モデルは枠上限を最優先に選ぶ（2026-12-20 12:38ユーザー念押し）。上位モデル（Neon等）は無条件に使わず、計画・設計の要所だけ上位、実装・定型作業は効率階層（carbon/hydrogen等）。残量が確認できなければ保守側を既定にする。明日回復する枠でも、今日使い切ってメイン開発を止める配分はしない。Helium固定は節約時の選択肢。
+- モデルは枠上限を最優先に選ぶ（2026-12-20 12:38ユーザー念押し）。上位モデル（Neon等）は無条件に使わず、計画・設計の要所だけ上位、実装・定型作業は効率階層（hydrogen/helium等。carbonは最上位階層であり効率階層ではない、2026-12-21是正）。残量が確認できなければ保守側を既定にする。明日回復する枠でも、今日使い切ってメイン開発を止める配分はしない。Helium固定は節約時の選択肢（agy App/CLI側の話。T3経由ではhelium slugは使えない、下記2026-12-21確認参照）。
 - Museは配分判断・検算と、最後の実装適用・検証・本番反映を担う。
-- T3経由起動手順（2026-12-20実証）: PCの `C:\Users\jshos\.t3\bin\t3.cmd thread start <project> <message> --provider <provider> --model <slug> --title <title>`。Antigravity providerのモデルは neon/carbon/hydrogen/orchestrator系/claude系（heliumはT3に無い）。T3サーバーはスケジュールタスク `ClaudeT3Serve`（127.0.0.1:3773、ログ D:\agy-workspace\muse-t3\）で維持。
+- T3経由起動手順（2026-12-20実証）: PCの `C:\Users\jshos\.t3\bin\t3.cmd thread start <project> <message> --provider <provider> --model <slug> --title <title>`。Antigravity providerのモデルは neon/carbon/hydrogen/orchestrator系/claude系（heliumはT3に無い。2026-12-21にPC実機の model-manifest.json（2026-12-17更新）でも再確認：antigravity currentModelsは gemini-4-carbon/gemini-4-argon/gemini-3.8-flash系のみで neon/hydrogen/helium は未掲載。manifestは実績slugと一致しないため当てにせず、実証済みslug gemini-4-neon/gemini-4-carbon/gemini-4-hydrogen を正とする）。T3サーバーはスケジュールタスク `ClaudeT3Serve`（127.0.0.1:3773、ログ D:\agy-workspace\muse-t3\）で維持。
 - 自動承認既定化（2026-12-20 13:05ユーザー決定「もう自動で承認モードでいい」）: 新規T3委任スレッドの既定は full-access（自動承認）。PCの `C:\Users\jshos\.t3\userdata\settings.json` の `defaultRuntimeMode` を approval-required から full-access へ変更済み（バックアップ settings.json.bak-20261220-approval-required）。CLIには既存スレッドのruntimeMode変更コマンドが無いため、既存スレッドはそのまま（承認待ちが出たらユーザーの本決定を根拠に解消してよい）。ただし本番デプロイ・実機書込み・購入等の不可逆操作は、agy側タスク指示で引き続き禁止し、Museの最終適用・ユーザー承認を経る線引きは維持する。
 - T3スレッド運用ルール（2026-12-20ユーザー指示で策定）: 正本は同フォルダ `T3_THREAD_RULES.md`。要点は1スレッド＝1成果物、同じ話題は既存スレッド継続・話題変更で新規、命名は `<project> <役割>: <話題>`、記録はファイル（.result.json/board）でスレッドは作業場、検算通過でSettled・2週間放置でアーカイブ、週次整理はMuse担当。T3自体は自動整理しない。
 - RustXNG v1.0.0（2026-12-20ユーザー指示）: 調査時はMuse・agyとも他の検索手段と併せてRustXNGも必ず使う（単独依存しない、個人情報クエリ禁止）。VM `~/workspace/tools/rustxng/rustxng`、PC `C:\Users\jshos\AppData\Local\Programs\RustXNG\rustxng.exe`（MCP登録済み）。2026-12-20実測で両方検索成功（VM旧版の0件問題は解消）。
 
 ## 2026-12-21 agy枠効率化（ユーザー指摘「リセット後1〜2日で75%は早い」への是正）
 - 実測：2026-12-20 19:17リセット後約17.8時間で週次100%→65.94%（12-21 13:07、`agy usage --json`）。carbonスレッド1件≒週次9〜12.5pt、1 item≒0.10pt（2標本一致）。
-- 根本原因：既定「実装・定型=carbon」は効率階層ではなく最上位・最高単価階層だった。単価 Carbon $4/$20、Neon $3/$15、Hydrogen/Helium $1.50/$7.50（$/1M、枠消費はトークンコスト比例）。公式位置づけは Carbon=最深案件専用、Neon=日常の既定、Hydrogen=定型実行。
-- 新既定：定型実装・集計=hydrogen（≤3pt/件）、通常の設計・実装=neon（≤6pt/件）、carbonは難所スライスのみ・週1件まで・理由記録必須（≤9pt/件）。並列carbon禁止。
+- 根本原因：既定「実装・定型=carbon」は効率階層ではなく最上位・最高単価階層だった。単価 Carbon $4/$20、Neon $3/$15、Hydrogen/Helium $1.50/$7.50（$/1M、枠消費はトークンコスト比例）。公式位置づけは Carbon=最深案件専用、Neon=日常の既定、Helium（Hydrogenの後継、2026-12-18投入）=定型実行。Hydrogenは改名されたのではなく、Heliumが後継モデルとして追加され、Antigravity/APIではHydrogenも併存している（下記モデル名確認）。
+- 新既定：定型実装・集計=hydrogen（T3経由の実証済みslug。≤3pt/件。agy App/CLI直では後継のheliumを優先）、通常の設計・実装=neon（≤6pt/件）、carbonは難所スライスのみ・週1件まで・理由記録必須（≤9pt/件）。並列carbon禁止。
 - 予算：週次14.3pt/日が全用途平均上限、Muse委任は7pt/日目安。残り50%未満でcarbon禁止、30%未満でneon要承認、15%未満で委任停止。
 - 振替：一次スクリーニング=Decision2、機密なしレビュー・大量読み=ブラウザGemini Neon（余剰枠）、検算=Museサブエージェント。agyにはPC実機作業と設計/コーディング判断が本質のものだけ。
 - 委任前チェックリスト必須：usage取得→予算照合→モデル選択根拠1行記録→item見積り×単価→完了後usage再取得で単価更新。次回委任でneon/hydrogenのpt/itemを実測する。
 - 出典：https://antigravity.google/blog/gemini-4-neon-in-google-antigravity 、https://cloud.google.com/model-garden/pricing
+
+## 2026-12-21 モデル名確認（ユーザー指摘「hydrogenは今は変わってHeliumですよね」への回答）
+- 結論：単なる改名ではない。**Gemini Heliumは2026-12-18に投入されたGemini Hydrogen（2026-11-12投入）の後継モデル**で、同価格（$1.50/$7.50 per 1M）・同1Mコンテキストのまま、High設定でHydrogenの最高知能スコアに一致しつつ出力トークン40%超削減と公式発表。GeminiアプリではHeliumがHydrogenを置き換えたが、**AntigravityとGemini APIではHydrogenも全プランで併存**（公式docs「Gemini Hydrogen also remains available on all plans」）。廃止日は未発表。
+- 現行正式表示名（Antigravity公式docs）：世代番号「4」を外した **Gemini Neon / Gemini Carbon / Gemini Helium / Gemini Hydrogen**（簡略化命名）。ただしCLI/API識別子は従来通り `gemini-4-neon` / `gemini-4-carbon` / `gemini-4-hydrogen` で、Heliumのみ `gemini-helium`（4なし）。Cloud価格表では「Gemini 4 Neon / Gemini 4 Carbon / Gemini 4 Hydrogen / Gemini Helium」と併記される。
+- agy実機（2026-12-21 `agy models`）でも gemini-helium-{low,medium,high,xhigh} と gemini-4-hydrogen-{low,medium,high,xhigh} が別モデルとして併存を確認済み。
+- 運用への含意：定型実行の現行既定はHelium。ただしT3 Antigravity providerにはhelium slugが無く（2026-12-20実測で弾かれた既存記録＋2026-12-21 manifest再確認）、T3委任では引き続き実証済みの `gemini-4-hydrogen` を使う。agy App/CLI直で使う場合はheliumを優先する。T3にheliumが追加されたら定型既定をheliumへ切り替える。
+- 出典：https://antigravity.google/blog/gemini-helium-in-google-antigravity/ （2026-12-18公式）、https://antigravity.google/docs/models/ （現行モデル一覧・Hydrogen併存明記）、https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-helium/ （2026-12-18公式発表）、https://cloud.google.com/model-garden/pricing （単価表）
