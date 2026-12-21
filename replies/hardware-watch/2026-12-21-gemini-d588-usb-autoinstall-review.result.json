@@ -33,7 +33,7 @@
       "file_and_location": "nocloud/user-data (L35) / scripts/first-boot.sh (L60)",
       "fix": "両ファイルとも <reserved-ip> へ置換する。",
       "id": "USB-01",
-      "issue": "タスク制約「秘密情報・LAN IP・鍵を共有物に入れない」に反し、README.md (L43) は <reserved-ip> にマスクしているのに、user-data L35 と first-boot.sh L60 に計画IP末尾（planned .161）が直書き残存している。",
+      "issue": "タスク制約「秘密情報・LAN IP・鍵を共有物に入れない」に反し、README.md (L43) は <reserved-ip> にマスクしているのに、user-data L35 と first-boot.sh L60 に計画IP末尾（planned <reserved-ip>）が直書き残存している。",
       "severity": "重大"
     },
     {
@@ -118,7 +118,7 @@
   "project": "hardware-watch",
   "schema": "exchange/1",
   "status": "done",
-  "summary_ja": "GitHub正本(afb117bf)のD588/V Ubuntu 26.04.1 autoinstall一式4ファイルを監査した（Drive inbox未同期のためGitHub正本で審査）。\n重大指摘5件（user-data/first-boot.shに計画IP末尾.161直書き残存、storage.layoutのmatch未指定＋autoinstall引数による確認スキップ消去リスク、late-commandsのsystemctl失敗による中断リスクとSSHロックアウト検証手順不足、first-boot.shのip route get 1.1.1.1がTailscale導入後/オフライン再実行で壊れる冪等性バグ）と改善4件を特定した。\nツール選定は概ね堅実。最優先はrestic(rclone:gdrive直結)＋外部ホストHealthchecks.io(単一障害点回避)、次点Beszel＋Podman Quadlet、追加提案としてzram＋OOMScoreAdjust保護とuvによるPython環境固定を推奨する。",
+  "summary_ja": "GitHub正本(afb117bf)のD588/V Ubuntu 26.04.1 autoinstall一式4ファイルを監査した（Drive inbox未同期のためGitHub正本で審査）。\n重大指摘5件（user-data/first-boot.shに計画IP末尾オクテット直書き残存、storage.layoutのmatch未指定＋autoinstall引数による確認スキップ消去リスク、late-commandsのsystemctl失敗による中断リスクとSSHロックアウト検証手順不足、first-boot.shのip route get 1.1.1.1がTailscale導入後/オフライン再実行で壊れる冪等性バグ）と改善4件を特定した。\nツール選定は概ね堅実。最優先はrestic(rclone:gdrive直結)＋外部ホストHealthchecks.io(単一障害点回避)、次点Beszel＋Podman Quadlet、追加提案としてzram＋OOMScoreAdjust保護とuvによるPython環境固定を推奨する。",
   "sync_discrepancy": {
     "github_commit": "afb117bf",
     "note": "Drive側 inbox/hardware-watch/ には2026-12-21のファイルが未同期だったため、正本GitHub (afb117bf) の4ファイルを審査対象とした。"

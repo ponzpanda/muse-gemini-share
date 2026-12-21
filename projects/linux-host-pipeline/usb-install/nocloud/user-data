@@ -29,6 +29,7 @@ autoinstall:
         match:
           name: "e*"  # en* and eth* both (USB-06)
         dhcp4: true
+        wakeonlan: true  # D2-05: netplan-level WoL pin (plus unit+udev in first-boot.sh)
         dhcp6: false
         optional: true
         # Static address is assigned by router DHCP reservation after the MAC
@@ -37,7 +38,10 @@ autoinstall:
     layout:
       name: direct
       match:
-        ssd: true  # never wipe a non-SSD / stray disk (USB-02); if install finds no disk, check lsblk before removing
+        ssd: true  # USB-02/D2-01: SSD only, but USB sticks may report non-rotational;
+        size: largest  # D2-01 provisional narrowing. On arrival day, FIRST boot installer shell
+        # (no autoinstall) and run: lsblk -o NAME,SIZE,MODEL,SERIAL,TRAN,RM,ROTA
+        # then pin match to the target SSD model/serial/path here before finalizing seed.
     # No LUKS: unattended AC-recovery / WoL boot is a hard requirement.
   packages:
     - chrony

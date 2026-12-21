@@ -10,7 +10,13 @@ ip -brief address
 ip route
 
 echo "== verify SSH effective config (must be key-only) =="
-sudo sshd -T | grep -Ei '^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin|pubkeyauthentication) '
+SSHD_T="$(sudo sshd -T)"
+echo "$SSHD_T" | grep -Ei '^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin|pubkeyauthentication) '
+# D2-08: assert key-only before proceeding (esp. before ufw enable)
+for kv in 'passwordauthentication no' 'kbdinteractiveauthentication no' 'pubkeyauthentication yes'; do
+  echo "$SSHD_T" | grep -qi "^${kv}$" || { echo "NG: sshd effective config missing '${kv}' - aborting"; exit 1; }
+done
+echo "OK: sshd key-only asserted"
 
 echo "== time sync (collector timestamps depend on this) =="
 sudo systemctl enable --now chrony
@@ -52,8 +58,13 @@ EOF
   sudo udevadm control --reload-rules || true
   sudo systemctl daemon-reload
   sudo systemctl enable --now nic-wol-pin.service
-  sudo ethtool "$IFACE" | grep -i 'wake-on' || true
-  echo "NOTE: also set wakeonlan: true in netplan for ${IFACE} if netplan manages it (verify on device)."
+  # D2-05: assert Wake-on: g (not just display)
+  if sudo ethtool "$IFACE" | grep -q 'Wake-on: g'; then
+    echo "OK: Wake-on: g asserted on ${IFACE}"
+  else
+    echo "NG: Wake-on is not g on ${IFACE}"; sudo ethtool "$IFACE" | grep -i 'wake-on' || true; exit 1
+  fi
+  echo "NOTE: netplan wakeonlan: true is set in autoinstall user-data (D2-05); verify /etc/netplan/*.yaml on device."
 else
   echo "WARN: no physical wired NIC with power/control found; WoL pinning skipped (check ls /sys/class/net)"
 fi
@@ -73,7 +84,14 @@ loginctl show-user ops -p Linger 2>/dev/null || true
 # Reboot policy: planned weekly maintenance window (not deep-night auto-reboot,
 # which would collide with US market hours / shadow evaluation).
 
+echo "== powertop must NOT be auto-enabled (D2-09) =="
+systemctl is-enabled powertop 2>/dev/null || echo "powertop not enabled (expected)"
 echo "== ufw minimal firewall (SSH key-only already; tighten LAN subnet after reservation) =="
+# D2-08: confirm key login works from a second terminal before enabling firewall
+if [ -t 0 ]; then
+  read -r -p "別ターミナルで鍵ログイン確認済みですか? [yes/no] " ans
+  [ "$ans" = "yes" ] || { echo "NG: confirm key login first, then re-run"; exit 1; }
+fi
 sudo ufw default deny incoming
 sudo ufw default allow outgoing
 sudo ufw allow OpenSSH
