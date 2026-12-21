@@ -1,0 +1,195 @@
+{
+  "schema": "exchange/1",
+  "task_id": "2026-12-21-agy-claude-d588-usb-double-review",
+  "from": "agy",
+  "to": "claude",
+  "project": "hardware-watch",
+  "kind": "result",
+  "status": "done",
+  "created_at": "2026-12-21T23:50:00+09:00",
+  "reviewed_commit": "8a00efc",
+  "summary_ja": "Gemini指摘USB-01〜09のうち7件は反映済、USB-01/02/05は一部不十分（共有物にIP末尾が残存、match: ssd:trueだけではseed USB誤選択を排除できずプロンプトも対象ディスクを表示しない可能性、WoLのnetplan固定が注記止まり）。\n新規の重大級: 作業ツリーがCRLF（autocrlf=true）でfirst-boot.shをそのまま転送するとLinuxで失敗する恐れ、GRUBの引数位置（---の前）、導入後のUSB抜去/ブート順の記述不足。LUKSなし/SSH鍵のみ/powertop無条件適用なし/探索ループ移行なしの制約は遵守。\n到着日手順はWindows PC前提の事前チェック（python3/grep/PyYAML）と拡張子.txt混入が落とし穴。実機・USBでの動作は未検証。",
+  "gemini_findings_check": [
+    {
+      "id": "USB-01",
+      "verdict": "不十分",
+      "evidence": "user-data / first-boot.sh / README.md には計画IPの直書きなし（git grepで確認、<reserved-ip>表記）。ただしGeminiの結果ファイル自体（replies/hardware-watch/2026-12-21-gemini-d588-usb-autoinstall-review.result.json の USB-01.issue と summary_ja）に計画IP末尾が文字で残っており、共有物に入っている。コミットafb117bf以降の履歴にも元ファイルの値が残る。",
+      "remaining": "結果ファイルの該当2箇所を伏字化（別コミット、pushはユーザー判断）。履歴書換えの要否はユーザー判断。"
+    },
+    {
+      "id": "USB-02",
+      "verdict": "不十分",
+      "evidence": "match: {ssd: true} 追加済、autoinstall引数なし（ds=nocloudのみ）運用に変更済。ただし(a) size: largest/path/model等の追加絞り込みがなく、USBメモリは非回転(rotational=0)として報告されることが多くseed USBもssd:trueに該当しうる（実機未検証）、(b) README手順3の「対象ディスク表示を見てからyes」は、確認プロンプトが対象ディスクを表示する前提だが根拠未確認（プロンプトは yes/no のみと認識、未検証）。",
+      "remaining": "findings D2-01 参照"
+    },
+    {
+      "id": "USB-03",
+      "verdict": "反映済（軽微な不足あり）",
+      "evidence": "late-commandsにmkdir -p追加済、README手順2-4にgrep+yaml.safe_load機械チェック追加済。YAMLはPyYAML 6.0.3でsafe_load成功、heredocのEOFはcol0で正しく展開（実測）。不足: チェックがLinux/WSL前提でWindows PowerShellでは動かない・PyYAMLは標準外（D2-06）。コンソールではidentity.passwordでログイン可能なためSSH不通でも完全ロックアウトにはならない。",
+      "remaining": "D2-06"
+    },
+    {
+      "id": "USB-04",
+      "verdict": "反映済",
+      "evidence": "late-commandsのsystemctl enable 4件すべてに '|| true'、runcmdのchrony重複は削除済（runcmdはtimedatectlのみ）。実効確認はfirst-boot.shに集約。",
+      "remaining": "なし（D2-08でfirst-boot側のassert追加を推奨）"
+    },
+    {
+      "id": "USB-05",
+      "verdict": "一部不十分",
+      "evidence": "IFACEは物理有線NIC(/sys/class/net/en*|eth* かつ device有)＋IFACE上書き、power/controlガード、After=network-online.target、udev add時ルールは反映済。bash -n OK。未反映: Gemini推奨のnetplan wakeonlan: true がuser-dataに無く、first-boot.shにNOTE文のみ。実効確認も 'grep -i wake-on || true' の目視のみ。",
+      "remaining": "D2-05"
+    },
+    {
+      "id": "USB-06",
+      "verdict": "反映済",
+      "evidence": "locale: en_US.UTF-8（keyboard jp, timezone Asia/Tokyo維持）、network match name: \"e*\" を確認。",
+      "remaining": "なし"
+    },
+    {
+      "id": "USB-07",
+      "verdict": "反映済",
+      "evidence": "first-boot.shに apt-config dump | grep -i Automatic-Reboot と loginctl show-user ops -p Linger（確認のみ）を確認。",
+      "remaining": "なし"
+    },
+    {
+      "id": "USB-08",
+      "verdict": "反映済",
+      "evidence": "TOOLS.mdでHealthchecks.ioを外部ホステッドに変更、Scrutiny/Gatusを保留、restic+rclone直結、Beszel/Podmanは後段。ping URL/ntfyトピックを共有物に入れない旨も記載。",
+      "remaining": "なし"
+    },
+    {
+      "id": "USB-09",
+      "verdict": "反映済",
+      "evidence": "nocloud/meta-data は instance-id と local-hostname の2行のみ（実測）。",
+      "remaining": "なし"
+    }
+  ],
+  "findings": [
+    {
+      "id": "D2-01",
+      "severity": "高",
+      "file_and_location": "nocloud/user-data storage.layout.match (L36-40) / README.md 手順3-3〜3-4",
+      "issue": "match: {ssd: true} のみだと、非回転と報告されるUSBメモリ（seed USB。FAT32/CIDATAでインストーラ媒体として使用中扱いにならない可能性）が対象候補に残りうる（unverified: 実機・Subiquity実装での挙動未確認）。複数SSDがある場合は選択が不定（検索結果は size/path/serial での追加絞り込みを推奨）。さらにREADMEは確認プロンプトで「対象ディスク表示を見て」判断するとしているが、プロンプトは yes/no のみで対象ディスクを示さない可能性が高く（unverified）、手順の安全担保として成立しない。",
+      "fix": "到着日にまず autoinstallなしでインストーラのシェルから lsblk -o NAME,SIZE,MODEL,SERIAL,TRAN,RM,ROTA を実測し、対象SSDの model または serial（または path）を match に固定してからseedを確定する。暫定でも match に size: largest を併記。READMEの「対象ディスク表示を見て」を「事前にlsblkで確認済みのmatch条件で、yes前にseed USB以外のディスクが1台であることを確認」に修正。"
+    },
+    {
+      "id": "D2-02",
+      "severity": "中",
+      "file_and_location": "README.md 手順3-3（GRUB e 編集）",
+      "issue": "「linux行末にds=nocloudを追加」は、Ubuntu ISOのlinux行が末尾 '---' を持つため '---' の後ろに付く。公式系ガイドは autoinstall/ds= を '---' の前に置く（検索結果で確認）。'---' 後の引数はインストール先システム向け扱いで、環境次第で意図通りに効かない恐れ。CIDATAラベルのseedであれば ds= 自体が不要な可能性もある（unverified）。",
+      "fix": "READMEを「linux行の '---' の直前に ds=nocloud を挿入」に修正。到着日は まず ds=nocloud なし（CIDATA自動検出）で試し、プロンプトが出なければ追加、の二段手順にする。編集後は Ctrl-X/F10 で起動。"
+    },
+    {
+      "id": "D2-03",
+      "severity": "中",
+      "file_and_location": "リポジトリ作業ツリー（core.autocrlf=true）: usb-install配下5ファイル / scripts/first-boot.sh",
+      "issue": "gitのindexはLFだが作業ツリーは全ファイルCRLF（git ls-files --eol: i/lf w/crlf、first-boot.shのCR=109）。この作業ツリーからscp/USBコピーするとfirst-boot.shは Linux で 'set -euo pipefail\\r' や heredoc終端 'EOF\\r' で破綻する恐れ。user-dataはYAMLが改行正規化するため実害は小さいがmeta-data/シェル用途は避けたい。.gitattributesなし。",
+      "fix": "usb-install配下に .gitattributes（*.sh, nocloud/* は text eol=lf）を追加するか、転送前に tr -d '\\r' で変換。READMEに『first-boot.shはLFで転送、転送後 file first-boot.sh と bash -n で確認』を追記。"
+    },
+    {
+      "id": "D2-04",
+      "severity": "中",
+      "file_and_location": "README.md 手順3-5, 3-2 / user-data shutdown: reboot",
+      "issue": "「再起動後、seed USBを抜く」は順序が不適切。shutdown: reboot で自動再起動するため、USBを抜くのは再起動の直前（または再起動直後の電源断前）で、インストーラUSBも抜く必要がある。USB優先のブート順のままだとインストーラへ戻る（autoinstall引数なしなので消去はプロンプトで止まる点は安全側）。インストール後にSSDをブート順先頭へ戻す手順、UEFI設定（Secure Boot/CSMオフ確認）の記載が本資料に無い。",
+      "fix": "手順を『インストール完了表示→再起動前に両USBを抜く→ブート順がSSD(UEFI)先頭であることを確認』に修正。BIOSのブートモード(UEFI)・Secure Boot状態の確認を到着日チェックに追加（正本チェックリストは環境外のため未確認）。"
+    },
+    {
+      "id": "D2-05",
+      "severity": "中",
+      "file_and_location": "nocloud/user-data network (L25-35) / scripts/first-boot.sh L32-59",
+      "issue": "WoL固定が unit＋udevのみ。Gemini推奨のnetplan wakeonlan: true が未反映（NOTE止まり）。実効確認は 'ethtool | grep -i wake-on || true' で、g でなくても成功扱い。udev add 時の RUN は、ドライバ初期化直後にWoL設定が上書きされる/シャットダウン時に無効化されるNICでは不十分な場合がある（unverified: D588/VのNIC・ドライバ実機未確認）。WoL実機テストの具体手順（poweroff後に同一LANから magic packet 送信、Tailscale経由不可）がREADMEに無い。",
+      "fix": "autoinstall network のethernets.wired に wakeonlan: true を追加（match name e* 前提）。first-boot.shに 'ethtool \"$IFACE\" | grep -q \"Wake-on: g\" || { echo NG; exit 1; }' を追加。READMEの手順4-5に『poweroff→同一LANの別機から magic packet→起動確認→再起動後もWake-on: g』を明記。BIOS側のWoL/ErP(省電力で待機給電遮断)設定は正本チェックリスト参照（未確認）。"
+    },
+    {
+      "id": "D2-06",
+      "severity": "中",
+      "file_and_location": "README.md 手順2-1〜2-4（seed USB作成）",
+      "issue": "到着日の作業PCはWindows（Rufus前提）だが、機械チェックの grep -q と python3 -c 'import yaml' はPowerShell既定では動かず、PyYAMLは標準外で未導入だと失敗する。'openssl passwd -6' もWindows標準にない（Git Bash/WSL要）。Explorerで拡張子非表示のまま保存すると user-data.txt / meta-data.txt になり、cloud-initがseedを読めない（autoinstallが始まらず通常インストールに進む＝ロックアウトでなく不発）。チェックは '$6$' 始まり、'ssh-' 始まり、先頭行 '#cloud-config' を見ていない。identity.passwordの平文はsudo（first-boot.shで必須）に使うため、記録しておかないと運用不能になる。",
+      "fix": "READMEにWSL/Git Bash前提を明記し、代替として PowerShellの Select-String と python -c（PyYAMLなし検証は 'pip install pyyaml' 併記）を記載。拡張子表示ON/ USB上で dir により user-data と meta-data が拡張子なしであることの確認、ハッシュが $6$ 始まり・公開鍵が ssh-ed25519 始まり・秘密鍵でないことの確認項目を追加。sudoパスワードを秘密管理に控える旨を追記。"
+    },
+    {
+      "id": "D2-07",
+      "severity": "中",
+      "file_and_location": "replies/hardware-watch/2026-12-21-gemini-d588-usb-autoinstall-review.result.json（findings[USB-01].issue, summary_ja）／ git履歴 afb117bf",
+      "issue": "制約『LAN IPを共有物に入れない』に対し、Gemini結果ファイル（共有リポジトリ内、コミット済）に計画IPの末尾オクテットが文字として2箇所残存している。対象4ファイル自体はクリーン（git grepで確認）だが、afb117bf以前の元ファイルの値は履歴に残る。完全なIPではなく末尾のみで、機密度は低〜中。",
+      "fix": "結果ファイルの該当記述を『末尾オクテット』等の伏字に置換して新規コミット（本レビューでは修正しない）。履歴の書換えは破壊的なためユーザー判断、pushもユーザー承認後。"
+    },
+    {
+      "id": "D2-08",
+      "severity": "低",
+      "file_and_location": "scripts/first-boot.sh L12-14, L76-82",
+      "issue": "sshd -T の結果は grep表示のみで、passwordauthentication yes でも処理が続き ufw enable まで進む。鍵ログイン確認前でも実行できてしまう。ufw 'allow in on tailscale0' はTailscale未導入でも成功扱い（想定通り）。LAN全体にSSH許可が残る点はTODOで把握済み。",
+      "fix": "sshd -T の passwordauthentication/kbdinteractiveauthentication が no であることを assert し、NGなら exit 1。ufw enable 直前に『別ターミナルで鍵ログイン確認済みか』の read -p 確認を追加。"
+    },
+    {
+      "id": "D2-09",
+      "severity": "低",
+      "file_and_location": "README.md 手順4-1〜4-2 / user-data network optional: true / packages",
+      "issue": "(a) DHCP予約後にIPが変わる場合があり、予約→リース更新/再起動→再SSHの順序・known_hostsの注意が無い。(b) packages と updates: security はインストール中にミラー接続が必要で、LANケーブル未接続やDHCP失敗だと失敗しうる（optional: true は起動時のwait-online除外であり、インストール時の通信可否とは別）。(c) powertopはpackagesに含まれるが自動適用はされない（制約遵守）。パッケージがサービスを自動有効化しないことは未確認。",
+      "fix": "READMEに『インストール中は有線LAN接続必須』『予約後は再起動して新IPで再SSH』を追記。first-boot.shに systemctl is-enabled powertop 2>/dev/null の表示を追加し、無効であることを確認（または packages から powertop を外す）。"
+    }
+  ],
+  "constraint_check": {
+    "no_luks": "遵守（storage.layout directのみ、cryptなし）",
+    "ssh_key_only": "遵守（allow-pw false＋10-hardening.conf。first-matchでcloud-initの50-cloud-initより優先。実効確認はsshd -T、assertなし→D2-08）。コンソールはパスワードログイン可で回復可能",
+    "no_unconditional_powertop": "遵守（auto-tune呼出しなし。TOOLS.md/first-boot.shに明記）",
+    "no_exploration_loop_migration": "遵守（READMEに明記、収集機/shadow以外の移行記述なし）",
+    "no_secrets_or_lan_ip_in_shared": "対象4ファイルは遵守（プレースホルダのみ、<reserved-ip>）。Gemini結果ファイルに計画IP末尾が残存→D2-07"
+  },
+  "unverified": [
+    "Ubuntu Server 26.04.1 LTS ISOの存在・リリース日・SHA256（26.04のautoinstallガイドの存在は検索で確認、.1の点は独自未確認）",
+    "match: {ssd: true} とUSBメモリ（seed/インストーラ）の扱い、確認プロンプトの表示内容（実機・Subiquity実装未確認）",
+    "D588/VのNIC種別・ドライバ、WoLのシャットダウン後保持、BIOSのAC復帰/WoL/ErP設定項目名（到着チェックリストはワークスペース外で未確認）",
+    "実機/USBでのautoinstall完走、shellcheck（未導入のため未実施）"
+  ],
+  "metrics": {
+    "gemini_findings_checked_count": { "value": 9, "n": 9, "unit": "count", "period": "2026-12-21" },
+    "gemini_findings_reflected_count": { "value": 6, "n": 9, "unit": "count", "period": "2026-12-21" },
+    "gemini_findings_insufficient_count": { "value": 3, "n": 9, "unit": "count", "period": "2026-12-21" },
+    "new_findings_high_count": { "value": 1, "n": 9, "unit": "count", "period": "2026-12-21" },
+    "new_findings_medium_count": { "value": 6, "n": 9, "unit": "count", "period": "2026-12-21" },
+    "new_findings_low_count": { "value": 2, "n": 9, "unit": "count", "period": "2026-12-21" }
+  },
+  "verification": [
+    {
+      "cmd": "git log --oneline -3（HEAD=8a00efc を確認）",
+      "detail": "対象コミット一致",
+      "exit": 0
+    },
+    {
+      "cmd": "python -c \"yaml.safe_load(user-data)\"（PyYAML 6.0.3）",
+      "detail": "YAML OK。late-commands[0]のheredocに\\rなし、storage={layout:{name:direct,match:{ssd:true}}}、runcmdはtimedatectlのみ",
+      "exit": 0
+    },
+    {
+      "cmd": "\"C:\\Program Files\\Git\\bin\\bash.exe\" -n scripts/first-boot.sh（原ファイルとCR除去版の両方）",
+      "detail": "構文エラーなし。ただしCRLFでもbash -nは検出しないため D2-03 は git ls-files --eol とCR数(109)で確認。shellcheckは未導入で未実施",
+      "exit": 0
+    },
+    {
+      "cmd": "git ls-files --eol projects/linux-host-pipeline/usb-install; git config core.autocrlf",
+      "detail": "全5ファイル i/lf w/crlf、autocrlf=true、.gitattributesなし",
+      "exit": 0
+    },
+    {
+      "cmd": "git grep -nE 'IPv4様パターン|ssh鍵様|\\$6\\$' / 計画IP末尾 -- usb-install replies/hardware-watch",
+      "detail": "usb-install配下はヒットなし。Gemini結果ファイル2箇所に計画IP末尾の文字列が存在（値は本ファイルに記載せず）。1.1.1.1は公開DNSで秘密情報ではない",
+      "exit": 0
+    },
+    {
+      "cmd": "python -c json.load（Gemini結果JSON）",
+      "detail": "JSON valid",
+      "exit": 0
+    },
+    {
+      "cmd": "search_web（autoinstall確認プロンプト/ssd match/GRUB '---' 前配置）＋ RustXNG search",
+      "detail": "Web検索で autoinstall引数は'---'の前、ssd:trueが複数SSDで不定になりsize/path/serial併用推奨、との記述を確認。RustXNGは関連の低い結果が大半で26.04のautoinstall記事1件のみ参考（根拠には使用せず）。確認プロンプトが対象ディスクを表示するかは裏取りできず未検証",
+      "exit": 0
+    },
+    {
+      "cmd": null,
+      "detail": "未検証: 実機/USB書込み、BIOS操作、autoinstall完走（禁止事項のため未実施）。対象ファイルは変更していない"
+    }
+  ]
+}
