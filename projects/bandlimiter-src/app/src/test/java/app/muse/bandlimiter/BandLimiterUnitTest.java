@@ -165,6 +165,14 @@ public final class BandLimiterUnitTest {
         check(b1 > 5000L && b1 <= 30000L, "backoff fail=1 increases: " + b1);
         check(b2 >= b1 && b2 <= 30000L, "backoff fail=2 non-decreasing: " + b2);
         checkEq(b10, 30000L, "backoff caps at 30000ms");
+        // underlyingScore: validated Wi-Fi > validated mobile > unvalidated Wi-Fi > unvalidated mobile
+        check(RatePolicy.underlyingScore(true, true) > RatePolicy.underlyingScore(true, false),
+                "underlyingScore validated wifi > validated mobile");
+        check(RatePolicy.underlyingScore(true, false) > RatePolicy.underlyingScore(false, true),
+                "underlyingScore validated mobile > unvalidated wifi");
+        check(RatePolicy.underlyingScore(false, true) > RatePolicy.underlyingScore(false, false),
+                "underlyingScore unvalidated wifi > unvalidated mobile");
+
         long ub1 = RatePolicy.nextPollDelayMs(true, true, 1);
         long ub10 = RatePolicy.nextPollDelayMs(true, true, 10);
         check(ub1 > 3000L && ub1 <= 30000L, "usage backoff fail=1 increases: " + ub1);

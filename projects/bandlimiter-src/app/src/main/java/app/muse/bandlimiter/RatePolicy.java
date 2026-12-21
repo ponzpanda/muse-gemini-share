@@ -107,6 +107,16 @@ public final class RatePolicy {
     /**
      * Selects the first non-loopback, non-unspecified IPv4 DNS address string, or null if none.
      */
+    /**
+     * Priority of a non-VPN underlying network when several are up at once
+     * (e.g. Wi-Fi + mobile). Validated beats unvalidated; among equally
+     * validated networks the unmetered one (Wi-Fi) wins, matching the
+     * system default-route choice in auto mode.
+     */
+    public static int underlyingScore(boolean validated, boolean notMetered) {
+        return (validated ? 2 : 0) + (notMetered ? 1 : 0);
+    }
+
     public static String selectIpv4Dns(List<? extends InetAddress> dnsServers) {
         if (dnsServers == null || dnsServers.isEmpty()) {
             return null;

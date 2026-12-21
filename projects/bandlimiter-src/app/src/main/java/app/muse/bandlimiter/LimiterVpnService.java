@@ -18,6 +18,7 @@ import android.net.ConnectivityManager;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.Handler;
@@ -32,7 +33,9 @@ import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -79,7 +82,13 @@ public final class LimiterVpnService extends VpnService {
     private volatile boolean serviceDestroyed = false;
     private volatile boolean inForeground = false;
     private volatile boolean screenInteractive = true;
-    private volatile Boolean lastMetered = null;
+    // Non-VPN underlying networks currently up (Wi-Fi / mobile), tracked via
+    // a NOT_VPN NetworkCallback. The default network becomes our own VPN
+    // while limiting, so it must never be used to judge metered state:
+    // doing so hid Wi-Fi return events and kept limiting on Wi-Fi (v0.7 bug,
+    // found 2026-12-21).
+    private final ConcurrentHashMap<Network, NetworkCapabilities> underlyingNetworks =
+            new ConcurrentHashMap<>();
     private volatile String currentDns = null;
 
     // Guarded by rateLock (read snapshot safe)
@@ -385,16 +394,23 @@ public final class LimiterVpnService extends VpnService {
         netCallback = new ConnectivityManager.NetworkCallback() {
             @Override
             public void onAvailable(Network network) {
-                if (isVpnTransport(cm, network)) return;
+                NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+                if (caps == null || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return;
+                underlyingNetworks.put(network, caps);
                 scheduleDebouncedEvaluate();
             }
 
             @Override
             public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
                 if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return;
-                boolean metered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
-                if (lastMetered == null || lastMetered != metered) {
-                    lastMetered = metered;
+                NetworkCapabilities prev = underlyingNetworks.put(network, caps);
+                // Signal-strength-only updates arrive often; re-evaluate only
+                // when the judgement inputs (metered / validated) change.
+                if (prev == null
+                        || prev.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                                != caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                        || prev.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                                != caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
                     scheduleDebouncedEvaluate();
                 }
             }
@@ -403,6 +419,7 @@ public final class LimiterVpnService extends VpnService {
             public void onLinkPropertiesChanged(Network network, LinkProperties lp) {
                 if (isVpnTransport(cm, network)) return;
                 if (!vpnUp) return;
+                if (!network.equals(chosenUnderlyingNetwork())) return;
                 String candidate = RatePolicy.selectIpv4Dns(lp.getDnsServers());
                 String nextDns = candidate != null ? candidate : RatePolicy.FALLBACK_DNS_IPV4;
                 String cur = currentDns;
@@ -413,11 +430,17 @@ public final class LimiterVpnService extends VpnService {
 
             @Override
             public void onLost(Network network) {
-                lastMetered = null;
+                underlyingNetworks.remove(network);
                 scheduleDebouncedEvaluate();
             }
         };
-        cm.registerDefaultNetworkCallback(netCallback);
+        // Track the underlying (non-VPN) networks directly. A default-network
+        // callback goes blind once our VPN becomes the default network.
+        NetworkRequest request = new NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build();
+        cm.registerNetworkCallback(request, netCallback);
     }
 
     private void unregisterNetCallback() {
@@ -431,23 +454,50 @@ public final class LimiterVpnService extends VpnService {
             // Callback may already be unregistered.
         }
         netCallback = null;
+        underlyingNetworks.clear();
+    }
+
+    /**
+     * The underlying network the system would route over: validated first,
+     * then unmetered (Wi-Fi). Falls back to the active network only before
+     * the callback has reported anything and only if it is not our VPN.
+     */
+    private Network chosenUnderlyingNetwork() {
+        Network best = null;
+        int bestScore = -1;
+        for (Map.Entry<Network, NetworkCapabilities> e : underlyingNetworks.entrySet()) {
+            NetworkCapabilities caps = e.getValue();
+            int score = RatePolicy.underlyingScore(
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED));
+            if (score > bestScore) {
+                bestScore = score;
+                best = e.getKey();
+            }
+        }
+        if (best != null) return best;
+        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+        if (cm == null) return null;
+        Network n = cm.getActiveNetwork();
+        if (n == null || isVpnTransport(cm, n)) return null;
+        return n;
+    }
+
+    private NetworkCapabilities chosenUnderlyingCaps() {
+        Network n = chosenUnderlyingNetwork();
+        if (n == null) return null;
+        NetworkCapabilities caps = underlyingNetworks.get(n);
+        if (caps != null) return caps;
+        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+        return cm != null ? cm.getNetworkCapabilities(n) : null;
     }
 
     private boolean hasActiveUnderlyingNetwork() {
-        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
-        if (cm == null) return false;
-        Network n = cm.getActiveNetwork();
-        if (n == null) return false;
-        NetworkCapabilities caps = cm.getNetworkCapabilities(n);
-        return caps != null && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
+        return chosenUnderlyingNetwork() != null;
     }
 
     private boolean isMeteredNow() {
-        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
-        if (cm == null) return false;
-        Network n = cm.getActiveNetwork();
-        if (n == null) return false;
-        NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+        NetworkCapabilities caps = chosenUnderlyingCaps();
         if (caps == null || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return false;
         return !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
     }
@@ -456,7 +506,7 @@ public final class LimiterVpnService extends VpnService {
         try {
             ConnectivityManager cm = getSystemService(ConnectivityManager.class);
             if (cm != null) {
-                Network n = cm.getActiveNetwork();
+                Network n = chosenUnderlyingNetwork();
                 if (n != null && !isVpnTransport(cm, n)) {
                     LinkProperties lp = cm.getLinkProperties(n);
                     if (lp != null) {

@@ -1,4 +1,4 @@
-# 帯域調節アプリ 仕様書 v0.7（2026-12-14）
+# 帯域調節アプリ 仕様書 v0.7.1（2026-12-21）
 
 パッケージ: `app.muse.bandlimiter` / アプリ名: BandLimiter
 対象端末: Pixel 9（Android 16/17, arm64, 非root）
@@ -81,3 +81,9 @@
 - **UDPリレーの無認証露出**: SOCKS5 UDP ASSOCIATEのリレーソケットは127.0.0.1のエフェメラルポートで待ち受け、送信元がループバックであることのみ確認する（RFC 1929認証はTCP制御チャネルのみ保護）。同一端末内の他アプリからは到達し得る。
 - **DNSバイパスはUDP/53のみ**: AndroidプライベートDNS（DoT、TCP/853）やDoH（443）はバイパス対象外で、トークンバケット制限の影響を受ける。
 - **IPv6遮断の実測**: 2026-12-14のdumpsys connectivityでVPNルートに `::/0 unreachable` を確認済み（Wi-Fi下・制限ON固定）。povo2.0（IPv6対応回線）での実測は未実施。
+
+
+### 3.7 v0.7.1 修正（2026-12-21 実機で発見）
+- **Wi-Fi復帰で制限が解除されないバグ**: v0.7は `registerDefaultNetworkCallback` で回線変化を見ていたが、VPN確立後はデフォルトネットワークが自VPNになり、Wi-Fi復帰イベントがVPNとして弾かれて再評価されなかった（Wi-Fi上でも500kbps制限が継続。ユーザーがOFFにしていた可能性）。あわせて `getActiveNetwork()` もVPN自身を返すため従量判定に使えない。
+- 修正: `NET_CAPABILITY_NOT_VPN` の `registerNetworkCallback` で下位回線（Wi-Fi／モバイル）を直接追跡し、検証済み優先・次に非従量優先（`RatePolicy.underlyingScore`）で採用回線を決めて従量判定・DNS解決を行う。
+- BLR-06（ロック画面誤復帰）／BLR-12（MODE_OFF起動不一致）は未修正のまま次回に残る。
