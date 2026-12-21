@@ -60,3 +60,6 @@ agy／T3／ブラウザGeminiも同じ前提で動くこと。実装スキルは
 - agy実機（2026-12-21 `agy models`）でも gemini-helium-{low,medium,high,xhigh} と gemini-4-hydrogen-{low,medium,high,xhigh} が別モデルとして併存を確認済み。
 - 運用への含意：定型実行の現行既定はHelium。ただしT3 Antigravity providerにはhelium slugが無く（2026-12-20実測で弾かれた既存記録＋2026-12-21 manifest再確認）、T3委任では引き続き実証済みの `gemini-4-hydrogen` を使う。agy App/CLI直で使う場合はheliumを優先する。T3にheliumが追加されたら定型既定をheliumへ切り替える。
 - 出典：https://antigravity.google/blog/gemini-helium-in-google-antigravity/ （2026-12-18公式）、https://antigravity.google/docs/models/ （現行モデル一覧・Hydrogen併存明記）、https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-helium/ （2026-12-18公式発表）、https://cloud.google.com/model-garden/pricing （単価表）
+
+## Colab CLI/MCP（2026-12-21）
+- Muse VMは公式CLI導入済（~/workspace/tools/colab-cli/venv/bin/colab）、agy PCは公式プラグイン（colab-operator＋colab-mcp）導入済。手順・認証・stop必須は projects/orchestration/COLAB_CLI.md。アカウントはponzpandapple固定、初回OAuthはユーザー承認、トークンは共有物に書かない。
