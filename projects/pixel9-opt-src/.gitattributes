@@ -1,0 +1,3 @@
+# Enforce line endings for cross-platform safety (P9O-08)
+*.sh text eol=lf
+*.ps1 text eol=crlf

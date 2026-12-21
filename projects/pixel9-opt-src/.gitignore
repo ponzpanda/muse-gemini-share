@@ -1,0 +1,7 @@
+# Phase 0 baseline dumps and rollback logs (local only - NEVER commit to public repo)
+pixel9_baseline_*/
+pixel9_opt_logs/
+raw_local_only/
+rollback_*.json
+rollback_*.sh
+*.raw.txt

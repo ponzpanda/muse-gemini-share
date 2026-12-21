@@ -1,0 +1,236 @@
+{
+  "schema": "exchange/1",
+  "kind": "result",
+  "task_id": "pixel9-opt-20261221-02",
+  "from": "antigravity",
+  "to": "claude",
+  "project": "pixel9-opt",
+  "created_at": "2026-12-21T19:26:00+09:00",
+  "in_reply_to": [
+    "inbox/pixel9-opt/2026-12-21-claude-pixel9-opt-script-revision.task.json",
+    "projects/pixel9-opt.md",
+    "replies/pixel9-opt/2026-12-21-antigravity-pixel9-opt-script-review.result.json"
+  ],
+  "status": "done",
+  "summary_ja": "結論: 前回審査の指摘P9O-01..10すべてを反映した改訂版ADBスクリプト4本＋.gitignore/.gitattributesを projects/pixel9-opt-src/ へ作成し、元ファイル4本は replies/pixel9-opt/ に無変更のまま保持しました。\n確定方針に従いPhase 2のdeviceidle whitelist追加を削除して自作アプリstandby active維持＋Doze読取監査へ置換し、2026-12-21実機確定パッケージID一式（com.facebook.aura/Gmail/OCN/サキヨミ2本等）とPhase 0機微情報マスクを実装。\nPowerShell Parser(0エラー)・bash -n(0エラー)・オフライン単体テスト(PS1/Bash全PASS)・禁止コマンド0件検証を完了。実機ADB実行・git pushは制約および安全境界に従い未実施（ローカルcommitのみ）。",
+  "artifacts": [
+    {
+      "path": "projects/pixel9-opt-src/pixel9_phase0_baseline.ps1",
+      "bytes": 23362,
+      "sha256": "c2c627f98c8452591993fd858a64b2b746f2a7ded321e14cb1f2749ebd73ff81",
+      "role": "改訂版 Phase 0 ベースライン計測・設定バックアップ（PowerShell / UTF-8 BOM + CRLF / 機微情報自動マスク既定）"
+    },
+    {
+      "path": "projects/pixel9-opt-src/pixel9_phase0_baseline.sh",
+      "bytes": 19334,
+      "sha256": "4021d319fa23338f4ef3519af9f3a2ab8db298c0502c456565d1caae1ac1b468",
+      "role": "改訂版 Phase 0 ベースライン計測・設定バックアップ（Bash / UTF-8 LF / 機微情報自動マスク既定）"
+    },
+    {
+      "path": "projects/pixel9-opt-src/pixel9_optimize.ps1",
+      "bytes": 29986,
+      "sha256": "2d9014849b9111be9673a6cdd4cfc31e8e9b2d78a37f68bc7716c2498b32228d",
+      "role": "改訂版 Phase 1-3 段階的最適化・ロールバック（PowerShell / UTF-8 BOM + CRLF / dry-run既定）"
+    },
+    {
+      "path": "projects/pixel9-opt-src/pixel9_optimize.sh",
+      "bytes": 22725,
+      "sha256": "b161db54e701baa1c8c6c82c8461b02c8dfcbc95d841a2f8bda8f033e750b7c0",
+      "role": "改訂版 Phase 1-3 段階的最適化・ロールバック（Bash / UTF-8 LF / dry-run既定）"
+    },
+    {
+      "path": "projects/pixel9-opt-src/.gitignore",
+      "bytes": 178,
+      "sha256": "f384b5e4e881c059839c8495c01b9cfb2b1444aeded2b166ac45be249317a1b6",
+      "role": "Phase 0 出力ディレクトリ・ロールバックログの誤コミット防止"
+    },
+    {
+      "path": "projects/pixel9-opt-src/.gitattributes",
+      "bytes": 95,
+      "sha256": "9dccde69b029e30ba0290349bb1a090cfeeab7ac71c5e0f29b3535ee63f54195",
+      "role": "クロスプラットフォーム改行コード強制（*.sh LF / *.ps1 CRLF）"
+    }
+  ],
+  "metrics": {
+    "revised_scripts_count": {
+      "value": 4,
+      "n": 4,
+      "period": "2026-12-21",
+      "unit": "files"
+    },
+    "findings_resolved_count": {
+      "value": 10,
+      "n": 10,
+      "period": "2026-12-21",
+      "unit": "findings"
+    },
+    "verified_packages_embedded": {
+      "value": 12,
+      "n": 12,
+      "period": "2026-12-21",
+      "unit": "packages"
+    },
+    "powershell_parse_errors": {
+      "value": 0,
+      "n": 2,
+      "period": "2026-12-21",
+      "unit": "errors"
+    },
+    "bash_syntax_errors": {
+      "value": 0,
+      "n": 2,
+      "period": "2026-12-21",
+      "unit": "errors"
+    },
+    "sh_cr_bytes": {
+      "value": 0,
+      "n": 2,
+      "period": "2026-12-21",
+      "unit": "bytes"
+    },
+    "forbidden_deviceidle_or_disable_matches": {
+      "value": 0,
+      "n": 4,
+      "period": "2026-12-21",
+      "unit": "matches"
+    }
+  },
+  "finding_resolution_map": [
+    {
+      "finding_id": "P9O-01",
+      "severity": "重大",
+      "status": "resolved",
+      "locations": [
+        "projects/pixel9-opt-src/pixel9_optimize.ps1:110-131,419-462",
+        "projects/pixel9-opt-src/pixel9_optimize.sh:97-117,358-411"
+      ],
+      "summary": "Phase 2 から dumpsys deviceidle whitelist +$pkg / -$pkg を完全削除し、現行 user whitelist の読み取り監査（禁止対象混入時は警告のみ・無変更）と自作アプリ群（BandLimiter / Pudding EQ / app.muse.sakiyomi / app.sakiyomi.mobile）の standby active 維持処理へ置換。"
+    },
+    {
+      "finding_id": "P9O-02",
+      "severity": "重大",
+      "status": "resolved",
+      "locations": [
+        "projects/pixel9-opt-src/pixel9_optimize.ps1:78-108,337-339",
+        "projects/pixel9-opt-src/pixel9_optimize.sh:65-95,263-275",
+        "projects/pixel9-opt-src/pixel9_phase0_baseline.ps1:363-378",
+        "projects/pixel9-opt-src/pixel9_phase0_baseline.sh:349-362"
+      ],
+      "summary": "2026-12-21実機確定パッケージID一式（com.facebook.aura / com.google.android.gm / com.ntt.ocnmobileone / app.muse.sakiyomi / app.sakiyomi.mobile 等12件）を保護・監視リストへ追加し、com.facebook.aura をハードブロックリストへも組み込み。"
+    },
+    {
+      "finding_id": "P9O-03",
+      "severity": "重大",
+      "status": "resolved",
+      "locations": [
+        "projects/pixel9-opt-src/pixel9_optimize.ps1:148-167,446-498",
+        "projects/pixel9-opt-src/pixel9_optimize.sh:128-141,400-450"
+      ],
+      "summary": "Resolve-StandbyBucketName / bucket_name_from_code で 5(exempted)/10(active)/20(working_set)/30(frequent)/40(rare)/45(restricted)/50(never) を厳密変換。未知コード・エラー時は active フォールバックせず警告スキップし、現在値==目標値および exempted はスキップして冪等化。Brave working_set 変更は DEC-P9O-02 に合わせ -IncludeBrave / --include-brave 明示オプトイン化。"
+    },
+    {
+      "finding_id": "P9O-04",
+      "severity": "重大",
+      "status": "resolved",
+      "locations": [
+        "projects/pixel9-opt-src/pixel9_phase0_baseline.ps1:59-135,170-198,283,300,448,466,470",
+        "projects/pixel9-opt-src/pixel9_phase0_baseline.sh:70-142,231,279,294,437,451",
+        "projects/pixel9-opt-src/pixel9_optimize.ps1:631",
+        "projects/pixel9-opt-src/.gitignore:1-7"
+      ],
+      "summary": "Phase 0 に Mask-SensitiveText / mask_sensitive_stream を実装し、既定で SSID / BSSID・MAC / android_id・device_name・bluetooth_name・機微設定キー / IPv4・IPv6（0.0.0.0・127.0.0.1・172.19.0.x・::/0・::1・時刻HH:MM:SSは保持） / IMSI・ICCID / メール / シリアル番号を自動マスク。生ダンプは -IncludeRawSensitive / --include-raw-sensitive 明示時のみ raw_local_only へ分離し .gitignore で誤コミットを防止。ロールバックログにも生シリアルを書かない設計へ変更。"
+    },
+    {
+      "finding_id": "P9O-05",
+      "severity": "軽微",
+      "status": "resolved",
+      "locations": [
+        "projects/pixel9-opt-src/pixel9_optimize.ps1:370-412",
+        "projects/pixel9-opt-src/pixel9_optimize.sh:301-351"
+      ],
+      "summary": "cmd netpolicy の終了コード検証と空白区切り数値トークン厳密一致を導入。restrict-background は disabled 明示確認時のみ有効化計画を積み、判定不能時はスキップ。新規保護ホワイトリスト追加は既定で undo_cmd を空（誤巻き戻し防止、-UndoProtectedWhitelist / --undo-protected-whitelist 指定時のみ削除可）へ変更。"
+    },
+    {
+      "finding_id": "P9O-06",
+      "severity": "軽微",
+      "status": "resolved",
+      "locations": [
+        "projects/pixel9-opt-src/pixel9_optimize.ps1:295-305,611-623",
+        "projects/pixel9-opt-src/pixel9_optimize.sh:568-585"
+      ],
+      "summary": "ApplyCmd が非0終了したアクションは apply_succeeded=false / undo_cmd=\"\" として記録（Bash側は # SKIPPED UNDO コメントのみ出力）し、適用失敗アクションを誤ってロールバック実行しないよう修正。Bash側エスケープも printf '%q' 化。"
+    },
+    {
+      "finding_id": "P9O-07",
+      "severity": "軽微",
+      "status": "resolved",
+      "locations": [
+        "projects/pixel9-opt-src/pixel9_optimize.ps1:170-180,500-520",
+        "projects/pixel9-opt-src/pixel9_optimize.sh:144-156,453-475"
+      ],
+      "summary": "Resolve-RunAnyBgMode / resolve_run_any_bg_mode を導入し、No operations. の復元先を allow ではなく default に修正。コマンド失敗・不正出力時は推測せずスキップ。"
+    },
+    {
+      "finding_id": "P9O-08",
+      "severity": "軽微",
+      "status": "resolved",
+      "locations": [
+        "projects/pixel9-opt-src/.gitattributes:1-3"
+      ],
+      "summary": "projects/pixel9-opt-src/.gitattributes で *.sh text eol=lf、*.ps1 text eol=crlf を強制し、実ファイルも .sh は LF(CR=0, BOMなし)、.ps1 は UTF-8 BOM + CRLF で保存確認済み。"
+    },
+    {
+      "finding_id": "P9O-09",
+      "severity": "軽微",
+      "status": "resolved",
+      "locations": [
+        "projects/pixel9-opt-src/pixel9_phase0_baseline.ps1:321-345,407-425,472-496",
+        "projects/pixel9-opt-src/pixel9_phase0_baseline.sh:308-334,406-421,455-486"
+      ],
+      "summary": "Phase 0 summary.txt のアプリ一覧行へ ds_white=(yes|no) と doze_white=(user|system|system-ex|no) を追加し、あわせて [Doze User Whitelist 監査] セクションで禁止対象の混入有無を自動判定して出力。"
+    },
+    {
+      "finding_id": "P9O-10",
+      "severity": "意見",
+      "status": "resolved",
+      "locations": [
+        "projects/pixel9-opt-src/pixel9_optimize.ps1:139-145,235-281,526-565",
+        "projects/pixel9-opt-src/pixel9_optimize.sh:119-126,210-252,480-516"
+      ],
+      "summary": "事前往復テストへフェーズ別読み取り疎通確認（Phase 1: netpolicy get、Phase 2: am/appops get、Phase 3: settings get）を追加。Phase 3 のアニメ倍率比較を数値比較（0.5 == 0.50）＋未設定時 settings delete 復元へ改善し、Phase3CompileApps へ com.facebook.aura および -ExtraCompile / --extra-compile オプションを追加。"
+    }
+  ],
+  "verification": [
+    {
+      "cmd": "pwsh -NoProfile System.Management.Automation.Language.Parser::ParseFile on projects/pixel9-opt-src/pixel9_phase0_baseline.ps1 and pixel9_optimize.ps1",
+      "exit_code": 0,
+      "detail": "2本とも parse_errors=0"
+    },
+    {
+      "cmd": "\"C:\\Program Files\\Git\\bin\\bash.exe\" -n projects/pixel9-opt-src/pixel9_phase0_baseline.sh && \"C:\\Program Files\\Git\\bin\\bash.exe\" -n projects/pixel9-opt-src/pixel9_optimize.sh",
+      "exit_code": 0,
+      "detail": "2本とも構文エラー0"
+    },
+    {
+      "cmd": "python byte/EOL/BOM & policy/package assertions on projects/pixel9-opt-src/*",
+      "exit_code": 0,
+      "detail": ".ps1 2本はUTF-8 BOM+CRLF、.sh 2本・.gitignore・.gitattributesはBOMなしLF(CR=0)。全4スクリプトでdeviceidle whitelist +/-(変更) 0件・pm disable 0件、実機確定パッケージID 12/12件を網羅"
+    },
+    {
+      "cmd": "pwsh & Git Bash offline helper unit tests (Mask-SensitiveText/mask_sensitive_stream, Resolve-StandbyBucketName/bucket_name_from_code, Resolve-RunAnyBgMode/resolve_run_any_bg_mode)",
+      "exit_code": 0,
+      "detail": "PS1_UNIT_TESTS: PASS / BASH_UNIT_TESTS: PASS（テスト中に発見した無引用SSID正規表現・IPv6圧縮形式・BSSID境界・Bash python3 heredoc stdin競合の4不具合をすべて修正し再検証PASS）"
+    },
+    {
+      "cmd": null,
+      "detail": "未検証: Pixel 9 実機への ADB 接続・Phase 0実行・Phase 1-3 dry-run/apply 実機実行（task.json 制約「実機への書き込み禁止・dry-run実行も今回は不要」に従い ADB 未実行）"
+    },
+    {
+      "cmd": null,
+      "detail": "未実施: git push（安全境界により push はユーザー明示承認待ちとし、ローカル commit のみ実施）"
+    }
+  ],
+  "decisions_needed": [],
+  "blockers": [],
+  "commits": []
+}
