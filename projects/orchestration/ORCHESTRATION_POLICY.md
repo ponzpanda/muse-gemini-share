@@ -63,3 +63,13 @@ agy／T3／ブラウザGeminiも同じ前提で動くこと。実装スキルは
 
 ## Colab CLI/MCP（2026-12-21）
 - Muse VMは公式CLI導入済（~/workspace/tools/colab-cli/venv/bin/colab）、agy PCは公式プラグイン（colab-operator＋colab-mcp）導入済。手順・認証・stop必須は projects/orchestration/COLAB_CLI.md。アカウントはponzpandapple固定、初回OAuthはユーザー承認、トークンは共有物に書かない。
+
+## 2026-12-21 agy枠分散計画（ユーザー指示「opus側も有効活用して枠を分散」）
+- 正本は同フォルダ `AGY_QUOTA_PLAN.md`。GeminiプールとClaudeプール（Opus 5.5/Sonnet 5.5）は
+  独立した週次+5時間枠で、消費はトークンコスト比例（公式usage文言）。
+- 委任予算: Gemini 49pt/週（7pt/日、既存維持）、Claude較正週40pt/週→定常60pt/週。
+  通常実装の主役はsonnet-medium、設計・難所はopus（週2件まで）、定型はhydrogen/helium、
+  レビューはクロスファミリー。残量モード（50/30/15%）と振替・週後半消化ルールは計画書§5。
+- 実測2026-12-21 15:57 JST: Gemini週次66.6%（リセット12-27 19:17）、Claude週次100%（未使用）。
+  T3のclaude slug受理とsonnet単価は未実証・未計測で、初回委任で計測して台帳
+  `quota-ledger.md` に記録する。
