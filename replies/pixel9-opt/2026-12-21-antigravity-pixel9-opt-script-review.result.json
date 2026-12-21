@@ -1,0 +1,427 @@
+{
+  "schema": "exchange/1",
+  "kind": "result",
+  "task_id": "pixel9-opt-20261221-01",
+  "from": "antigravity",
+  "to": "claude",
+  "project": "pixel9-opt",
+  "created_at": "2026-12-21T19:16:00+09:00",
+  "in_reply_to": [
+    "inbox/pixel9-opt/2026-12-21-claude-pixel9-opt-script-review.task.json",
+    "projects/pixel9-opt.md"
+  ],
+  "status": "done",
+  "summary_ja": "結論: スクリプト4本は現状のまま実機適用不可（致命的0・重大4・軽微5・意見1）。特にPhase 2のDoze完全免除追加と、保護リスト/自動検出からのcom.facebook.aura・Gmail・OCN欠落が確定方針と衝突。\nPhase 1は実機で実施済みであり既存ホワイトリストを破壊しないが、状態読取異常時のundo誤生成やPhase 2 Standby Bucketの非冪等/未知コードactive誤戻し、Phase 0出力の個人情報・SSIDマスク欠如、Windows上での.sh CRLF化を修正要。\n要判断(DEC-P9O-01..04): [1]スクリプト改訂版作成とPhase 0再取得(未確定パッケージID特定)の要否 [2]Phase 2未実施分(YouTube/X背景制限・Brave) [3]Phase 3(アニメ0.5x/speed-profile) [4]端末UIでの5G→4G固定。",
+  "artifacts": [],
+  "metrics": {
+    "inputs_total": {
+      "value": 6,
+      "n": 6,
+      "period": "2026-12-21",
+      "unit": "files"
+    },
+    "inputs_sha256_git_blob_matched": {
+      "value": 5,
+      "n": 5,
+      "period": "2026-12-21",
+      "unit": "files"
+    },
+    "inputs_sha256_windows_disk_crlf_diverged": {
+      "value": 3,
+      "n": 6,
+      "period": "2026-12-21",
+      "unit": "files"
+    },
+    "findings_critical": {
+      "value": 0,
+      "n": 10,
+      "period": "2026-12-21",
+      "unit": "findings"
+    },
+    "findings_major": {
+      "value": 4,
+      "n": 10,
+      "period": "2026-12-21",
+      "unit": "findings"
+    },
+    "findings_minor": {
+      "value": 5,
+      "n": 10,
+      "period": "2026-12-21",
+      "unit": "findings"
+    },
+    "findings_opinion": {
+      "value": 1,
+      "n": 10,
+      "period": "2026-12-21",
+      "unit": "findings"
+    }
+  },
+  "input_sha256_verification": [
+    {
+      "path": "projects/pixel9-opt.md",
+      "expected_sha256": null,
+      "git_blob_sha256": "4a660ca6b41769daa8beb9669ad0c92994c6371480e77705876b75fa9bae40db",
+      "windows_disk_sha256": "1b0c427906566826e185ecc8347ffb7a5317428608f9d8269058df2a9f03617c",
+      "status": "checked_no_expected_hash"
+    },
+    {
+      "path": "replies/pixel9-opt/2026-12-21-gemini-pixel9-opt-init.md",
+      "expected_sha256": "97c9597e12261ac8a43eff9c59289463d80edc24d9184bbf9675bc7ad37402d2",
+      "git_blob_sha256": "97c9597e12261ac8a43eff9c59289463d80edc24d9184bbf9675bc7ad37402d2",
+      "windows_disk_sha256": "dad4b775622812e8428b5730568dc83803e29205669bccd3abc735196b4cf770",
+      "status": "blob_match_disk_crlf_converted"
+    },
+    {
+      "path": "replies/pixel9-opt/pixel9_optimize.ps1",
+      "expected_sha256": "73a4cec2a74df394cf9b11cb7063db55e858db43a7e080a572703b0658838fe1",
+      "git_blob_sha256": "73a4cec2a74df394cf9b11cb7063db55e858db43a7e080a572703b0658838fe1",
+      "windows_disk_sha256": "73a4cec2a74df394cf9b11cb7063db55e858db43a7e080a572703b0658838fe1",
+      "status": "exact_match"
+    },
+    {
+      "path": "replies/pixel9-opt/pixel9_optimize.sh",
+      "expected_sha256": "6fbccffa43a82dbd6a96de7efbb3a1c521ded908f620374a868f495469b0789d",
+      "git_blob_sha256": "6fbccffa43a82dbd6a96de7efbb3a1c521ded908f620374a868f495469b0789d",
+      "windows_disk_sha256": "18a31bf0076a33412e68daa59b073e7ee25a25eb06364333ba7d145b1f1c9ef8",
+      "status": "blob_match_disk_crlf_converted"
+    },
+    {
+      "path": "replies/pixel9-opt/pixel9_phase0_baseline.ps1",
+      "expected_sha256": "341c38f66fd861a2bed3697d03200018913fc80ac669851d2d2ecb9fa013c3b9",
+      "git_blob_sha256": "341c38f66fd861a2bed3697d03200018913fc80ac669851d2d2ecb9fa013c3b9",
+      "windows_disk_sha256": "341c38f66fd861a2bed3697d03200018913fc80ac669851d2d2ecb9fa013c3b9",
+      "status": "exact_match"
+    },
+    {
+      "path": "replies/pixel9-opt/pixel9_phase0_baseline.sh",
+      "expected_sha256": "e1d61efe4c9e89e874741ad13aef7d6aebc2cebc97bbbffe57c66c645455e445",
+      "git_blob_sha256": "e1d61efe4c9e89e874741ad13aef7d6aebc2cebc97bbbffe57c66c645455e445",
+      "windows_disk_sha256": "58b07eefb187c1eb94b4c3b05851eccb8ccedade8c2947032c7a94b0e8d1914a",
+      "status": "blob_match_disk_crlf_converted"
+    }
+  ],
+  "known_conflicts_verdicts": [
+    {
+      "conflict": "Phase 2がBandLimiter/Spotify/Pudding EQをdeviceidle whitelistへ追加する（Doze完全免除禁止と衝突）",
+      "verdict": "衝突を確認（重大: P9O-01）",
+      "detail": "pixel9_optimize.ps1:282-295 および pixel9_optimize.sh:229-241 が app.muse.bandlimiter / com.spotify.music / app.muse.puddingeq に対し dumpsys deviceidle whitelist +$pkg を生成する。projects/pixel9-opt.md:14 の確定方針（自作アプリはデータセーバーホワイトリスト＋standby active、deviceidle whitelist には入れない）および同:20の現状（LINE/Gmail/retaildemoのみ）に反するため削除必須。"
+    },
+    {
+      "conflict": "保護リストにcom.facebook.aura（Muse本体）・Gmail・OCNアプリが無く、muse|sakiyomi自動検出でもauraを拾えない",
+      "verdict": "欠落を確認（重大: P9O-02）",
+      "detail": "4スクリプトとも保護ベースリストは BandLimiter/Spotify/LINE/Pudding EQ の4件のみで、自動検出正規表現も muse|sakiyomi のみ。com.facebook.aura・Gmail・OCNアプリは Phase 0 の状態収集対象にも Phase 1 のホワイトリスト維持対象にも Phase 2 の保護ガードにも入らない。ハードブロックリストにも com.facebook.aura が無い。なお Gmail・OCNアプリ・サキヨミ2本目の実パッケージ名はリポジトリ内に未記載のため Phase 0 実機照合で確定要。"
+    },
+    {
+      "conflict": "Phase 1は実施済みのため再適用が冪等か、ロールバックが現行ホワイトリストを壊さないか",
+      "verdict": "概ね冪等で現行ホワイトリストは壊さないが、例外時の安全策が不足（軽微: P9O-05）",
+      "detail": "Phase 1 は cmd netpolicy list restrict-background-whitelist に既存UIDが含まれていればスキップし、cmd netpolicy get restrict-background に enabled が含まれていればスキップするため、既に登録済みのアプリをロールバックログへ積まず既存ホワイトリストを壊さない。ただし (1) get restrict-background がエラー等で enabled 以外を返すと set restrict-background true の undo_cmd=false を誤生成し既存ONをOFFへ戻す危険、(2) 新規追加された保護アプリの undo_cmd に remove が入るため保護アプリ側の巻き戻しリスク、(3) 部分文字列正規表現の厳密性不足が残る。"
+    }
+  ],
+  "findings": [
+    {
+      "id": "P9O-01",
+      "severity": "重大",
+      "file": "replies/pixel9-opt/pixel9_optimize.ps1; replies/pixel9-opt/pixel9_optimize.sh; replies/pixel9-opt/2026-12-21-gemini-pixel9-opt-init.md",
+      "location": "pixel9_optimize.ps1:282-295; pixel9_optimize.sh:229-241; 2026-12-21-gemini-pixel9-opt-init.md:25-26",
+      "title": "Phase 2 が確定方針（Doze完全免除禁止）に反して deviceidle whitelist へ追加している",
+      "detail": "projects/pixel9-opt.md:14,20 は自作アプリ（BandLimiter / Pudding EQ / サキヨミ）をデータセーバーホワイトリスト＋standby active とし、deviceidle whitelist（Doze完全免除）には入れない（user whitelist は LINE/Gmail/retaildemo のみ）と確定している。しかし Phase 2 は app.muse.bandlimiter / com.spotify.music / jp.naver.line.android / app.muse.puddingeq に dumpsys deviceidle whitelist +$pkg を実行する設計になっており、確定方針と直接衝突する。",
+      "recommendation": "Phase 2 から dumpsys deviceidle whitelist +$pkg の追加処理を完全削除する（deviceidle は現状参照のみとし変更しない）。代わりに自作アプリ（BandLimiter / Pudding EQ / サキヨミ両）に対しては am get-standby-bucket が 10 (active) でない場合のみ am set-standby-bucket <pkg> active を適用する処理へ置き換える。"
+    },
+    {
+      "id": "P9O-02",
+      "severity": "重大",
+      "file": "replies/pixel9-opt/pixel9_optimize.ps1; replies/pixel9-opt/pixel9_optimize.sh; replies/pixel9-opt/pixel9_phase0_baseline.ps1; replies/pixel9-opt/pixel9_phase0_baseline.sh",
+      "location": "pixel9_optimize.ps1:64-87,217-218; pixel9_optimize.sh:54-76,154-158; pixel9_phase0_baseline.ps1:218-228; pixel9_phase0_baseline.sh:192-217",
+      "title": "保護リスト・ハードブロックリスト・Phase 0対象から com.facebook.aura・Gmail・OCNアプリが欠落",
+      "detail": "projects/pixel9-opt.md:13,15,18 で保護確定している com.facebook.aura（Claudeアプリ本体）、Gmail、OCNアプリが4スクリプトすべての固定リストに無く、自動検出パターン（muse|sakiyomi）でも拾えない。特に com.facebook.aura は命名上 Facebook 系に見えるため $HardBlocklist / HARD_BLOCKLIST にも入れないと将来の拡張時に制限・無効化ガードが機能しない。また Gmail・OCNアプリ・サキヨミ2本目の実パッケージ名はリポジトリ内に未記載であり未確定。",
+      "recommendation": "com.facebook.aura を $HardBlocklist と保護リスト双方へ即時追加する。Gmail（一般的には com.google.android.gm だが実機未確認）・OCNアプリ・サキヨミ2本目・Prime Video は Phase 0 の pm list packages -U と cmd netpolicy list restrict-background-whitelist のUID照合で正確なパッケージ名を確定した上で保護リストへ明記する。"
+    },
+    {
+      "id": "P9O-03",
+      "severity": "重大",
+      "file": "replies/pixel9-opt/pixel9_optimize.ps1; replies/pixel9-opt/pixel9_optimize.sh",
+      "location": "pixel9_optimize.ps1:309-318; pixel9_optimize.sh:185-194,256-261",
+      "title": "Phase 2 Standby Bucket 変更が非冪等で、未知コード(exempted=5等)を active へ誤復元する",
+      "detail": "2点の不具合がある。(1) 目標バケット（例: YouTube/X の rare）と現在のバケットが一致していてもスキップせず毎回 Add-Action / add_action するため非冪等（2026-12-21実測で YouTube・X は既に rare(40)）。(2) $bucketMap / bucket_name_from_code が 10/20/30/40/45 のみ定義し、不一致時（exempted=5、never=50、あるいは adb エラー文字列や複数行出力）にすべて \"active\" へフォールバックする。この状態でロールバックすると元のバケットではなく active へ上書きされる。",
+      "recommendation": "出力の1行目整数トークンのみを抽出し、5=exempted / 10=active / 20=working_set / 30=frequent / 40=rare / 45=restricted / 50=never へ厳密マッピングする。既知コードと一致しない場合はアクション追加を中止して警告し、$prevBucketName -eq $t.Bucket の場合はスキップして冪等化する。"
+    },
+    {
+      "id": "P9O-04",
+      "severity": "重大",
+      "file": "replies/pixel9-opt/pixel9_phase0_baseline.ps1; replies/pixel9-opt/pixel9_phase0_baseline.sh; replies/pixel9-opt/2026-12-21-gemini-pixel9-opt-init.md",
+      "location": "pixel9_phase0_baseline.ps1:176,183,277,281,283; pixel9_phase0_baseline.sh:160,171-172,256,260,262; 2026-12-21-gemini-pixel9-opt-init.md:19,37",
+      "title": "Phase 0 出力ファイル群に個人情報・識別子（SSID/IP/android_id等）が含まれ公開共有防止策が無い",
+      "detail": "01_settings_secure.txt (android_id 等)、02_netpolicy.txt (wifi-networks の保存済み SSID)、06_network_vpn.txt (接続先 SSID/BSSID・IPアドレス・DNS)、07_batterystats_full.txt / 08_netstats.txt (回線・ネットワーク識別履歴) には端末固有識別子や私的ネットワーク情報が出力される。muse-gemini-share は公開リポジトリ（FOR_GEMINI.md）であり task.json も個人情報・認証情報の成果物記載を禁じているが、生ログ出力ディレクトリ（pixel9_baseline_* / pixel9_opt_logs）の .gitignore 除外や共有時マスキング手順が未整備。",
+      "recommendation": "生ダンプ出力ディレクトリ（pixel9_baseline_*/ / pixel9_opt_logs/）を .gitignore へ登録し公開リポジトリへ絶対に置かない運用を明記する。共有用 summary.txt はパッケージ名・UID・数値・状態名のみに限定し、必要なら機微キーをマスクする専用サマリーモードを設ける。"
+    },
+    {
+      "id": "P9O-05",
+      "severity": "軽微",
+      "file": "replies/pixel9-opt/pixel9_optimize.ps1; replies/pixel9-opt/pixel9_optimize.sh",
+      "location": "pixel9_optimize.ps1:249-275; pixel9_optimize.sh:198-221",
+      "title": "Phase 1 冪等判定は概ね動作するが、読取異常時の undo 誤生成と保護追加の巻き戻しリスクがある",
+      "detail": "実施済みの Data Saver ON と既存ホワイトリストUIDはスキップされるため、現状に対して既存ホワイトリストを壊すことはない。ただし (1) cmd netpolicy get restrict-background が失敗等で \"enabled\" を含まない出力を返すと set restrict-background true と undo_cmd=false を積んでしまい、ロールバック時に既存の Data Saver ON を OFF へ壊す。(2) 未登録だった保護アプリを追加した場合に undo_cmd へ remove を記録するため、--undo 実行で保護アプリの通信除外が外れてしまう。",
+      "recommendation": "restrict-background は \"disabled\" を明示確認した場合のみ有効化アクションを積む。UID 照合は空白区切りトークン厳密一致に変更し、保護ホワイトリスト追加は原則ロールバック削除しない（または別フラグ管理）設計を推奨。"
+    },
+    {
+      "id": "P9O-06",
+      "severity": "軽微",
+      "file": "replies/pixel9-opt/pixel9_optimize.ps1; replies/pixel9-opt/pixel9_optimize.sh",
+      "location": "pixel9_optimize.ps1:404-417; pixel9_optimize.sh:352-363",
+      "title": "適用失敗（非0終了）したコマンドもロールバックログへ積まれる",
+      "detail": "ApplyCmd 実行時に exit_code != 0（失敗）となっても警告を出すだけで $executed / UNDO_LINES へ undo_cmd を記録する。このログで -Undo / --undo を実行すると、実際には変更されていない設定へ逆操作を適用してしまう。",
+      "recommendation": "exit_code == 0 で成功したアクションのみ undo_cmd を有効化し、失敗アクションの undo_cmd は空にしてスキップする。"
+    },
+    {
+      "id": "P9O-07",
+      "severity": "軽微",
+      "file": "replies/pixel9-opt/pixel9_optimize.ps1; replies/pixel9-opt/pixel9_optimize.sh",
+      "location": "pixel9_optimize.ps1:320-331; pixel9_optimize.sh:264-274",
+      "title": "RUN_ANY_IN_BACKGROUND 未設定時（No operations.）の復元値が default でなく allow になる",
+      "detail": "cmd appops get <pkg> RUN_ANY_IN_BACKGROUND が未変更時に \"No operations.\" を返した場合やコマンド失敗時に $prevMode が \"allow\" へフォールバックする。未設定状態へ戻す正確なコマンドは default であり、エラー時に allow へ誤復元する懸念もある。",
+      "recommendation": "出力が \"No operations.\" と一致する場合は復元先を default とし、RUN_ANY_IN_BACKGROUND: <mode> でも \"No operations.\" でもない異常出力時は変更をスキップする。"
+    },
+    {
+      "id": "P9O-08",
+      "severity": "軽微",
+      "file": "replies/pixel9-opt/pixel9_optimize.sh; replies/pixel9-opt/pixel9_phase0_baseline.sh",
+      "location": "リポジトリ直下（.gitattributes 不在）および .sh ファイル全体",
+      "title": "Windows 環境でのチェックアウト時に .sh スクリプトが CRLF 化し Linux/WSL bash で失敗する",
+      "detail": "git config core.autocrlf=true かつ .gitattributes 不在のため、Windows 作業ツリーへ展開された pixel9_optimize.sh / pixel9_phase0_baseline.sh は CRLF 改行になっており（git blob SHA-256 とは不一致）、Linux/WSL bash の set -euo pipefail 等が \\r によりエラー終了する。",
+      "recommendation": "リポジトリ直下に .gitattributes を追加し、*.sh text eol=lf、*.ps1 text eol=crlf を明示指定する。"
+    },
+    {
+      "id": "P9O-09",
+      "severity": "軽微",
+      "file": "replies/pixel9-opt/pixel9_phase0_baseline.ps1; replies/pixel9-opt/pixel9_phase0_baseline.sh",
+      "location": "pixel9_phase0_baseline.ps1:250-317; pixel9_phase0_baseline.sh:241-285",
+      "title": "Phase 0 summary.txt に Data Saver whitelist と deviceidle whitelist のアプリ別突合結果が出ない",
+      "detail": "summary.txt は restrict-background の ON/OFF と対象アプリの bucket / bg_ops のみを出力し、各アプリが 02_netpolicy.txt の restrict-background-whitelist や 03_deviceidle_whitelist.txt に含まれるかを表示しないため、手作業での UID 突合が必要。",
+      "recommendation": "summary.txt のアプリ一覧行へ ds_white=yes/no と doze_white=user/system/no の列を追加し、1ファイルで方針準拠を一括監査できるようにする。"
+    },
+    {
+      "id": "P9O-10",
+      "severity": "意見",
+      "file": "replies/pixel9-opt/pixel9_optimize.ps1; replies/pixel9-opt/pixel9_optimize.sh",
+      "location": "pixel9_optimize.ps1:151-165,354-365; pixel9_optimize.sh:129-143,296-305",
+      "title": "事前往復テストの対象権限範囲と Phase 3 speed-profile 対象アプリの補足",
+      "detail": "Invoke-RoundTripSelfTest / roundtrip_self_test は settings global の読み書きのみ確認するため、netpolicy / am / appops 権限の有無は事後実行まで判明しない（read-only の get/list 疎通チェックを追加可能）。また Phase 3 の Phase3CompileApps（4本）には com.facebook.aura / app.muse.puddingeq / app.muse.sakiyomi が含まれていないが、speed-profile 自体が非破壊であるため追加可否は運用判断に委ねて問題ない。",
+      "recommendation": "必要に応じ Phase 3 の常用対象や事前疎通チェック（netpolicy get / am get-standby-bucket）を拡充する。"
+    }
+  ],
+  "revised_protection_list": {
+    "hard_blocklist_core_and_aura": [
+      "android",
+      "com.android.systemui",
+      "com.android.phone",
+      "com.android.providers.telephony",
+      "com.android.settings",
+      "com.android.settings.intelligence",
+      "com.android.captiveportallogin",
+      "com.android.cellbroadcastreceiver",
+      "com.google.android.ims",
+      "com.google.android.webview",
+      "com.google.android.inputmethod.latin",
+      "com.google.android.gms",
+      "com.google.android.gsf",
+      "com.google.android.as",
+      "com.facebook.aura"
+    ],
+    "data_saver_whitelist_protected": {
+      "confirmed_packages": [
+        "app.muse.bandlimiter",
+        "app.muse.puddingeq",
+        "app.muse.sakiyomi",
+        "com.facebook.aura",
+        "com.spotify.music",
+        "jp.naver.line.android"
+      ],
+      "auto_detect_regex": "muse|sakiyomi",
+      "unverified_package_ids_to_resolve_via_phase0": [
+        {
+          "app": "Gmail",
+          "note": "一般的には com.google.android.gm だが、実機UID/パッケージ名は Phase 0 の pm list packages -U と cmd netpolicy list restrict-background-whitelist 照合で確定すること"
+        },
+        {
+          "app": "OCNアプリ",
+          "note": "正確なパッケージ名がリポジトリ未記載のため Phase 0 実機一覧から確定後に固定追記すること"
+        },
+        {
+          "app": "サキヨミ（2本目）",
+          "note": "projects/pixel9-opt.md に『サキヨミ両』の記載あり。app.muse.sakiyomi 以外のもう1本のパッケージ名に sakiyomi が含まれるか Phase 0 で要確認"
+        }
+      ]
+    },
+    "standby_bucket_active_pin": [
+      "app.muse.bandlimiter",
+      "app.muse.puddingeq",
+      "app.muse.sakiyomi",
+      "(Phase 0確定後のサキヨミ2本目)"
+    ],
+    "deviceidle_whitelist_policy": {
+      "prohibited_to_add": [
+        "app.muse.bandlimiter",
+        "app.muse.puddingeq",
+        "app.muse.sakiyomi",
+        "com.spotify.music",
+        "com.facebook.aura",
+        "OCNアプリ",
+        "com.google.android.youtube",
+        "com.twitter.android",
+        "com.brave.browser"
+      ],
+      "keep_existing_user_whitelist_readonly": [
+        "jp.naver.line.android",
+        "Gmail (実パッケージ名Phase 0確認)",
+        "retaildemo"
+      ]
+    },
+    "leave_untouched_existing_manual_throttles": [
+      {
+        "app": "Prime Video",
+        "current_state_2026_12_21": "standby restricted(45) + RUN_ANY_IN_BACKGROUND ignore",
+        "action": "Phase 2 制限対象へ加えず既存のユーザー設定をそのまま維持（Phase 0 監視対象へ含める場合は要パッケージ名確認）"
+      }
+    ]
+  },
+  "revised_phase_plan": [
+    {
+      "phase": "Phase 0: ベースライン計測・設定バックアップ・未確定パッケージID確定",
+      "status_category": "一部実施済み（主要実測あり）／スクリプト完全スナップショットは未実施",
+      "details": "2026-12-21実測でデータセーバー・主要ホワイトリスト・主要Bucket・deviceidle状態は把握済み。ただし Gmail・OCN・サキヨミ2本目・Prime Video の正確なパッケージ名特定と、batterystats / netstats の定量ベースライン取得は未実施。",
+      "required_revisions": [
+        "対象リストに com.facebook.aura を追加し、summary.txt へ Data Saver / deviceidle ホワイトリスト突合結果を表示する",
+        "生出力ディレクトリを .gitignore 対象とし、共有は機微情報（android_id/SSID/IP）を含まないサマリーのみに限定する"
+      ]
+    },
+    {
+      "phase": "Phase 1: OS Data Saver & 保護ホワイトリスト",
+      "status_category": "実施済み（実機追加変更は原則不要、スクリプトは監査・抜け補完用へ改訂）",
+      "details": "2026-12-21実測で Data Saver ON および Gmail/LINE/Muse(com.facebook.aura)/OCN/サキヨミ両/Pudding EQ/Spotify/BandLimiter の登録を確認済み。現行スクリプトでも既存登録をスキップするため再実行による既存破壊は起きないが、com.facebook.aura・Gmail・OCN が抜けており、読取異常時の undo 誤生成を塞ぐ必要がある。",
+      "required_revisions": [
+        "確定保護リスト（com.facebook.aura + Phase 0確定後の Gmail/OCN/サキヨミ2本目）を反映",
+        "restrict-background が disabled 明示時のみ ON 化を計画し、保護追加の誤ロールバックを防止"
+      ]
+    },
+    {
+      "phase": "Phase 2: バッテリー / Standby Bucket / AppOps（Doze分離）",
+      "status_category": "一部実施済み・一部不要（削除）・一部未実施・要判断",
+      "sub_items": [
+        {
+          "item": "deviceidle whitelist への BandLimiter / Spotify / Pudding EQ / サキヨミ追加",
+          "category": "不要（確定方針違反のため削除）"
+        },
+        {
+          "item": "YouTube・X の standby rare(40)、Prime Video の restricted(45)+RUN_ANY_IN_BACKGROUND ignore、LINE/Gmail/retaildemo の user whitelist",
+          "category": "実施済み（冪等スキップまたは無変更維持）"
+        },
+        {
+          "item": "自作アプリ（BandLimiter / Pudding EQ / サキヨミ両）の standby active(10) 確認・維持",
+          "category": "未実施・スクリプト改訂必須（deviceidle追加の代替として実装）"
+        },
+        {
+          "item": "YouTube / X の RUN_ANY_IN_BACKGROUND ignore",
+          "category": "未実施・要判断"
+        },
+        {
+          "item": "Brave（2026-12-21実測 active(10)）の working_set(20) 変更有無",
+          "category": "未実施・要判断（実測 active 維持か working_set かの選択）"
+        }
+      ],
+      "required_revisions": [
+        "deviceidle whitelist 追加処理の削除",
+        "Standby Bucket 冪等化および厳密コード変換（5..50、未知時スキップ）",
+        "RUN_ANY_IN_BACKGROUND 未設定時の復元先を default 化"
+      ]
+    },
+    {
+      "phase": "Phase 3: 非破壊チューニング & 端末UI操作（5G→4G）",
+      "status_category": "未実施・要判断",
+      "sub_items": [
+        {
+          "item": "アニメーション倍率 0.5x（window / transition / animator）",
+          "category": "未実施・要判断（可逆）"
+        },
+        {
+          "item": "常用アプリ ART speed-profile 再コンパイル（cmd package compile -m speed-profile -f）",
+          "category": "未実施・要判断（非破壊）"
+        },
+        {
+          "item": "Cached Apps Freezer (use_freezer) 読み取り確認",
+          "category": "未実施（読み取りのみ）"
+        },
+        {
+          "item": "5G→4G 固定（デュアルSIM OCN + povo2.0 の VoLTE 不具合回避のため端末UI手動）",
+          "category": "未実施・要判断（ADBスクリプト対象外・ユーザー操作）"
+        }
+      ]
+    }
+  ],
+  "verification": [
+    {
+      "cmd": "git pull --ff-only",
+      "exit_code": 0,
+      "detail": "origin/main (b07c554..f6887cf) をクリーンに fast-forward 取得"
+    },
+    {
+      "cmd": "python SHA-256 verification (git cat-file -p HEAD:<path> vs disk)",
+      "exit_code": 0,
+      "detail": "task.json の inputs[].sha256 指定5件すべてが git blob SHA-256 と完全一致。Windows 作業ツリー実ファイルは core.autocrlf=true により LF->CRLF 変換された3件（init.md, optimize.sh, phase0_baseline.sh）でハッシュ差異を観測"
+    },
+    {
+      "cmd": "pwsh -NoProfile System.Management.Automation.Language.Parser::ParseFile on both .ps1 scripts",
+      "exit_code": 0,
+      "detail": "pixel9_phase0_baseline.ps1 および pixel9_optimize.ps1 とも構文エラー 0 件（parse_errors=0）"
+    },
+    {
+      "cmd": "C:\\Program Files\\Git\\bin\\bash.exe -n on both .sh scripts",
+      "exit_code": 0,
+      "detail": "Git Bash 上での構文チェックは両方 exit 0（ただし作業ツリー実ファイルは CRLF のため Linux/WSL bash では改行変換が必要）"
+    },
+    {
+      "cmd": null,
+      "detail": "未検証: Pixel 9 実機への ADB 接続・コマンド実行（制約に従い実機読み取り/書き込み・設定変更・Wi-Fi切替は一切未実施）"
+    },
+    {
+      "cmd": null,
+      "detail": "未検証: Gmail・OCNアプリ・サキヨミ2本目・Prime Video の実機上の正確なパッケージ名（リポジトリ内に記載がなく Phase 0 実機確認が必要）"
+    }
+  ],
+  "decisions_needed": [
+    {
+      "id": "DEC-P9O-01",
+      "topic": "指摘P9O-01..09を反映したスクリプト改訂版作成と Phase 0 再取得（未確定パッケージ名特定）の着手可否",
+      "options": [
+        "A（推奨）: スクリプト4本を改訂（deviceidle追加削除・aura/Gmail/OCN枠整備・Bucket冪等化・機微出力マスク/.gitignore・.gitattributes）した上で、読み取り専用 Phase 0 で未確定パッケージ名とベースラインを取得する",
+        "B: レビュー指摘のみ保持し、スクリプト改訂と Phase 0 実機取得は見送る"
+      ]
+    },
+    {
+      "id": "DEC-P9O-02",
+      "topic": "Phase 2 未実施項目（YouTube/X の RUN_ANY_IN_BACKGROUND=ignore、Brave の active->working_set 変更）の採否",
+      "options": [
+        "A（推奨）: YouTube/X への RUN_ANY_IN_BACKGROUND=ignore を適用し、Brave はバックグラウンド再生/DL影響を見て active(10) 維持か working_set(20) かを1項目ずつ検証する",
+        "B: 既に YouTube/X が rare(40) のため Phase 2 の追加制限は当面見送り、自作アプリ active 維持確認のみ行う"
+      ]
+    },
+    {
+      "id": "DEC-P9O-03",
+      "topic": "Phase 3（アニメーション0.5x・常用アプリ speed-profile 再コンパイル）の実施要否",
+      "options": [
+        "A: アニメーション 0.5x と常用アプリ speed-profile を適用する（可逆・非破壊）",
+        "B: Phase 3 は見送り、通信・電池制御（Phase 1/2）のみに留める"
+      ]
+    },
+    {
+      "id": "DEC-P9O-04",
+      "topic": "端末UIでの 5G→4G 固定（OCN + povo2.0 デュアルSIM環境）の実施要否",
+      "options": [
+        "A: ユーザーが端末設定UIから手動で 4G 固定を試し、VoLTE・発着信に問題ないか確認する",
+        "B: 現行の 5G 自動のまま運用する"
+      ]
+    }
+  ],
+  "blockers": [],
+  "commits": []
+}
