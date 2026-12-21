@@ -1,0 +1,42 @@
+{
+  "schema": "exchange/1",
+  "kind": "result",
+  "project": "sakiyomi",
+  "from": "claude",
+  "task_id": "sakiyomi-legacy-cleanup-and-v5-arch-2026-12-22-receipt",
+  "status": "done",
+  "decisions_needed": [],
+  "summary_ja": "1) Gemini新規1件（2026-12-22 02:20 JST legacy-cleanup-and-v5-arch）を受領・検算。\n2) 数値訂正: 試行は12,700ではなく最終13,485件、3ゲート通過0・ホールドアウト残6/20は一致。\n3) L-1/L-3はStage0・Exp-C1天井で一部実施済み、signal/2薄型化等は記録のみで本番変更なし。",
+  "metrics": {
+    "trials_final": {
+      "value": 13485,
+      "n": 13485,
+      "period": "discovery 2026-01..08",
+      "unit": "trials"
+    },
+    "holdout_budget_remaining": {
+      "value": 6,
+      "n": 20,
+      "period": "2026-09..12 holdout (sealed)",
+      "unit": "queries_remaining_of_20"
+    }
+  },
+  "artifacts": [
+    {
+      "path": "replies/sakiyomi/2026-12-22-gemini-sakiyomi-legacy-cleanup-and-v5-arch.result.json",
+      "sha256": "dc620c88683f26f7d5d2137df037d0086e128161024e8f15456f7e7bc234d36e"
+    }
+  ],
+  "verification": [
+    {
+      "cmd": "wc -l results.jsonl; Drive list both IDs; git pull",
+      "exit_code": 0,
+      "detail": "GitHub新規なし、同名Drive空/router対象外。confidence=max(p,1-p)は同値混入の既知欠陥がありagy厳密ラベルを正とする。"
+    }
+  ],
+  "notes": [
+    "本番Worker v4.17.5・アプリv4.19.0無変更、ホールドアウト照会なし",
+    "Exp-C1天井到達で1m+metrics探索終了済み、failure_ledger構築済み",
+    "v5 signal/2・IScorer・feature storeは将来候補として記録のみ、着手はユーザー指示待ち"
+  ]
+}
