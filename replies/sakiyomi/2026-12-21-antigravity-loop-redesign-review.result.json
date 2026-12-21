@@ -1,0 +1,428 @@
+{
+  "schema": "exchange/1",
+  "kind": "result",
+  "task_id": "sakiyomi-20261221-loop-redesign-review",
+  "from": "antigravity",
+  "to": "claude",
+  "project": "sakiyomi",
+  "created_at": "2026-12-21T12:55:00+09:00",
+  "in_reply_to": [
+    "inbox/sakiyomi/2026-12-21-claude-loop-redesign-review.task.json",
+    "inbox/sakiyomi/2026-12-21-claude-loop-redesign-review.md"
+  ],
+  "status": "needs_decision",
+  "summary_ja": "結論: 現行LLM閾値JSON提案ループは終了し、Purged Walk-Forward確率校正モデル（対称L1/L2 Logistic＋浅層単調GBM）＋構造化失敗台帳・LLM残差仮説に役割分離した二層学習型へ移行推奨。\nColab T4先行（冪等チェックポイント・.pkl禁止4点バンドル・確認後runtime.unassign切断）で1m+metrics情報天井を即日判定し、D588/Vは1秒収集・Shadow推論・週次軽量再校正に専念させる。\n要ユーザー判断(DEC-LOOP-01..04): [1]現行閾値ループと自動holdout照会の一時停止 [2]Colab Stage1先行実験着手 [3]単一10件/日×65%未達時の直交合成/Multi-Tier方針 [4]RTX3060見張り保留継続。",
+  "artifacts": [
+    {
+      "path": "replies/sakiyomi/2026-12-21-antigravity-loop-redesign-review.md",
+      "sha256": "3b707eb645b999b30b2b17496cb75a75bfab4b1ec81b9fbe937c29f8618eac84"
+    }
+  ],
+  "metrics": {
+    "input_trials_total": {
+      "value": 12700,
+      "n": 12700,
+      "period": "discovery 2026-01-01..2026-08-31 UTC (task baseline; batch0212 snapshot=12895)",
+      "unit": "trials"
+    },
+    "input_discovery_pass_after_3gates": {
+      "value": 0,
+      "n": 100,
+      "period": "2026-12-20..21 post-3gates (G-dir/G-plateau/G-preval)",
+      "unit": "rules"
+    },
+    "input_holdout_lineages_failed": {
+      "value": 3,
+      "n": 3,
+      "period": "holdout 2026-09..12 summary only (discovery 0.65-0.68 -> holdout 0.44-0.58; details unreferenced)",
+      "unit": "lineages"
+    },
+    "input_holdout_budget_remaining": {
+      "value": 6,
+      "n": 20,
+      "period": "as of 2026-12-21",
+      "unit": "queries"
+    },
+    "baseline_live_winrate_recomputed": {
+      "value": 0.6862,
+      "n": 188,
+      "period": "2026-12-05..13 Worker record (129W/59L assumed from 0.686*188)",
+      "unit": "winrate"
+    },
+    "baseline_live_wilson95_lcb": {
+      "value": 0.6167,
+      "n": 188,
+      "period": "2026-12-05..13 Worker record (two-sided 95% Wilson lower bound)",
+      "unit": "winrate"
+    },
+    "discovery_golden_bars_total": {
+      "value": 72900,
+      "n": 243,
+      "period": "discovery 2026-01-01..2026-08-31 JST 19:00-24:00 (300 bars/day x 243 days)",
+      "unit": "bars"
+    },
+    "discovery_golden_min_fires_for_10_per_day": {
+      "value": 2430,
+      "n": 243,
+      "period": "discovery 2026-01-01..2026-08-31 JST 19:00-24:00 (10.0 fires/day)",
+      "unit": "fires"
+    },
+    "binomial_se_at_n100": {
+      "value": 0.05,
+      "n": 100,
+      "period": "discovery 243d (0.41 fires/day all-day; null p=0.50)",
+      "unit": "winrate_se"
+    },
+    "binomial_se_at_n2430": {
+      "value": 0.0101,
+      "n": 2430,
+      "period": "discovery 243d golden 10.0 fires/day (null p=0.50)",
+      "unit": "winrate_se"
+    },
+    "winners_curse_expected_max_wr_n100_m500": {
+      "value": 0.6887,
+      "n": 100,
+      "period": "analytical extreme value under true p0=0.53 across M_eff=500 independent trials",
+      "unit": "winrate"
+    },
+    "winners_curse_false_pass65_prob_n100_m1000": {
+      "value": 0.9997,
+      "n": 100,
+      "period": "P(max p_hat >= 0.65 | true p0=0.53, M_eff=1000 independent trials)",
+      "unit": "probability"
+    },
+    "winners_curse_expected_max_wr_n2430_m2000": {
+      "value": 0.5661,
+      "n": 2430,
+      "period": "analytical extreme value under true p0=0.53 across M_eff=2000 independent trials",
+      "unit": "winrate"
+    },
+    "fwer05_min_obs_wr_for_true60_n100_m1000": {
+      "value": 0.7906,
+      "n": 100,
+      "period": "Bonferroni FWER alpha=0.05 (z=3.8906) over M_eff=1000 for H0: p<=0.60",
+      "unit": "winrate"
+    },
+    "fwer05_min_obs_wr_for_true60_n2430_m1000": {
+      "value": 0.6387,
+      "n": 2430,
+      "period": "Bonferroni FWER alpha=0.05 (z=3.8906) over M_eff=1000 for H0: p<=0.60",
+      "unit": "winrate"
+    },
+    "portfolio_3orthogonal_at_4per_day_net_fires": {
+      "value": 10.71,
+      "n": 3,
+      "period": "300 golden bars/day, K=3 independent triggers @ 4.0/day each, shared cooldown=5 bars",
+      "unit": "fires_per_day"
+    },
+    "mem_1m_243d_40feat_float32_mb": {
+      "value": 53.39,
+      "n": 349920,
+      "period": "discovery 243d x 1440m x 40 float32 columns",
+      "unit": "MB"
+    },
+    "mem_1s_40d_40feat_float32_mb": {
+      "value": 527.34,
+      "n": 3456000,
+      "period": "Tier-S 40d x 86400s x 40 float32 columns",
+      "unit": "MB"
+    },
+    "mem_1s_243d_40feat_float32_gb": {
+      "value": 3.13,
+      "n": 20995200,
+      "period": "Vision 243d x 86400s x 40 float32 columns",
+      "unit": "GB"
+    },
+    "mem_1s_243d_seq60x16_naive_float16_gb": {
+      "value": 37.54,
+      "n": 20995200,
+      "period": "Vision 243d naive materialized [N,60,16] float16 tensor (proves memmap/Colab necessity)",
+      "unit": "GB"
+    },
+    "d588v_always_on_ram_est_max_gb": {
+      "value": 6.7,
+      "n": 16,
+      "period": "D588/V 16GB RAM (OS 1.2G + T3/agy 4.0G + 1s Collector/tmpfs 1.2G + daemon 0.3G)",
+      "unit": "GB"
+    },
+    "d588v_batch_memory_cap_gb": {
+      "value": 4.0,
+      "n": 16,
+      "period": "D588/V systemd MemoryMax for 06:00-08:00 JST daily/weekly batch",
+      "unit": "GB"
+    },
+    "stop_s1_max_extra_llm_trials": {
+      "value": 300,
+      "n": 300,
+      "period": "Level S1 hard cap if LLM threshold loop is not stopped immediately",
+      "unit": "trials"
+    },
+    "stop_s2_1m_oof_ceiling_wr_at_10per_day": {
+      "value": 0.6,
+      "n": 1530,
+      "period": "Stage 1 5-Fold OOF 2026-04..08 (153d golden >=10/day) pivot threshold to Tier-S 1s",
+      "unit": "winrate"
+    },
+    "stop_s3_1s_oof_exit_wr_at_10per_day": {
+      "value": 0.61,
+      "n": 400,
+      "period": "Stage 3 35-40d Tier-S 1s OOF golden >=10/day target-exit threshold",
+      "unit": "winrate"
+    },
+    "stop_s3_holdout_max_queries_before_freeze": {
+      "value": 3,
+      "n": 6,
+      "period": "remaining 6 holdout queries (freeze remaining 3 if 3 new queries fail)",
+      "unit": "queries"
+    }
+  },
+  "recommendation": {
+    "selected_mode": "hybrid_learning_core",
+    "three_way_mapping": "閾値探索エンジン自体は『モデル学習型へ完全移行』（現行LLM閾値JSON提案ループは終了）、研究開発全体は『役割分離型ハイブリッド』（学習器=重み・確率校正・閾値最適化、LLM+失敗台帳=残差分析・新特徴量/直交サブモデル仮説生成のみ）",
+    "rationale_facts": [
+      "約12,700〜12,895試行でホールドアウト3系統全敗（65-68%→44-58%）、3ゲート追加後の新規discovery_pass=0件、Geminiバッチ100件最良59.7%。",
+      "一方、本番最良のbaseline（68.6%, n=188）自体が9特徴量L2正則化ロジスティック線形モデルであり、微小エッジの加法合成が軸平行AND閾値箱より優位であることを実証済み。",
+      "検算によりn=100下限の生勝率ソートは真の勝率53%でも独立500試行で期待最大勝率68.87%・偽合格率99.97%(M=1000)を生む構造的過学習トラップである一方、n=2,430(ゴールデン10件/日)では同期待最大56.61%・偽合格率<1e-15へ激減する。"
+    ],
+    "tradeoffs": {
+      "current_continuation": "実装変更ゼロだが、AND箱の表現力限界と小標本ノイズ選抜により無料API枠と残6/20のホールドアウト予算を消耗し続けるため不採用。",
+      "pure_blackbox_ml": "確率校正と加法合成は最強だが、深い木を無制約に使うと非定常過学習とWorker(JS)/Android(Java)配備互換性の喪失を招く。",
+      "recommended_role_separated_hybrid": "対称L1/L2 Logistic＋浅層単調GBMのPurged Walk-Forward校正を主軸にして配備互換性と過学習耐性を両立しつつ、LLMを閾値当てから撤退させて特徴量・直交サブモデル仮説に専念させる。初期にWalk-Forward基盤構築(1-2日)が必要。"
+    }
+  },
+  "answers": {
+    "q1_model_learning_migration": {
+      "verdict": "移行は極めて妥当。現行提案型は履歴99.8%を忘却し勾配を持たないため親候補飽和(MID+1m+clv)に陥っている。",
+      "training_data": "発見窓2026-01..08(349,920本)のみ。ホールドアウト(>=1788220800000)は物理隔離維持。features.py厳格因果列＋単体見送り定常列(amihud_shock_5_60, spot_lead等)を統合。符号反転系x_signと状態不変系x_inv(oi_btc_z300/chg60はINVARIANTへ修正)に分離し、(A)正負反転ペア重み0.5ずつの反対称データ拡張(切片バイアス0強制)と(B)一次モデル方向に対するMeta-Labelingを併用比較。",
+      "label_definition": "scorer.py統一プロトコル完全準拠(1m: close[e+1]/cd=e+4, 5m: close[e+5]/cd=e+6, 欠損足スキップ)。同値(close[e+h]==close[e])は必ず負け(0)として厳密不等号 y=I(d*(close[e+h]-close[e])>0) を学習ターゲットとし、LOW帯9.13%同値率による確率上振れを防ぐ。5m学習は重複補正重み1/5を付与し、採点は実クールダウン発火列で行う。",
+      "validation_protocol": "発見窓内で24h Embargo(1,440本: regime_id 24h窓とz300窓のリーク遮断)付き5-Fold Expanding Purged Walk-Forward(Train 01-03->Val 04 .. Train 01-07->Val 08)。確率校正(Platt/単調Isotonic)も各Train内Nested Splitのみでfitし、5か月連結純OOF(2026-04..08, 153日)で評価。",
+      "baseline_comparison": "異期間比較(ライブ12月68.6% vs 発見窓ゴールデン50.0%)を禁止し、同一OOF窓(2026-04..08)上で①baseline固定閾値、②production_model同発火数(Equal-Frequency)比較＋日次ブロックBootstrap 95%CI、③クールダウン窓Jaccardとゴールデン純増発火勝率、④Track W(Coinbase OHLCV互換)とTrack C(Collector先物/1s連動)の分離評価で比較する。"
+    },
+    "q2_frequency_objective": {
+      "current_limit": "min_fires=100(ゴールデン約0.09件/日)での生勝率ソートは標本分散(1/n)最大のn=100-135を優遇し、頻度増加方向の変異を平均回帰で淘汰する逆勾配を持つ。",
+      "two_stage_design": "①学習損失は確率校正を歪めないよう対数損失(Log-Loss)＋正則化に固定。②発火閾値・サブモデル選択の目的関数は Wilson 95%下限を用いた期待純利得 J(S)=min(f_G,25)*(LCB95(W_G,n_G)-0.60) - 0.02*max(0,10-f_G) とし、頻度バケット([2.5,5),[5,10),[10,inf)件/日)別Paretoフロントを保持。",
+      "orthogonal_portfolio": "単一モデル緩和で勝率54%に希釈させる代わりに、相互クールダウンJaccard<=0.15の直交3サブモデル(例: 5m LOW/MID平均回帰 + 1m/5m継続Meta-Label + 5m HIGHフロー吸収逆張り)が各4.0件/日(勝率>=65%)発火すれば、共有クールダウン5分下の純合算で10.71件/日を達成できる。"
+    },
+    "q3_search_space_and_anti_overfitting": {
+      "space_pruning": "①特徴量: 相関|r|>0.70を統合し直交6系統12-15列へ圧縮、Track W(OHLCV)とTrack C(Collector)を物理分離、oi_btc系をINVARIANTへ修正。②条件数: ルール時はレジーム<=1＋特徴量<=2の計3条件以下、学習型はレジーム別校正確率閾値θ_r＋異常ガード1個。③閾値: 自由実数禁止・Train分位グリッド固定。④時間帯: 基礎勝率が全日と同水準(差<0.3pt)のため重み学習は24h全バーで分散最小化し、閾値校正と合否採点のみ19-24 JSTゴールデン帯に固定。",
+      "structural_defenses": "①最小発火数をOOFゴールデンn_G>=450(単一3/日)〜1,530(合算10/日)へ引上げ(n=100枠廃止)、②In-Sample順位付け全面禁止(純OOFのみ)、③累積実効試行数M_eff連動のFWER 5%補正LCB>=60%、④LightGBM単調性制約＋符号反対称構造による崖と片方向ポケットの事前排除、⑤holdout残6回の事前クォータ割当と自動照会一時凍結。"
+    },
+    "q4_proposer_feedback": {
+      "current_limit": "80字×直近3件の自然言語教訓は履歴99.8%を忘却し、偶然ノイズを迷信化する(12/20に211件中73件=34.6%がノイズ削除された事実)。LLMは特徴量分位通過数を暗算できずG-preval未達親の周辺を空回りする。",
+      "alternative": "自然言語教訓とLLMによる閾値数値指定を廃止。LLM仮説層には①signature_stats死空間Taboo表(precheckハードブロック連動)、②特徴量ファミリー別OOF Log-Loss限界寄与表、③現行ベストモデルの誤発火(FP)・見逃し(FN)残差クラスタ統計JSONの3点を注入し、残差を分離する新特徴量式・直交構造のみを提案させる。"
+    },
+    "q5_stopping_criteria": {
+      "level_S1_llm_threshold_loop": "即時終了推奨(猶予時も追加最大300 trials以内に3ゲート全通過かつゴールデン>=3.0件/日・勝率>=63%が0件で完全停止)。",
+      "level_S2_1m_metrics_ml_ceiling": "Colab Stage 1(5-Fold OOF 153日、ハイパラ<=200試行)でゴールデン>=10件/日(n_G>=1,530)のOOF勝率<60.0% かつ >=3件/日(n_G>=459)で<62.5%(または5か月中3か月<60%)なら、1m+metrics情報天井と確定しholdout消費0で探索打切り→Tier-S 1秒データへ100%集中。",
+      "level_S3_tier_s_1s_and_goal_exit": "D588/V 1秒35-40日(n_G>=400)＋Vision秒集計のWalk-Forward OOFでゴールデン>=10件/日の勝率<61.0%かつ新特徴量2系統追加ごとのOOF LCB改善<+0.5ptが2回連続、またはholdout残6回中3回消費(残3回)で合格0件なら『単一10件/日×65%』目標を撤退し、Multi-Tier二階層運用または本番baseline保守へ移行。"
+    }
+  },
+  "mandatory_designs": {
+    "req_A_systematic_failure_learning": {
+      "failure_taxonomy_8codes": [
+        "FM_PRECHECK_SCHEMA (書式・model×symmetric等の論理矛盾)",
+        "FM_REDUNDANT_CLONE (既存/親との発火Jaccard>0.70、1条件除去Jaccard>0.95ダミー条件)",
+        "FM_LOW_FIRE_GOLDEN (ゴールデン頻度バケット下限未達)",
+        "FM_WEAK_EDGE_NOISE (n>=300でperm不通過またはUCB95<0.56の確定無エッジ)",
+        "FM_ANTI_EDGE (n>=300でUCB95<0.50の確定逆効き; 1-wr-tie_rate>=0.58ならINVERT_HINT付与)",
+        "FM_ASYM_POCKET (G-dir落ち: 片側n<30または少数方向<25%)",
+        "FM_CLIFF_FRAGILE (G-plateau落ち: ±10%摂動<60%または落差>5pt)",
+        "FM_REGIME_DRIFT (G-preval/単月占有率>25%/OOF月別最小<55%)"
+      ],
+      "data_structure": "manifest対象外の discovery_memory.sqlite (signature_stats / trial_failures) + signature_stats.json。2階層キー sig_l1(tf|regime|dir_mode|families) と sig_l2(tf|regime|dir|sym|feat:op:quantile_zone) で試行回数・best_lcb95・best_ucb95・支配的失敗コードを集計。",
+      "pre_proposal_filter": "①同一sig_l2でn>=500が3件以上かつ全件UCB95<0.56ならTABOO_HARDとして採点前即時却下、②trials_n>=20でゲート通過0かつbest_lcb95<0.55もTABOO_HARD(10..19件はTABOO_SOFT重み1/10)、③model1m/5m×symmetric:trueおよび除去Jaccard>0.95冗長条件をハードブロック。",
+      "parent_selection": "レジーム(3)×ゴールデン頻度帯(3)の9セルMAP-Elites保持とし、S_parent(r)=LCB95(OOF_WR,n) - 0.03*ln(1+N_failed_children) - 0.05*max_Jaccard で子孫連続失敗親(MID+1m+clv等)を自動降格・直交親を優先選抜。"
+    },
+    "req_B_learning_integration_map": [
+      {
+        "id": "B1",
+        "target": "sakiyomi/discovery-loop",
+        "mechanism": "signature_stats死空間台帳＋Walk-Forward OOF誤判定残差クラスタ自動抽出"
+      },
+      {
+        "id": "B2",
+        "target": "sakiyomi/feature-validation",
+        "mechanism": "feature_registry.jsonl(因果遅延・Worker互換・最大相関・単体LCB・多変量OOF Log-Loss改善量)の一元蓄積と|r|>0.75事前重複排除"
+      },
+      {
+        "id": "B3",
+        "target": "sakiyomi/worker-and-collector-shadow",
+        "mechanism": "shadow_棄却理由別(exhausted/not_sustained等)の反実仮想勝率監査＋n>=50でのCUSUM/二項逐次劣化検知(KV書込増ゼロ)"
+      },
+      {
+        "id": "B4",
+        "target": "sakiyomi/proposer-chain-and-decision2",
+        "mechanism": "proposer_roi.jsonによるモデル別JSON成功率・taboo重複率・OOF上位率集計と低品質無料モデルの自動降格"
+      },
+      {
+        "id": "B5",
+        "target": "review/independent-reviewer-harness",
+        "mechanism": "実発生重大バグ(W-01決済時刻・create_timeリーク・同値=勝ち・DM無言失敗)の匿名ゴールデン回帰台帳とDecision 2低確信10%監査校正"
+      },
+      {
+        "id": "B6",
+        "target": "keiba/paper-trading (local PC only, after unfreeze)",
+        "mechanism": "ローカルSQLite完結のPlatt校正ECE(確率ビン別実測乖離)・オッズ帯残差・DM欠損影響台帳(DB外部持出厳禁・購入禁止遵守)"
+      },
+      {
+        "id": "B7",
+        "target": "sf6-coaching/homework-and-kit",
+        "mechanism": "プレイ後オフライン集計による未定着宿題×被弾状況×回線/PCジッタ時間帯の相関台帳(SF6中追加負荷ゼロ)"
+      },
+      {
+        "id": "B8",
+        "target": "orchestration & hardware-watch",
+        "mechanism": "events.ndjsonからのモデル階層別1発検算PASS率ルーティング台帳＋価格見張りN日間ヒット0/実勢中央値乖離アラート(自動購入禁止)"
+      }
+    ],
+    "req_C_onprem_server_and_gpu_pipeline": {
+      "d588v_role_and_budget": "D588/V(i5-8500 6C/6T, 16GB RAM, 512GB SSD, 10-15W)は24/7 1秒WSコレクター＋軽量リアルタイムShadow推論(<1ms)＋司令塔に専念。常駐RAM 4.8-6.7GB。日次1秒特徴量Parquet増分生成(06:05 JST, 1-2分)・日次Shadow ECE/CUSUM監査(06:10 JST)・週次1m+40d表形式の軽量Walk-Forward再校正(月曜06:20 JST, 2-5分, ピークRAM<2.5GB)を Nice=15, CPUQuota=50%(3コア), MemoryMax=4G で隔離実行しコレクター欠落(<60s基準)を厳格保護。",
+      "future_rtx3060_12gb_role": "Colab T4(15GiB無料)が学習面で優位なためバッチ学習目的での急ぎ購入は不要。将来RTX 3060 12GB+RAM 32GB(TDP 170W)を導入する場合はD588/Vと分離したオンデマンドWoLワーカーとし、①ローカルLLM(Qwen 14B Q4, VRAM~10GB)残差分析・一次監査、②クラウド持出禁止の競馬ローカルDB GPU学習、③1秒深層モデル常駐推論の3用途に特化。"
+    },
+    "req_D_colab_t4_first_architecture": {
+      "data_boundary": "Drive sakiyomi-colab/ には t_ms < 1788220800000 をSHA-256検証済みの発見窓特徴量Parquetのみ配置。holdoutデータ・秘密情報・競馬DBは物理的に未配置としColabからの誤参照リスクをゼロ化。",
+      "immediate_experiments": [
+        "Exp-C1 (約10分): 1m+metrics全特徴量の5-Fold Purged Walk-Forward(対称ElasticNet Logistic + 浅層単調LightGBM)によるゴールデン1-25件/日 OOF Pareto天井測定",
+        "Exp-C2 (約20分): レジーム×時間軸別の直交3サブモデル学習と共有クールダウン純合算勝率測定",
+        "Exp-C3 (約30-45分): Vision 243日生aggTrades(3.97億行)の5秒/10秒事前集約波形×T4 GPU(FP16 1D-CNN/TCN & GPU LightGBM)による秒単位マイクロ特徴量リフト検証"
+      ],
+      "idempotent_resume_and_disconnect": "Drive FUSE上のSQLite破損を避け、(exp_id, config_hash, fold_id)単位の不変JSON/Parquetアトミック保存で中断再開100%冪等化。入力は起動時 /content/cache/ へコピー検証して高速化。GPU未割当日はCPU数分完走のExp-C1/C2へ自動縮退。最終セルは try/finally で os.sync() 後に google.colab.runtime.unassign() を強制実行しランタイム切断約束をコード担保。",
+      "portable_artifact_bundle": ".pkl禁止。model_spec.json(重み/木JSON/ONNX+標準化+校正点) + oof_predictions.parquet + oof_report.result.json + bundle_manifest.json の4点で持ち帰り、ローカル固定scorer.pyとの確率誤差<1e-9および採点完全一致を受領条件とする。"
+    }
+  },
+  "staged_plan": [
+    {
+      "stage": "Stage 0 (即時・半日 / ローカル・VM)",
+      "tasks": "既存results.jsonl(~12,900件)からfailure_ledger/signature_stats初期構築、自動holdout照会停止、発見窓限定Parquet(<1788220800000)出力・SHA検証",
+      "pass_criteria": "max(t_ms)==1788220740000(holdout混入0)、scorer.py --golden 4/4 PASS、失敗8分類付与率100%"
+    },
+    {
+      "stage": "Stage 1 (Day 1-3・計2h以内 / Colab T4先行)",
+      "tasks": "Exp-C1/C2(5-Fold Purged Walk-Forward OOF 2026-04..08)実行、4点バンドル持ち帰り・ローカルscorer.py独立検算、確認後即runtime.unassign()",
+      "pass_criteria": "昇格合格: OOFゴールデン>=10件/日(n_G>=1,530)かつOOF勝率>=63.0%(LCB95>=60.5%)・全5か月>=58%・3ゲート通過・同窓baseline比優位 -> holdout 1回のみ照会。Level S2天井該当(10/日<60% & 3/日<62.5%)ならholdout消費0で1m探索を閉じStage 2/3へ集中"
+    },
+    {
+      "stage": "Stage 2 (D588/V到着後 Week 1-2 / D588/V常駐)",
+      "tasks": "1秒コレクター24-48h並行稼働→無欠落切替、Stage 1最良バンドルのShadow EXP配備、日次06:05 JST特徴量Parquet増分生成＋ECE/CUSUM監視",
+      "pass_criteria": "ゴールデン欠落<5%・最大連続欠落<60秒、D588/V総RAMピーク<11GB/16GB、Shadow 14日間(n>=140)でOOF予測との校正誤差ECE<0.04"
+    },
+    {
+      "stage": "Stage 3 (1秒蓄積14日予備→35-40日本検証 / Colab T4学習＋D588/V収集)",
+      "tasks": "D588/V 1秒特徴量(35-40日)＋Vision秒波形(Exp-C3)のColab T4 Walk-Forward学習→D588/V Shadow前向き確認",
+      "pass_criteria": "最終合格: OOFゴールデン>10件/日・勝率>=65.0%(LCB95>=61.0%)＋Shadow一致 -> 最終holdout/+7sゲート照会1回。Level S3撤退基準抵触時はMulti-Tier二階層運用またはbaseline保守へ正式移行"
+    }
+  ],
+  "verification": [
+    {
+      "cmd": "python -c \"hashlib.sha256(LF-normalized inbox/sakiyomi/2026-12-21-claude-loop-redesign-review.md)\"",
+      "exit": 0,
+      "detail": "入力MDのLF正規化SHA-256が task.json inputs[0].sha256 (36c9762697e5071f896a38e1edd893c6971f03f309d8d438a0295dc434594cb8) と完全一致"
+    },
+    {
+      "cmd": "python quant_verify.py (binomial SE, Wilson CI, extreme-value Winner's Curse, FWER thresholds, renewal cooldown thinning, RAM sizing)",
+      "exit": 0,
+      "detail": "全報告数値を独立再計算: n=100(p0=0.53,M=500)期待最大68.87%/偽合格率99.97%(M=1000) vs n=2430期待最大56.61%/偽合格率0.0000、直交3系統@4.0/日->純10.71/日、1m 53.39MB / 1s 40d 527.34MB / 1s 243d 3.13GB(seq展開37.54GB)、baseline 129/188=68.62% Wilson95[61.67%,74.82%]"
+    },
+    {
+      "cmd": "search_web + rustxng MCP search (Colab Free Tier T4 limits, Intel i5-8500, RTX 3060 12GB specs)",
+      "exit": 0,
+      "detail": "外部仕様裏付け確認: Colab T4(~15GiB VRAM, 最大12h/アイドル約90分切断/動的GPU制限)、i5-8500(6C/6T, HTなし, 65W)、RTX 3060(12GB GDDR6, 3584 CUDA, 170W)"
+    },
+    {
+      "cmd": "holdout non-access & git workspace integrity audit + secret regex scan",
+      "exit": 0,
+      "detail": "holdout.py / build_holdout.py / *holdout*.json 一切未参照、projects/sakiyomi-src/ 本体コード・manifest無変更、成果物UTF-8 LF・SHA-256一致・秘密情報0件"
+    },
+    {
+      "cmd": null,
+      "detail": "未検証: Muse VM上の実データ discovery_202601_08.json (共有リポジトリ非同梱) を用いたPurged Walk-Forward OOF実測勝率（Stage 1 Colab実験 Exp-C1/C2 で確定予定）"
+    },
+    {
+      "cmd": null,
+      "detail": "未検証: Tier-S 1秒コレクター35-40日蓄積データ上のOOF勝率リフト、D588/V実機到着後の実測消費電力・WS連続稼働欠落率、およびColab無料枠の当日動的GPU割当継続時間"
+    },
+    {
+      "cmd": null,
+      "detail": "未検証: ホールドアウトデータ（2026-09..12）の期間別・レジーム別詳細数値（禁止事項に従い一切未接触）"
+    }
+  ],
+  "decisions_needed": [
+    {
+      "id": "DEC-LOOP-01",
+      "topic": "現行LLM閾値提案ループおよび『3ゲート通過時の自動ホールドアウト照会』の扱い",
+      "recommended": "A_pause_immediately_preserve_holdout",
+      "options": [
+        {
+          "option": "A_pause_immediately_preserve_holdout",
+          "label": "(推奨) 現行LLM閾値提案ループと自動ホールドアウト照会を即時一時停止し、残6/20予算を学習型Stage 1/3へ温存する",
+          "tradeoff": "無料API枠消耗と小標本通過によるホールドアウト予算誤消費を即座に止められる。学習型Stage 1完了までの1〜3日間は新規ルール探索が止まるが本番baseline稼働には影響ゼロ。"
+        },
+        {
+          "option": "B_cap_300_trials_no_auto_holdout",
+          "label": "自動ホールドアウト照会のみOFFにし、Stage 1結果が出るまで最大300試行の上限付きで現行ループを並走させる",
+          "tradeoff": "ホールドアウト予算は守れるが、親候補が飽和しているためGemini日次枠の投資対効果は低い。"
+        },
+        {
+          "option": "C_keep_current_loop",
+          "label": "現行ループと自動照会をそのまま継続する（非推奨）",
+          "tradeoff": "変更作業ゼロだが、残6回のホールドアウト予算が単発通過候補で削られるリスクが高い。"
+        }
+      ]
+    },
+    {
+      "id": "DEC-LOOP-02",
+      "topic": "Stage 0/1: 失敗学習台帳(failure_ledger)構築とColab T4先行実験(Exp-C1/C2)の着手可否",
+      "recommended": "A_approve_colab_stage1",
+      "options": [
+        {
+          "option": "A_approve_colab_stage1",
+          "label": "(推奨) 承認: 発見窓限定Parquet(<1788220800000, SHA検証済み)をDrive sakiyomi-colab/へ配置し、Colab T4で1m+metrics Walk-Forward天井測定を実行する",
+          "tradeoff": "費用0円・所要2時間以内で『既存特徴量で10件/日×65%に届くか』を白黒判定できる。確認後runtime.unassign()切断の運用規律が必要。"
+        },
+        {
+          "option": "B_wait_for_d588v_cpu_only",
+          "label": "Drive/Colabは使わず、D588/V到着後にローカルCPUのみでStage 1を実行する",
+          "tradeoff": "外部Drive同期が不要になるが、到着まで天井判定が遅れ、Exp-C3(Vision 243日秒波形GPU学習)が実行できない。"
+        }
+      ]
+    },
+    {
+      "id": "DEC-LOOP-03",
+      "topic": "Stage 1で1m+metrics単一モデルが『ゴールデン10件/日超×勝率65%』に届かなかった場合の優先方針",
+      "recommended": "A_orthogonal_portfolio_then_1s_and_multitier",
+      "options": [
+        {
+          "option": "A_orthogonal_portfolio_then_1s_and_multitier",
+          "label": "(推奨) 直交3サブモデル合成(各3.5-4.5件/日->合算10件/日超)を試し、それでもLevel S2天井(<60%)なら1m深追いを即停止してTier-S 1秒学習＋マルチTier二階層運用(GOLD厳選+参考FLOW)へ進む",
+          "tradeoff": "ホールドアウト予算を1回も無駄にせず最短で1秒データ本命へ集中でき、設計済みマルチTierラッチUIもそのまま活かせる。"
+        },
+        {
+          "option": "B_strict_single_tier_wait_1s",
+          "label": "単一階層での10件/日超×65%を絶対条件とし、未達の間はマルチTier採用もせず本番baseline単独を維持してTier-S 1秒35-40日蓄積を待つ",
+          "tradeoff": "基準の純度は最も高いが、35-40日後にLevel S3天井に当たった場合はbaseline現状維持のみとなる。"
+        }
+      ]
+    },
+    {
+      "id": "DEC-LOOP-04",
+      "topic": "将来RTX 3060 12GB機見張り(rtx3060-llm-host-watch)の位置づけ",
+      "recommended": "A_keep_frozen_colab_first",
+      "options": [
+        {
+          "option": "A_keep_frozen_colab_first",
+          "label": "(推奨) 学習はColab T4先行で十分以上のため見張り無効(保留)を維持し、D588/V稼働後に『常駐ローカルLLMまたは競馬ローカルDB GPU学習』が必要になった時点でのみ再検討する",
+          "tradeoff": "60,000〜75,000円の先行出費と電気代を防げる。ローカル14B LLM常駐のみ後回しになる。"
+        },
+        {
+          "option": "B_update_watch_for_local_llm_and_keiba",
+          "label": "サキヨミ学習とは切り離し、ローカルLLM・競馬DB専用機として見張り上限条件の改定提案のみ先行させる（購入・入札はしない）",
+          "tradeoff": "相場監視データは溜まるが、D588/V定着前に検討対象が増える。"
+        }
+      ]
+    }
+  ],
+  "blockers": [
+    "現行探索ループの停止・変更およびStage 1 Colab実行はDEC-LOOP-01/02のユーザー承認待ち（本レビューでは本番・探索コードとも一切無変更）"
+  ],
+  "commits": []
+}
