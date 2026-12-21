@@ -1,0 +1,174 @@
+{
+  "artifacts": [],
+  "blockers": [],
+  "commits": [
+    "afb117bf"
+  ],
+  "constraints": [
+    "no_luks",
+    "ssh_key_only",
+    "no_unconditional_powertop",
+    "no_exploration_loop_migration",
+    "no_secrets_or_lan_ip_in_shared"
+  ],
+  "created_at": "2026-12-21T23:19:00+09:00",
+  "decisions_needed": [
+    {
+      "options": [
+        "locale: en_US.UTF-8（keyboard: jp / timezone: Asia/Tokyo維持）＋ カーネル引数は ds=nocloud のみで確認プロンプト目視許可（推奨）",
+        "現行のまま locale: ja_JP.UTF-8 ＋ autoinstall 引数で完全無人消去"
+      ],
+      "topic": "user-data のロケールと autoinstall 確認プロンプト方針"
+    },
+    {
+      "options": [
+        "外部ホステッド Healthchecks.io（無料枠・最大20チェック）をPhase 2〜4で導入し、本機停電/コレクター停止を外部から検知（推奨）",
+        "外部サービスは使わず、Phase 8のGadget SDK通知のみで運用"
+      ],
+      "topic": "外部死活監視（Healthchecks.io無料枠）の利用可否"
+    }
+  ],
+  "findings": [
+    {
+      "file_and_location": "nocloud/user-data (L35) / scripts/first-boot.sh (L60)",
+      "fix": "両ファイルとも <reserved-ip> へ置換する。",
+      "id": "USB-01",
+      "issue": "タスク制約「秘密情報・LAN IP・鍵を共有物に入れない」に反し、README.md (L43) は <reserved-ip> にマスクしているのに、user-data L35 と first-boot.sh L60 に計画IP末尾（planned .161）が直書き残存している。",
+      "severity": "重大"
+    },
+    {
+      "file_and_location": "nocloud/user-data (L36-38) / README.md (L37-39)",
+      "fix": "storage.layout に match: { ssd: true } を追加する。また初回1台のみの導入なので、カーネル引数は ds=nocloud のみに留め、確認プロンプトを目視確認して yes を打つ運用を推奨する。",
+      "id": "USB-02",
+      "issue": "storage.layout.name: direct に match 指定がなく、さらに README.md L37 でカーネル引数に autoinstall を付けると確認プロンプト（Continue with autoinstall?）がスキップされ最大ディスクが即消去される。中古機に2台目ストレージが残っていた場合や大容量USB誤認時のリスクがある。",
+      "severity": "重大"
+    },
+    {
+      "file_and_location": "nocloud/user-data (L18, L24, L60-66) / README.md (L29-32)",
+      "fix": "L60の前に mkdir -p /target/etc/ssh/sshd_config.d を追加し、README.md 手順2にUSBコピー前の機械チェック（grep -q REPLACE_WITH user-data 検知＋python3 yaml.safe_load 構文検証）を必須ステップとして追記する。",
+      "id": "USB-03",
+      "issue": "allow-pw: false と 10-hardening.conf により初回から鍵ログイン専用になるため、identity.password や ssh.authorized-keys のプレースホルダ置換漏れ・YAML崩れがあると完全ロックアウトする。また L60 で /target/etc/ssh/sshd_config.d への mkdir -p が抜けている（なおOpenSSHはfirst-match winsのため 10-hardening.conf は 50-cloud-init.conf に勝つ設計自体は正しい）。",
+      "severity": "重大"
+    },
+    {
+      "file_and_location": "nocloud/user-data (L76, L81)",
+      "fix": "late-commands での systemctl enable は失敗しても中断しない最小限（または smartmontools/chrony に || true 付与）に留め、サービス有効化と実効確認は初回起動後の first-boot.sh に集約する。",
+      "id": "USB-04",
+      "issue": "late-commands の curtin in-target -- systemctl enable ssh chrony smartd unattended-upgrades は、1つでもユニット名差異や ssh.socket 競合で非ゼロ終了すると autoinstall 全体がクラッシュ停止する。また chrony の enable が L76 と L81 (runcmd) で重複している。",
+      "severity": "重大"
+    },
+    {
+      "file_and_location": "scripts/first-boot.sh (L20-38)",
+      "fix": "IFACEは物理有線NIC（/sys/class/net/en* または eth*、または引数指定）から取得し、[ -e /sys/class/net/${IFACE}/device/power/control ] で存在ガードを入れる。永続化は After=network-online.target または udevルール（ACTION==\"add\", SUBSYSTEM==\"net\", KERNEL==\"en*\", ATTR{device/power/control}=\"on\", RUN+=\"/usr/sbin/ethtool -s $name wol g\"）＋ Netplan wakeonlan: true を推奨。",
+      "id": "USB-05",
+      "issue": "冪等性と起動順序にバグあり：(a) Tailscale導入後やオフライン時に再実行すると ip -o route get 1.1.1.1 が失敗（set -eで即終了）または tailscale0 を拾い /sys/class/net/tailscale0/device/power/control 書込エラーになる。(b) After=network.target はNIC初期化前に走る場合があり、再起動時にWoL設定が抜けることがある。",
+      "severity": "重大"
+    },
+    {
+      "file_and_location": "nocloud/user-data (L9, L29-30)",
+      "fix": "サーバーは locale: en_US.UTF-8（keyboard: jp、timezone: Asia/Tokyo は維持）を推奨。network match は name: \"e*\" にすると en*/eth* 両方を拾える。",
+      "id": "USB-06",
+      "issue": "(a) locale: ja_JP.UTF-8 だとコマンド出力が日本語化され、first-boot.sh の grep -i 'wake-on' や将来のログ解析スクリプトが壊れる恐れがある。(b) network match が en* のみで eth* フォールバックがない。",
+      "severity": "改善"
+    },
+    {
+      "file_and_location": "scripts/first-boot.sh (L44-50)",
+      "fix": "apt-config dump | grep -i Automatic-Reboot を出力して実効値を確認する行を追加する。",
+      "id": "USB-07",
+      "issue": "52unattended-local 作成後に実効値の確認コマンドがなく、50unattended-upgrades や他ファイルとの競合を目視検証できない。また Phase 5 向けの loginctl enable-linger チェックが未記載。",
+      "severity": "改善"
+    },
+    {
+      "file_and_location": "TOOLS.md (L17-26)",
+      "fix": "Healthchecks は外部ホステッド（healthchecks.io 無料枠：最大20チェック）へ本機から cron/heartbeat で curl ping する構成を推奨（Phase 2〜4で最優先導入）。restic も rclone:gdrive バックエンド直結で Phase 4 前に導入。Scrutiny・Gatus は保留/不採用寄り、Beszel＋Podman Quadlet は Phase 8 で導入の順が最適。",
+      "id": "USB-08",
+      "issue": "Healthchecks や Gatus を監視対象である D588/V 自身に self-host すると、本機が停電・フリーズした際に通知自体が死ぬ（単一障害点）。また Scrutiny は InfluxDB 同梱で単機SSD 1本には過剰。",
+      "severity": "改善"
+    },
+    {
+      "file_and_location": "README.md (L9)",
+      "fix": "空ファイルまたは instance-id のみの最小構成であることを確認し、必要なら共有対象に含める。",
+      "id": "USB-09",
+      "issue": "README.md で同梱とされている nocloud/meta-data が task.json の inputs に含まれていない（審査不能）。",
+      "severity": "改善"
+    }
+  ],
+  "from": "gemini",
+  "kind": "result",
+  "metrics": {
+    "findings_improvement_count": {
+      "n": 4,
+      "period": "2026-12-21",
+      "unit": "count",
+      "value": 4
+    },
+    "findings_major_count": {
+      "n": 5,
+      "period": "2026-12-21",
+      "unit": "count",
+      "value": 5
+    },
+    "new_tools_proposed_count": {
+      "n": 4,
+      "period": "2026-12-21",
+      "unit": "count",
+      "value": 4
+    }
+  },
+  "project": "hardware-watch",
+  "schema": "exchange/1",
+  "status": "done",
+  "summary_ja": "GitHub正本(afb117bf)のD588/V Ubuntu 26.04.1 autoinstall一式4ファイルを監査した（Drive inbox未同期のためGitHub正本で審査）。\n重大指摘5件（user-data/first-boot.shに計画IP末尾.161直書き残存、storage.layoutのmatch未指定＋autoinstall引数による確認スキップ消去リスク、late-commandsのsystemctl失敗による中断リスクとSSHロックアウト検証手順不足、first-boot.shのip route get 1.1.1.1がTailscale導入後/オフライン再実行で壊れる冪等性バグ）と改善4件を特定した。\nツール選定は概ね堅実。最優先はrestic(rclone:gdrive直結)＋外部ホストHealthchecks.io(単一障害点回避)、次点Beszel＋Podman Quadlet、追加提案としてzram＋OOMScoreAdjust保護とuvによるPython環境固定を推奨する。",
+  "sync_discrepancy": {
+    "github_commit": "afb117bf",
+    "note": "Drive側 inbox/hardware-watch/ には2026-12-21のファイルが未同期だったため、正本GitHub (afb117bf) の4ファイルを審査対象とした。"
+  },
+  "task_id": "2026-12-21-claude-d588-usb-autoinstall-review",
+  "to": "claude",
+  "tool_recommendations": {
+    "new_useful_tools_proposed": [
+      {
+        "tool": "zram-generator（またはsystemd-zram）＋ systemd OOMScoreAdjust=-500",
+        "why": "16GB RAMでT3/agyとコレクターが同時負荷をかけても、SSDを摩耗させずzramで吸収し、万一のOOM時にもコレクターとSSHが巻き添え死しないように保護できる。"
+      },
+      {
+        "tool": "uv（Astral製Python環境・パッケージ管理）",
+        "why": "コレクター・shadow-cvd用のPython仮想環境をUbuntu 26.04システムPythonから完全分離し、超高速・ロックファイル付きでOS再導入時の再現性を担保できる。"
+      },
+      {
+        "tool": "ufw（最小ファイアウォール設定）",
+        "why": "追加メモリ消費ゼロで tailscale0 と LANサブネットからのSSHのみ許可・他を全拒否に固定できる（fail2ban不要）。"
+      },
+      {
+        "tool": "restic + rclone 直接バックエンド（restic -r rclone:gdrive:...）",
+        "why": "ローカルに一時tar/zstdを作らず直接暗号化・重複排除バックアップをDriveへ送れるため、SSD書込量とディスク残量圧迫を最小化できる。"
+      }
+    ],
+    "priority_order": [
+      "1. Phase 2〜4同時: restic（rclone:gdrive直結で中間ファイルなし暗号化増分バックアップ）＋ healthchecks.io（外部ホステッド無料枠で本機停止・コレクター停止・shadow 6h評価漏れをdead man's switch検知）",
+      "2. 暫定通知（Gadget SDKまで）: ntfy.sh へ curl 1行で異常通知（エージェント導入ゼロ、Phase 8でGadget SDKへ切替）",
+      "3. Phase 8（稼働安定後）: Beszel（軽量リソース/温度履歴＋アラート）＋ Podman Quadlet（コンテナ実行基盤）",
+      "4. 保留/不採用寄り: Scrutiny（InfluxDBが重い、smartd＋週次smartctlで十分）、Gatus（単機自前ホストは本機停止時に無力）"
+    ]
+  },
+  "unverifiable_areas": [
+    "projects/linux-host-pipeline/usb-install/nocloud/meta-data（inputs未添付のため審査不能）",
+    "D588/V実機でのNICドライバ名（en* vs eth*）とudev/ethtool WoL永続化挙動（到着後実測）"
+  ],
+  "verification": [
+    {
+      "cmd": "GitHub raw fetch commit afb117bf (4 files) + sha256sum",
+      "detail": "README.md=5568aea6..., user-data=8e9a273a..., first-boot.sh=97e75020..., TOOLS.md=5aad6312...",
+      "exit": 0
+    },
+    {
+      "cmd": "google:search (Ubuntu 26.04.1 LTS release / Subiquity autoinstall storage layout match & confirmation prompt)",
+      "detail": "Ubuntu 26.04.1 LTS (2026-08-27リリース・2031年5月までサポート) および Subiquity autoinstall の storage.layout デフォルト（最大ディスク消去・autoinstall引数で確認プロンプトスキップ）を公式ドキュメント等で裏取り確認",
+      "exit": 0
+    },
+    {
+      "cmd": null,
+      "detail": "未検証: nocloud/meta-data（未添付）、実機D588/Vでのautoinstall起動およびudev WoL動作（到着時確認）"
+    }
+  ]
+}

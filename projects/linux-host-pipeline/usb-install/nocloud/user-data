@@ -6,7 +6,7 @@
 # This file wipes the target disk (storage layout: direct, no LUKS by design).
 autoinstall:
   version: 1
-  locale: ja_JP.UTF-8
+  locale: en_US.UTF-8  # keyboard jp / timezone Asia/Tokyo below; en locale keeps log/grep parsing stable (USB-06)
   keyboard:
     layout: jp
   timezone: Asia/Tokyo
@@ -15,7 +15,7 @@ autoinstall:
     realname: D588 Operator
     username: ops
     # PLACEHOLDER: replace with output of: openssl passwd -6
-    password: "$6$REPLACE_WITH_SHA512_CRYPT_HASH"
+    password: "REPLACE_WITH_SHA512_HASH"
   ssh:
     install-server: true
     allow-pw: false
@@ -27,15 +27,17 @@ autoinstall:
     ethernets:
       wired:
         match:
-          name: "en*"
+          name: "e*"  # en* and eth* both (USB-06)
         dhcp4: true
         dhcp6: false
         optional: true
         # Static address is assigned by router DHCP reservation after the MAC
-        # is known (planned .161). Do not hard-code an address here.
+        # is known (planned <reserved-ip>). Do not hard-code an address here.
   storage:
     layout:
       name: direct
+      match:
+        ssd: true  # never wipe a non-SSD / stray disk (USB-02); if install finds no disk, check lsblk before removing
     # No LUKS: unattended AC-recovery / WoL boot is a hard requirement.
   packages:
     - chrony
@@ -50,13 +52,16 @@ autoinstall:
     - rsync
     - smartmontools
     - tmux
+    - ufw
     - unattended-upgrades
+    - systemd-zram-generator
     - zstd
   updates: security
   shutdown: reboot
   late-commands:
     # SSH hardening drop-in (key-only). Verify after first boot with: sshd -T
     - |
+      mkdir -p /target/etc/ssh/sshd_config.d
       cat > /target/etc/ssh/sshd_config.d/10-hardening.conf <<'EOF'
       PasswordAuthentication no
       KbdInteractiveAuthentication no
@@ -73,10 +78,14 @@ autoinstall:
       RuntimeMaxUse=128M
       MaxRetentionSec=30day
       EOF
-    - curtin in-target -- systemctl enable ssh chrony smartd unattended-upgrades
+    # USB-04: a unit-name/socket difference must not abort autoinstall;
+    # authoritative enable+verify happens in first-boot.sh after first boot.
+    - curtin in-target -- systemctl enable ssh || true
+    - curtin in-target -- systemctl enable chrony || true
+    - curtin in-target -- systemctl enable smartd || true
+    - curtin in-target -- systemctl enable unattended-upgrades || true
   user-data:
     # cloud-init config for the INSTALLED system (first boot).
     package_update: false
     runcmd:
-      - [ systemctl, enable, --now, chrony ]
       - [ timedatectl, set-timezone, Asia/Tokyo ]

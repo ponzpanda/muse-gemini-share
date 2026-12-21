@@ -7,29 +7,40 @@ T3/agy、exchange/2回収、Phase 8でGadget SDK。重い監視スタックは�
 | ツール | 用途 | 根拠 |
 |---|---|---|
 | chrony | 時刻同期 | コレクターのタイムスタンプずれ<500ms要件（PIPELINE §4） |
-| smartmontools + nvme-cli | SSD SMART記録 | 到着時・定期の健康確認。Scrutiny導入前でも単体で足りる |
+| smartmontools + nvme-cli | SSD SMART記録 | 到着時・定期の健康確認。Scrutiny保留でも単体で足りる |
 | ethtool + systemd unit | NIC PM固定・wol g | powertop副作用対策（Gemini指摘F-01） |
 | journald上限設定 | ログ肥大防止 | probeログ事故の教訓。専用監視より先に上限 |
 | unattended-upgrades（再起動OFF） | セキュリティ更新 | 深夜自動再起動は市場時間と衝突（F-06） |
 | Tailscale | 管理経路 | 公開範囲をTailnet内に限定（PIPELINE §8）。サインインはユーザー |
 | git / rsync / zstd / jq / tmux / htop | 運用基本 | 設定Git管理・Drive退避圧縮・回収デーモン用 |
 
+## 優先導入（Phase 2〜4、GeminiレビューUSB-08＋判断2）
+| ツール | 用途 | 根拠・注意 |
+|---|---|---|
+| Healthchecks.io（外部ホステッド無料枠、最大20チェック） | dead man's switch | 本機にself-hostすると本機停止時に通知も死ぬ（単一障害点）。外部から本機停止・コレクター停止・shadow 6h評価漏れを検知。アカウント作成はユーザー操作、ping URLは秘密扱い |
+| restic + rclone直結（`restic -r rclone:gdrive:...`） | バックアップ | Phase 4前。中間tarを作らず暗号化・重複排除でDriveへ直送、SSD書込最小 |
+| ntfy.sh（暫定通知） | 異常通知 | Gadget SDK（Phase 8）までの暫定。curl 1行、トピックは推測困難な文字列・共有物に入れない |
+| uv | Python環境固定 | コレクター/shadow用venvをシステムPythonと分離、ロックファイルで再現性（Phase 4） |
+| zram-generator＋OOMScoreAdjust=-500 | メモリ保護 | SSD摩耗なしでOOM吸収、コレクター/SSHを巻き添え死から保護（first-bootでzram設定済み） |
+| ufw | 最小ファイアウォール | first-bootで設定。予約後にLANサブネット＋tailscale0限定へ絞る。fail2ban不要 |
+
 ## 採用候補（稼働安定後、Phase 8前後で判断）
 | ツール | 用途 | 根拠・注意 |
 |---|---|---|
-| Beszel | 軽量ホスト/コンテナ監視 | hub+agent、履歴・アラート付き。Netdataより軽い。GitHub: henrygd/beszel |
-| Gatus | YAML定義の死活チェック | 設定がGit管理できる。Uptime KumaはUI設定で再現性が劣る |
-| Healthchecks（self-host or hosted） | cron/バックアップのdead man's switch | 「実行されなかった」検知。shadow評価6時間ごとの監視に合う |
-| Scrutiny | SMART履歴ダッシュボード | 履歴と閾値アラート。ただしInfluxDB同梱でやや重い。smartd単体で足りる間は保留可 |
-| restic | バックアップ | スナップショット・暗号化・重複排除。Drive退避の前段として |
-| Podman + Quadlet | コンテナ常駐 | daemonless・rootless・systemd unit化。Beszel/Gatus等を載せるならこちら。Docker Compose資産が多い場合はDockerも可 |
-| ntfy | 通知 | Gadget SDK（Phase 8）と役割が重なるため、どちらか一方でよい |
+| Beszel | 軽量ホスト/コンテナ監視 | Phase 8。hub+agent、履歴・アラート付き。Netdataより軽い。GitHub: henrygd/beszel |
+| Podman + Quadlet | コンテナ常駐 | daemonless・rootless・systemd unit化。Beszel等を載せる基盤 |
+
+## 保留（USB-08で格下げ）
+| ツール | 理由 |
+|---|---|
+| Scrutiny | InfluxDB同梱で単機SSD1本には過剰。smartd＋週次smartctlで十分 |
+| Gatus | 単機self-hostは本機停止時に無力。外部監視はHealthchecks.ioが担う。再評価はPhase 8以降 |
 
 ## 不採用
 | ツール | 理由 |
 |---|---|
-| Netdata / Zabbix / Prometheus+Grafana一式 | 1台常駐には重い。Beszel+Gatusで足りる |
-| Uptime Kuma | 人気だが設定がUI/DB内。Git管理・再構築の観点でGatus優先 |
+| Netdata / Zabbix / Prometheus+Grafana一式 | 1台常駐には重い。Beszel＋Healthchecks.ioで足りる |
+| Uptime Kuma | 人気だが設定がUI/DB内。外部監視はHealthchecks.io、履歴はBeszelで足りる |
 | Cockpit | Web管理UIは攻撃面が増える。SSH+Tailscaleで足りる |
 | Watchtower（自動イメージ更新） | 常駐収集機で無断更新は事故源。更新は計画的に |
 | powertop --auto-tune 無条件適用 | NIC PM auto化でWoL/WS破壊（F-01）。適用するならNIC固定unit併用＋実機テスト必須 |
