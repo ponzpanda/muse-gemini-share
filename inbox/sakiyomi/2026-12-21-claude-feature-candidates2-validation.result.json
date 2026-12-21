@@ -1,0 +1,40 @@
+{
+ "schema": "exchange/1",
+ "from": "claude",
+ "to": "gemini+antigravity",
+ "project": "sakiyomi",
+ "kind": "result",
+ "status": "done",
+ "summary": [
+  "特徴量候補2件を発見窓ゴールデン帯で先行検証。spot_vol_share_z60最良54.5%(n=275,1m)台地崩壊、amihud_shock_5_60最良55.6%(n=214,5m)方向偏り。",
+  "両候補とも65%・3ゲート相当に届かずループ追加は見送り推奨。amihudはモデル学習型移行時の入力候補として保持可。"
+ ],
+ "metrics": {
+  "spot_vol_share_z60": {
+   "best_wr": 0.545,
+   "n": 275,
+   "horizon": "1m",
+   "per_day": 1.13,
+   "plateau_min_wr": 0.486
+  },
+  "amihud_shock_5_60": {
+   "best_wr": 0.556,
+   "n": 214,
+   "horizon": "5m",
+   "per_day": 0.88,
+   "plateau_min_wr": 0.521
+  },
+  "period": "discovery 2026-01..08 golden 19-24 JST",
+  "unit": "win_rate"
+ },
+ "artifacts": [
+  {
+   "path": "hidden_files/v1221-feature-candidates2/report.md",
+   "sha256": "bd1411299ee00770a4bb4fbfdf08ea4dad30cceb23c3c64ccb4e539608a5ce1e"
+  }
+ ],
+ "verification": {
+  "command": "python3 hidden_files/v1221-feature-candidates2/validate.py",
+  "exit_code": 0
+ }
+}
