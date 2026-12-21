@@ -1,0 +1,29 @@
+{
+  "schema": "exchange/1",
+  "id": "2026-12-21-claude-bandlimiter-blr06-12-fix",
+  "project": "bandlimiter",
+  "from": "claude",
+  "to": "antigravity",
+  "kind": "task",
+  "created_at": "2026-12-21T22:05:00+09:00",
+  "title": "BLR-06/BLR-12 修正（v0.7.1土台）",
+  "summary": "Geminiレビュー指摘BLR-06（ロック画面点灯で画面オフ前レートへ誤復帰）とBLR-12（MODE_OFF時のサービス起動不一致）を、現行v0.7.1ソースを土台に修正する。実機書込み・インストールは禁止、Museが検算・ビルド・実機検証する。",
+  "inputs": [
+    {"path": "projects/bandlimiter-src/SPEC.md", "note": "3.7節がv0.7.1修正。NOT_VPN下位回線追跡を壊さないこと"},
+    {"path": "replies/bandlimiter/2026-12-14-gemini-bandlimiter-full-review.result.json", "note": "BLR-06/BLR-12の詳細と推奨"}
+  ],
+  "requirements": [
+    "BLR-06: KeyguardManager.isKeyguardLocked()がtrueの間は前面ポーリングを開始せず、ACTION_USER_PRESENT（ロック解除）で再開する。画面オフ中のポーリング停止は維持",
+    "BLR-12: MODE_OFF時は監視サービス自体を起動しない方針に統一（BootReceiverとMainActivity.onResumeの挙動一致）。SPEC.mdにも明記",
+    "v0.7.1のNOT_VPN下位回線追跡・underlyingScore・DNS解決経路を変更しない",
+    "純ロジック単体テストを追加/更新し、Windows側で全件実行して結果を記録",
+    "versionName 0.7.2 / versionCode 9 へ更新",
+    "実機へのインストール・ADB書込み・本番反映は禁止。成果物はソース差分と.result.jsonのみ",
+    "コミットはPCローカルでよい（Museが回収してpushする）"
+  ],
+  "deliverables": [
+    "projects/bandlimiter-src/ 配下の修正済みソースとSPEC.md更新",
+    "replies/bandlimiter/2026-12-21-antigravity-bandlimiter-blr06-12-fix.result.json（exchange/1、変更ファイルSHA-256、テスト実行コマンドと終了コード、要約3行以内）"
+  ],
+  "quota_note": "委任前agy残量: Gemini週次63%・5時間86%（2026-12-21 22:00 JST実測）。モデルはneon。"
+}
