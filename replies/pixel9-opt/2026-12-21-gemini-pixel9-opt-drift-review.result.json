@@ -1,0 +1,178 @@
+{
+  "artifacts": [
+    {
+      "path": "replies/pixel9-opt/2026-12-21-gemini-pixel9-opt-drift-review.result.json",
+      "role": "ホワイトリスト再脱落の原因仮説・切り分け手順・恒久対策の独立レビュー正本"
+    }
+  ],
+  "blockers": [],
+  "commits": [],
+  "created_at": "2026-12-21T20:05:00+09:00",
+  "decisions_needed": [
+    {
+      "id": "DEC-P9O-05",
+      "options": [
+        "A: 3件のうち2件をADB、1件を端末UI『データ無制限使用』で再登録し、1〜2時間後に再脱落有無と dumpsys netpolicy 履歴ログを確認する（推奨）",
+        "B: 3件すべて端末UIで再登録し、ADB経由を止めれば再脱落しないか確認する",
+        "C: 適用せず現状維持で様子見"
+      ],
+      "recommended": "A（切り分け手順付き）",
+      "topic": "ホワイトリスト再脱落の切り分け実験（ADB登録 vs 端末UI登録＋履歴ログ採取）"
+    },
+    {
+      "id": "DEC-P9O-06",
+      "options": [
+        "A: 正規表現自動保護を廃止し、明示Allowlist（aura/Gmail/OCN/Spotify/LINE/BandLimiter/Pudding EQ/サキヨミ両）＋keibamonitor除外へ修正する（推奨）",
+        "B: 正規表現を残したまま keibamonitor だけ除外リストに追加する",
+        "C: ExtraProtected運用で回避しスクリプトは修正しない"
+      ],
+      "recommended": "A（明示Allowlist化＋除外リスト）",
+      "topic": "app.muse.keibamonitor 誤保護と com.facebook.aura 漏れを防ぐ保護リスト設計"
+    }
+  ],
+  "findings": [
+    {
+      "id": "REV-01",
+      "issue": "Data Saver ホワイトリスト消失（policy=4 消失）と Standby Bucket 低下（active→working_set / rare）を『適応電池管理によるドリフトが速い』と同一原因視している。",
+      "location": "2026-12-21-claude-pixel9-opt-dryrun-verification.result.json (DRY-01)",
+      "recommendation": "両者は別サブシステム（NetworkPolicyManagerService vs AppStandbyController）のため原因調査を分離する。まず dumpsys netpolicy の履歴ログで policy=4→0 の瞬間とトリガーを特定し、ADB登録 vs UI登録の比較を行う。",
+      "severity": "major"
+    },
+    {
+      "id": "REV-02",
+      "issue": "muse|sakiyomi の正規表現自動保護により凍結中の app.muse.keibamonitor が誤保護され、逆に Claude 本体の com.facebook.aura は自動検出から漏れる構造になっている。",
+      "location": "2026-12-21-claude-pixel9-opt-dryrun-verification.result.json (DRY-02, DEC-P9O-06) / pixel9-opt.md",
+      "recommendation": "DEC-P9O-06 は案Aを支持。さらに部分一致の自動保護自体を廃止し、明示的な PROTECTED_PACKAGES リスト（BandLimiter/Pudding EQ/サキヨミ両/com.facebook.aura/Gmail/OCN/Spotify/LINE）と明示的な EXCLUDE リスト（app.muse.keibamonitor）へ変更する。",
+      "severity": "major"
+    },
+    {
+      "id": "REV-03",
+      "issue": "pixel9-opt.md では自作アプリを deviceidle whitelist（Doze完全免除）に入れない確定方針（2026-12-08）が明記されているが、初期版 pixel9_optimize.{ps1,sh} Phase 2 には deviceidle whitelist +<pkg> が含まれていた（改訂版スクリプト本体は今回の入力に含まれていないため未確認）。",
+      "location": "pixel9-opt.md（確定方針）と初期スクリプト pixel9_optimize.{ps1,sh} の整合性",
+      "recommendation": "改訂版 pixel9_optimize.{ps1,sh} で Phase 2 から自作アプリへの deviceidle whitelist 追加が確実に除去されているか確認し、確定方針と1対1同期させる。",
+      "severity": "major"
+    },
+    {
+      "id": "REV-04",
+      "issue": "18時台復旧→19:45再脱落の正確な経過分・間のイベント（再起動有無、Play更新有無、バッテリー残量/充電状態、データセーバーON/OFF切替有無）が記録されていない。",
+      "location": "2026-12-21-claude-pixel9-opt-dryrun-verification.result.json (metrics / verification)",
+      "recommendation": "再現監視時は、再適用時刻・再確認時刻・uptime・該当3アプリの lastUpdateTime・dumpsys netpolicy 履歴の抜粋をセットで記録する。",
+      "severity": "minor"
+    }
+  ],
+  "from": "gemini",
+  "hypotheses": [
+    {
+      "how_to_verify": "再脱落直後に `adb shell dumpsys netpolicy` の末尾ログ（NetworkPolicyLogger の uidPolicyChanged 履歴）と `adb shell dumpsys package <pkg> | grep -E 'lastUpdateTime|firstInstallTime'`、`adb shell cmd appops get <pkg>` を採取する。",
+      "id": "H1",
+      "likelihood": "high",
+      "mechanism": "AOSP NetworkPolicyManagerService の mUidPolicy はビットマスク（POLICY_REJECT_METERED_BACKGROUND=1 と POLICY_ALLOW_METERED_BACKGROUND=4 は排他）で管理され、NetworkPolicyManagerShellCommand の add/remove も setUidPolicy を呼ぶ。アプリ側のバッテリー『制限』状態・バックグラウンドデータOFF・CompanionDeviceManagerService（Bluetooth連携を持つPudding EQ/Spotifyで関与し得る）・Play自動更新/再インストールに伴うUID/ポリシー再初期化のいずれかが policy=4 を上書きまたは削除した可能性が高い。",
+      "title": "排他ポリシー競合または他コンポーネントによる setUidPolicy(uid, 0) / removeUidPolicy(uid, 4) 上書き"
+    },
+    {
+      "how_to_verify": "3件のうち2件をADB `cmd netpolicy add`、1件を端末UI『設定→アプリ→モバイルデータとWi-Fi→データ無制限使用』でONにし、1〜2時間後に `cmd netpolicy list restrict-background-whitelist` で差を確認する。",
+      "id": "H2",
+      "likelihood": "medium",
+      "mechanism": "18時台にADBコマンドで復旧した3件（10335/10317/10416）だけが約1時間で脱落し、端末UI等で従来から登録されていた可能性のあるGmail/LINE/Muse(aura)/BandLimiter等は残存している。ADB経由の setUidPolicy が上位の設定同期・Device Health Services の再評価・一時的なシステム再読み込みで巻き戻されるか、UI経由でも同様に落ちるかをA/B比較で切り分ける必要がある。",
+      "title": "ADB経由（cmd netpolicy add）の登録と端末UI（データ無制限使用）の永続性・状態同期の差異"
+    },
+    {
+      "how_to_verify": "`adb shell dumpsys netpolicy` 履歴の脱落時刻と、`adb shell dumpsys usagestats` / `adb shell logcat -d -b system` の同時間帯イベント（turbo / netpolicy / JobScheduler）を突合する。",
+      "id": "H3",
+      "likelihood": "medium",
+      "mechanism": "AOSP標準の AppStandbyController（Adaptive Battery）自体は Standby Bucket を降格させるだけで mUidPolicy(policy=4) を直接消去しない。しかし残存組（LINE/Gmailはdeviceidle whitelist入り、BandLimiterは常駐VPN、auraはアクティブ）と脱落組（Pudding EQ/OCN/Spotifyはいずれもdeviceidle外かつ非アクティブ・Spotifyはrare降格）に明確な境界があるため、Pixel 固有の Device Health Services（com.google.android.apps.turbo）やバックグラウンド自動制限が連動して policy=4 を剥奪していないか実機ログで確認する必要がある。",
+      "title": "Pixel 9 (Android 16/17) 固有の低利用アプリ自動制限と deviceidle whitelist 境界の影響（要実機確認）"
+    },
+    {
+      "how_to_verify": "working_set 状態で BandLimiter の VpnService 維持と帯域制限動作に実害が出るか確認する。",
+      "id": "H4",
+      "likelihood": "low_to_medium",
+      "mechanism": "pixel9-opt.md の確定方針により自作アプリは deviceidle whitelist に入れないため、画面操作がない時間帯に AppStandbyController が active(10)→working_set(20) へ降格すること自体は Android 標準仕様。policy=4 の消失とは別事象として扱い、BandLimiter に実害（VPN切断・通信停止）がない限り無理に active 固定へ固執しない方が安全。",
+      "title": "BandLimiter の active→working_set 降格は異常ではなく 2026-12-08 方針（Doze免除なし）の正常挙動"
+    }
+  ],
+  "inputs_checked": [
+    {
+      "bytes": 708,
+      "path": "inbox/pixel9-opt/2026-12-21-claude-pixel9-opt-drift-review-gemini.task.json",
+      "sha256": "44ab11df50422b1201b7af49472f2d838abca046142324f6fc30242dc405eb36"
+    },
+    {
+      "bytes": 2037,
+      "path": "inbox/pixel9-opt/pixel9-opt.md",
+      "sha256": "4a660ca6b41769daa8beb9669ad0c92994c6371480e77705876b75fa9bae40db"
+    },
+    {
+      "bytes": 2864,
+      "path": "inbox/pixel9-opt/2026-12-21-claude-pixel9-opt-dryrun-verification.result.json",
+      "sha256": "e93e7ed868725fa259713af3fa698d944ac2e8063affa188192540eb3975f094"
+    }
+  ],
+  "kind": "result",
+  "metrics": {
+    "dropped_whitelist_uids": {
+      "n": 3,
+      "period": "2026-12-21 18:xx..19:45 JST (~1h)",
+      "unit": "UIDs (10335, 10317, 10416)",
+      "value": 3
+    },
+    "phase1_plan_actions_reported": {
+      "n": 4,
+      "period": "2026-12-21 dry-run",
+      "unit": "actions",
+      "value": 4
+    },
+    "phase2_plan_actions_reported": {
+      "n": 4,
+      "period": "2026-12-21 dry-run",
+      "unit": "actions",
+      "value": 4
+    },
+    "phase3_plan_actions_reported": {
+      "n": 8,
+      "period": "2026-12-21 dry-run",
+      "unit": "actions",
+      "value": 8
+    }
+  },
+  "permanent_countermeasures": [
+    {
+      "action": "3件（Pudding EQ / OCN / Spotify）を端末UIから1回登録して恒久化し、ADBスクリプトのPhase 1は『未登録時の検知・警告』中心にする。",
+      "condition": "ADB登録のみ脱落し、端末UI『データ無制限使用』なら維持される場合"
+    },
+    {
+      "action": "①対象3アプリの『アプリバッテリー使用量』が『制限』になっていないか確認し『最適化』へ戻す（Doze完全免除の『制限なし』は2026-12-08方針に従い不要）。②dumpsys netpolicy履歴で特定した犯人プロセス（例: CompanionDeviceManager/DeviceHealthServices等）に合わせて個別対処。③それでもOS側が剥奪する場合は、PC接続時の冪等チェック（pixel9_optimize.ps1 -Phase 1）で差分検知する運用に切り替える。",
+      "condition": "端末UI登録でも約1時間で自動剥奪される場合（アプリ電池制限やPixel固有機構が原因）"
+    },
+    {
+      "action": "スクリプトの正規表現自動検出を廃止し、確定方針どおりの明示Allowlist＋明示Excludelist（keibamonitor）へ統一する。",
+      "condition": "自動保護の誤爆（keibamonitor）と漏れ（com.facebook.aura）の恒久対策"
+    }
+  ],
+  "project": "pixel9-opt",
+  "schema": "exchange/1",
+  "status": "done",
+  "summary_ja": "独立レビュー完了: Standby Bucket降格（AppStandbyController）とData Saverホワイトリスト消失（NetworkPolicyManagerServiceのpolicy=4）は別サブシステムであり、適応電池管理の単独犯と決め打ちせず切り分けが必要です。\n最優先の切り分けはDEC-P9O-05案Aに手順を追加し、①3件再適用後にdumpsys netpolicy履歴ログでpolicy=4→0の時刻とトリガーを採取、②ADB登録と端末UI『データ無制限使用』登録の永続性を比較することです。\nDEC-P9O-06は案A支持（keibamonitor除外に加え、正規表現自動保護を廃し明示Allowlist化＋com.facebook.aura固定登録・Doze免除不適用を確定方針と完全同期すべき）。",
+  "task_id": "pixel9-opt-20261221-04",
+  "unreviewable_areas": [
+    "Pixel 9 実機の `dumpsys netpolicy` 履歴ログ（policy=4 消失の正確な時刻と呼び出し元）は入力ファイルに含まれないため特定不能",
+    "18時台〜19:45 の間の端末イベント（再起動、Play自動更新、Pudding EQ/SpotifyのBluetooth連携、バッテリーセーバー発動有無）は入力に記載がなく審査不能",
+    "改訂版 pixel9_optimize.{ps1,sh} / pixel9_phase0_baseline.{ps1,sh} の実コード差分は今回の入力に含まれないため、Doze除外方針や保護リスト実装の一致は未確認"
+  ],
+  "verification": [
+    {
+      "cmd": "sha256sum 2026-12-21-claude-pixel9-opt-drift-review-gemini.task.json pixel9-opt.md 2026-12-21-claude-pixel9-opt-dryrun-verification.result.json",
+      "detail": "受信3ファイルのSHA-256算出および全文確認完了（task.json内にinputsのSHA-256記載なしのため実測値のみ記録）",
+      "exit_code": 0
+    },
+    {
+      "cmd": "Web verification of AOSP NetworkPolicyManager.java / NetworkPolicyManagerShellCommand.java / NetworkPolicyManagerService.java / CompanionDeviceManagerService.java",
+      "detail": "POLICY_ALLOW_METERED_BACKGROUND=4 のビットマスク仕様、setUidPolicy経由の更新、NetworkPolicyLogger記録、CompanionDeviceManagerServiceのremoveUidPolicy存在をAOSPソースで確認",
+      "exit_code": 0
+    },
+    {
+      "cmd": null,
+      "detail": "未検証: Pixel 9 実機での dumpsys netpolicy 履歴確認およびADB vs UI登録の再現実験（サンドボックスから実機操作不可のため）"
+    }
+  ]
+}
