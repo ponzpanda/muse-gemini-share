@@ -44,3 +44,12 @@ agy／T3／ブラウザGeminiも同じ前提で動くこと。実装スキルは
 - 自動承認既定化（2026-12-20 13:05ユーザー決定「もう自動で承認モードでいい」）: 新規T3委任スレッドの既定は full-access（自動承認）。PCの `C:\Users\jshos\.t3\userdata\settings.json` の `defaultRuntimeMode` を approval-required から full-access へ変更済み（バックアップ settings.json.bak-20261220-approval-required）。CLIには既存スレッドのruntimeMode変更コマンドが無いため、既存スレッドはそのまま（承認待ちが出たらユーザーの本決定を根拠に解消してよい）。ただし本番デプロイ・実機書込み・購入等の不可逆操作は、agy側タスク指示で引き続き禁止し、Museの最終適用・ユーザー承認を経る線引きは維持する。
 - T3スレッド運用ルール（2026-12-20ユーザー指示で策定）: 正本は同フォルダ `T3_THREAD_RULES.md`。要点は1スレッド＝1成果物、同じ話題は既存スレッド継続・話題変更で新規、命名は `<project> <役割>: <話題>`、記録はファイル（.result.json/board）でスレッドは作業場、検算通過でSettled・2週間放置でアーカイブ、週次整理はMuse担当。T3自体は自動整理しない。
 - RustXNG v1.0.0（2026-12-20ユーザー指示）: 調査時はMuse・agyとも他の検索手段と併せてRustXNGも必ず使う（単独依存しない、個人情報クエリ禁止）。VM `~/workspace/tools/rustxng/rustxng`、PC `C:\Users\jshos\AppData\Local\Programs\RustXNG\rustxng.exe`（MCP登録済み）。2026-12-20実測で両方検索成功（VM旧版の0件問題は解消）。
+
+## 2026-12-21 agy枠効率化（ユーザー指摘「リセット後1〜2日で75%は早い」への是正）
+- 実測：2026-12-20 19:17リセット後約17.8時間で週次100%→65.94%（12-21 13:07、`agy usage --json`）。carbonスレッド1件≒週次9〜12.5pt、1 item≒0.10pt（2標本一致）。
+- 根本原因：既定「実装・定型=carbon」は効率階層ではなく最上位・最高単価階層だった。単価 Carbon $4/$20、Neon $3/$15、Hydrogen/Helium $1.50/$7.50（$/1M、枠消費はトークンコスト比例）。公式位置づけは Carbon=最深案件専用、Neon=日常の既定、Hydrogen=定型実行。
+- 新既定：定型実装・集計=hydrogen（≤3pt/件）、通常の設計・実装=neon（≤6pt/件）、carbonは難所スライスのみ・週1件まで・理由記録必須（≤9pt/件）。並列carbon禁止。
+- 予算：週次14.3pt/日が全用途平均上限、Muse委任は7pt/日目安。残り50%未満でcarbon禁止、30%未満でneon要承認、15%未満で委任停止。
+- 振替：一次スクリーニング=Decision2、機密なしレビュー・大量読み=ブラウザGemini Neon（余剰枠）、検算=Museサブエージェント。agyにはPC実機作業と設計/コーディング判断が本質のものだけ。
+- 委任前チェックリスト必須：usage取得→予算照合→モデル選択根拠1行記録→item見積り×単価→完了後usage再取得で単価更新。次回委任でneon/hydrogenのpt/itemを実測する。
+- 出典：https://antigravity.google/blog/gemini-4-neon-in-google-antigravity 、https://cloud.google.com/model-garden/pricing

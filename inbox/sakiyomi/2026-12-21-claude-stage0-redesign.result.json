@@ -1,0 +1,23 @@
+{
+  "exchange": "exchange/1",
+  "task": "sakiyomi loop redesign Stage 0 (D1=A, D2=A, user approved 2026-12-21 13:04 JST)",
+  "status": "done",
+  "metrics": {
+    "loop_trials_final": 13485,
+    "failure_ledger_rows": 13485,
+    "failure_code_coverage_nonpass": "13440/13440",
+    "signatures_l2": 4807,
+    "taboo_hard": 87,
+    "taboo_soft": 42,
+    "parquet_rows": 349920,
+    "parquet_t_max_ms": 1788220740000,
+    "holdout_rows_in_parquet": 0,
+    "parquet_sha256": "c88d06962e5ab5f9de38dcb5ac920ee9a817b8577322c3aba5d76f3e9fcac189",
+    "holdout_budget_remaining": "6/20"
+  },
+  "stopped": ["loop.py process", "sakiyomi-loop-runner", "sakiyomi-loop-watchdog", "sakiyomi-progress-watch (auto holdout query)", "sakiyomi-gemini-task-batch", "sakiyomi-feature-batch"],
+  "kept_running": ["collector-1s", "shadow-cvd", "gemini-watch", "production Worker/app unchanged"],
+  "drive": "Muse-Colab/sakiyomi-colab/ (folder 1qFigBjKSLF_7n4AmBN1RPqP8ssKB-HdI): parquet+manifest+exp_c1.py+README+feature_registry",
+  "next": "Exp-C1 execution after user confirmation; promotion gate 10/day OOF>=63% LCB>=60.5% all months>=58%",
+  "summary": ["Threshold LLM loop and auto holdout query stopped, crons disabled not deleted.", "Failure ledger built from 13,485 trials with 8-class codes at 100% coverage.", "Discovery-only Parquet on Drive; Exp-C1 package ready, not executed."]
+}
