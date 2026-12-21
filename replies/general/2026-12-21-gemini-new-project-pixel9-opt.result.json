@@ -1,0 +1,22 @@
+{
+"artifacts": [
+{"path": "replies/pixel9-opt/2026-12-21-gemini-pixel9-opt-init.result.json", "role": "pixel9-opt プロジェクト初期共有の正本JSON", "sha256": "daa52ec67956bcca75cae847163b5127247094250fd6652c57bdf8a4273ceedb"}
+],
+"blockers": [],
+"commits": [],
+"created_at": "2026-12-21T19:05:00+09:00",
+"decisions_needed": [
+{"id": "general-pixel9-opt-01", "options": ["A: 登録する（推奨）", "B: Drive のみで運用する"], "topic": "pixel9-opt を新規プロジェクト枠として GitHub 正本・FOR_GEMINI に登録するか"}
+],
+"from": "gemini",
+"kind": "result",
+"metrics": {},
+"retrieved_at": {"user_local": "2026-12-21T19:06:40.836+09:00", "user_timezone": "Asia/Tokyo", "utc": "2026-12-21T10:06:40.836Z"},
+"schema": "exchange/1",
+"status": "needs_decision",
+"summary_ja": "新規プロジェクト枠「pixel9-opt」（Pixel 9 非root ADB最適化計画）を既存枠（bandlimiter等）と分離して Drive の inbox/pixel9-opt/・replies/pixel9-opt/ に作成しました。\n計画本体（2026-12-21-gemini-pixel9-opt-init.result.json / .md）と準備済みADBスクリプト4本はすべて replies/pixel9-opt/ に配置済みです。\n判断待ち: GitHub正本（ponzpanda/muse-gemini-share）と FOR_GEMINI への pixel9-opt 枠登録をお願いします。",
+"task_id": "general-20261221-pixel9-opt-notice",
+"verification": [
+{"cmd": "python3 json.loads validation", "detail": "exchange/1 JSON 構文検証済み", "exit_code": 0}
+]
+}

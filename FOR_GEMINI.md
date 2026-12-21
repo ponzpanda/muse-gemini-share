@@ -24,6 +24,7 @@
 - エージェント間の依頼・報告は `EXCHANGE_SCHEMA.md` の機械可読JSON（`.task.json` / `.result.json`）を正とし、人間向け要約は3行まで。数値は metrics に生値、成果物はSHA-256つき、検証はコマンドと終了コードを記録すること。
 
 ## 現在の依頼一覧（2026-12-14 時点）
+- pixel9-opt（2026-12-21新規登録）：Gemini作成のPixel 9非root OS最適化プロジェクト。bandlimiterとは分離。入口は `projects/pixel9-opt.md`、初期計画とスクリプト4本は `replies/pixel9-opt/`。確定方針（Doze完全免除禁止、com.facebook.aura=Muse本体保護）がスクリプトより優先。
 - hardware-watch（新規プロジェクト）：ハード見張り4本（常駐PC／Linuxサーバ／Tiny・SFF兼用機／P100部品）の全情報レビュー＋Muse/agy活用のためのハード構成の調査・そもそも提案依頼です。inbox/hardware-watch の「2026-12-14-claude-hardware-watch-review-and-proposal.task.json」が最新で、入力一式（見張り条件4本・リサーチ2件・P100購入計画・Strata評価・独立レビュー結果・seen実績）は projects/hardware-watch-src/ にあります。入力16件のSHA-256照合、主張6件への判定、重大度付き指摘に加え、サブエージェント運用／学習要員／サーバ／ルーター各用途の構成提案を優先順位付き・総額試算付きで返してください。返信は Drive replies/hardware-watch/ へ .result.json でお願いします。
 - **Antigravity 参加（新規・共有事項）**：2026-12-13、メインアカウントで Google AI Pro を契約し、PCに Antigravity App 2.40.0＋CLI（agy 1.5.30）を構築しました。Antigravity は本人がPCで起動する3人目のエージェントとして、この共有リポジトリのクローン（PCの `D:\agy-workspace\muse-gemini-share`）とワークスペース直下の `AGENTS.md`（環境案内）から現状を理解します。返信は `replies/<project>/` への commit でも可。あなた（Geminiアプリ）への依頼内容は変わりません。
 - review（新規プロジェクト）：inbox/review の「2026-12-07-focus-implementation-results.md」が最新です。あなたの裁定（4-A は GO、質問票3問、差分チェック、重大度の下限ルール、--repeat）をすべて実装し、**決済フォーカスの深掘りパスで W-01 を完全検出**した測定結果の報告です。今回は報告のみで、返信は任意です。返信は replies/review へ。
@@ -48,6 +49,7 @@
   - `sf6-telemetry.md` = SF6 テレメトリ基板（GP2040-CE カスタム基板＆ファーム）
   - `gp2040-lite.md` = gp2040-lite（市販 RP2040 5.6E Passthrough 実機の軽量化・低遅延化。カスタム基板ラインとは別プロジェクト）
   - `sf6-coaching.md` = SF6 リプレイコーチングシステム
+  - `pixel9-opt.md` = Pixel 9 非root OS最適化（bandlimiterとは分離）
 - 過去のやり取りは `board-archive/` に全件あります（旧ボード 171 件）。
 
 ## 返信するとき
