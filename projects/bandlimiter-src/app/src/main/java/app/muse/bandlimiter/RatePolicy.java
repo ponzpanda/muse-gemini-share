@@ -5,9 +5,13 @@ import java.net.InetAddress;
 import java.util.List;
 
 /**
- * Pure Java rate resolution, DNS filtering, and polling policy for BandLimiter v0.7.
+ * Pure Java rate resolution, DNS filtering, and polling policy for BandLimiter v0.7.2.
  */
 public final class RatePolicy {
+    public static final int MODE_AUTO = 0;
+    public static final int MODE_ALWAYS = 1;
+    public static final int MODE_OFF = 2;
+
     public static final String PKG_BRAVE = "com.brave.browser";
     public static final String PKG_YOUTUBE = "com.google.android.youtube";
     public static final String PKG_X = "com.twitter.android";
@@ -76,6 +80,22 @@ public final class RatePolicy {
         return Math.min(b, Math.min(y, x));
     }
 
+    /**
+     * Whether the monitoring service should be running for the given enabled
+     * flag and mode. MODE_OFF never runs the monitoring service (BLR-12).
+     */
+    public static boolean shouldRunService(boolean enabled, int mode) {
+        return enabled && mode != MODE_OFF;
+    }
+
+    /**
+     * Foreground polling is permitted only while the screen is interactive and
+     * the keyguard (lock screen) is not locked (BLR-06).
+     */
+    public static boolean canPollForeground(boolean screenInteractive, boolean keyguardLocked) {
+        return screenInteractive && !keyguardLocked;
+    }
+
     public static int resolveKbps(
             String fgPkg,
             boolean screenInteractive,
@@ -98,6 +118,21 @@ public final class RatePolicy {
             return x;
         }
         return Math.min(b, Math.min(y, x));
+    }
+
+    public static int resolveKbps(
+            String fgPkg,
+            boolean screenInteractive,
+            boolean keyguardLocked,
+            int braveKbps,
+            int youtubeKbps,
+            int xKbps) {
+        return resolveKbps(
+                fgPkg,
+                canPollForeground(screenInteractive, keyguardLocked),
+                braveKbps,
+                youtubeKbps,
+                xKbps);
     }
 
     public static long kbpsToBytesPerSec(int kbps) {
@@ -151,5 +186,20 @@ public final class RatePolicy {
         int shift = Math.min(consecutiveFailures, MAX_BACKOFF_SHIFT);
         long delay = base * (1L << shift);
         return Math.min(POLL_FAILURE_BACKOFF_MAX_MS, delay);
+    }
+
+    /**
+     * Computes the next foreground poll delay in milliseconds, or -1L when
+     * screen is non-interactive or keyguard is locked (BLR-06).
+     */
+    public static long nextPollDelayMs(
+            boolean screenInteractive,
+            boolean keyguardLocked,
+            boolean usingUsageStats,
+            int consecutiveFailures) {
+        return nextPollDelayMs(
+                canPollForeground(screenInteractive, keyguardLocked),
+                usingUsageStats,
+                consecutiveFailures);
     }
 }

@@ -296,7 +296,7 @@ public final class MainActivity extends Activity {
             RadioButton rb = g.findViewById(id);
             if (rb == null) return;
             sp.edit().putInt(key, (Integer) rb.getTag()).apply();
-            if (Prefs.enabled(this)) {
+            if (RatePolicy.shouldRunService(Prefs.enabled(this), Prefs.mode(this))) {
                 if (VpnService.prepare(this) == null) {
                     startForegroundService(new Intent(this, LimiterVpnService.class)
                             .setAction(LimiterVpnService.ACTION_UPDATE_RATES));
@@ -309,7 +309,24 @@ public final class MainActivity extends Activity {
         return box;
     }
 
+    private void stopLimiterForModeOff(SharedPreferences sp) {
+        sp.edit()
+                .putString(Prefs.KEY_STATUS, "制限解除モード（VPN停止）")
+                .putInt(Prefs.KEY_CUR_KBPS, 0)
+                .putString(Prefs.KEY_CUR_PKG, "")
+                .apply();
+        stopService(new Intent(this, LimiterVpnService.class));
+        BandLimiterTileService.requestTileUpdate(this);
+        refreshStatus();
+    }
+
     private void startLimiter() {
+        if (!RatePolicy.shouldRunService(Prefs.enabled(this), Prefs.mode(this))) {
+            if (Prefs.enabled(this) && Prefs.mode(this) == Prefs.MODE_OFF) {
+                stopLimiterForModeOff(Prefs.get(this));
+            }
+            return;
+        }
         Intent prep = VpnService.prepare(this);
         if (prep != null) {
             pendingStart = true;
@@ -326,8 +343,10 @@ public final class MainActivity extends Activity {
         if (requestCode == REQ_VPN && pendingStart) {
             pendingStart = false;
             if (resultCode == RESULT_OK) {
-                maybeRequestNotificationPermission();
-                startForegroundService(new Intent(this, LimiterVpnService.class));
+                if (RatePolicy.shouldRunService(Prefs.enabled(this), Prefs.mode(this))) {
+                    maybeRequestNotificationPermission();
+                    startForegroundService(new Intent(this, LimiterVpnService.class));
+                }
             } else {
                 disableLimiter(Prefs.get(this));
             }
@@ -396,9 +415,10 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         handler.post(ticker);
-        // If enabled but the service is not running (e.g. right after an app
-        // update killed the process), bring it back without a manual toggle.
-        if (Prefs.enabled(this) && VpnService.prepare(this) == null) {
+        // If enabled in an active mode (not MODE_OFF) but the service is not running
+        // (e.g. right after an app update killed the process), bring it back without a manual toggle.
+        if (RatePolicy.shouldRunService(Prefs.enabled(this), Prefs.mode(this))
+                && VpnService.prepare(this) == null) {
             startForegroundService(new Intent(this, LimiterVpnService.class));
         }
     }

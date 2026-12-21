@@ -62,11 +62,12 @@ public final class BandLimiterTileService extends TileService {
             nextMode = Prefs.MODE_AUTO;
         }
 
-        if (!nextEnabled) {
+        if (!RatePolicy.shouldRunService(nextEnabled, nextMode)) {
+            String status = nextEnabled ? "制限解除モード（VPN停止）" : "停止中";
             sp.edit()
-                    .putBoolean(Prefs.KEY_ENABLED, false)
+                    .putBoolean(Prefs.KEY_ENABLED, nextEnabled)
                     .putInt(Prefs.KEY_MODE, nextMode)
-                    .putString(Prefs.KEY_STATUS, "停止中")
+                    .putString(Prefs.KEY_STATUS, status)
                     .putInt(Prefs.KEY_CUR_KBPS, 0)
                     .putString(Prefs.KEY_CUR_PKG, "")
                     .apply();

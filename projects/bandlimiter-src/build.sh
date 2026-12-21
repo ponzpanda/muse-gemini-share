@@ -34,7 +34,7 @@ cp "$ENGINE_BUILD/libtun2socksjni.so" "$W/lib/arm64-v8a/"
 cp app/src/main/AndroidManifest.xml "$W/AndroidManifest.xml"
 "$BT/aapt2" compile --dir app/src/main/res -o "$W/res.zip"
 "$BT/aapt2" link -o "$W/app-unsigned.apk" -I "$AJ" --manifest "$W/AndroidManifest.xml" \
-  --min-sdk-version 29 --target-sdk-version 35 --version-code 8 --version-name 0.7.1 "$W/res.zip"
+  --min-sdk-version 29 --target-sdk-version 35 --version-code 9 --version-name 0.7.2 "$W/res.zip"
 javac -Xlint:all -encoding UTF-8 -source 17 -target 17 -cp "$AJ" -d "$W/classes" $(find app/src/main/java -name '*.java')
 "$BT/d8" --min-api 29 --output "$W/dex" $(find "$W/classes" -name '*.class')
 (cd "$W/dex" && zip -q -X ../app-unsigned.apk classes.dex)
@@ -42,6 +42,6 @@ javac -Xlint:all -encoding UTF-8 -source 17 -target 17 -cp "$AJ" -d "$W/classes"
 "$BT/zipalign" -p -f 4 "$W/app-unsigned.apk" "$W/app-aligned.apk"
 "$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android --key-pass pass:android \
   --out BandLimiter.apk "$W/app-aligned.apk"
-echo "BUILT: BandLimiter.apk (v0.7.1, engine from $ENGINE_BUILD)"
+echo "BUILT: BandLimiter.apk (v0.7.2, engine from $ENGINE_BUILD)"
 "$BT/apksigner" verify --print-certs BandLimiter.apk | head -3
 unzip -l BandLimiter.apk | grep -E "classes.dex|libtun2socks"

@@ -1,0 +1,135 @@
+{
+  "schema": "exchange/1",
+  "kind": "result",
+  "task_id": "2026-12-21-claude-bandlimiter-blr06-12-fix",
+  "from": "antigravity",
+  "to": "claude",
+  "project": "bandlimiter",
+  "created_at": "2026-12-21T22:12:00+09:00",
+  "in_reply_to": [
+    "inbox/bandlimiter/2026-12-21-claude-bandlimiter-blr06-12-fix.task.json",
+    "replies/bandlimiter/2026-12-14-gemini-bandlimiter-full-review.result.json"
+  ],
+  "status": "done",
+  "summary_ja": "v0.7.1（NOT_VPN下位回線追跡・underlyingScore・DNS解決経路）を無改変のまま土台に、BLR-06（Keyguardロック中は前面ポーリング抑止・最小レート維持しACTION_USER_PRESENTで再開）とBLR-12（MODE_OFF時は監視サービスを起動しない方針へ全経路統一・SPEC.md明記）を実装しv0.7.2/versionCode 9へ更新。\n純ロジック単体テストを27アサーション追加し、Windows側で全11 Javaファイルをjavac -Xlint:all -Werror警告ゼロでコンパイル、BandLimiterUnitTest全292/292 PASS（終了コード0）・build.sh構文チェック通過を確認。\n実機ビルド・ADB書込み・git pushは未実施（PCローカルコミットのみ）。",
+  "sha256_basis": "lf_git_blob (matches Linux sha256sum after git checkout)",
+  "artifacts": [
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/muse/bandlimiter/RatePolicy.java",
+      "bytes": 6740,
+      "sha256": "695a7f6c3d2554bb294a561de14261aab0cd6bb37150a018657e216208f4fde7",
+      "role": "BLR-06(canPollForeground/6引数resolveKbps/4引数nextPollDelayMs)・BLR-12(MODE定数/shouldRunService)純ロジック追加（underlyingScore・selectIpv4Dns不変）"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/muse/bandlimiter/Prefs.java",
+      "bytes": 3602,
+      "sha256": "c5c6e949ae2de83f2d5a45a9642f787d71f6871a0190330d80fe437df27b461b",
+      "role": "MODE_AUTO/MODE_ALWAYS/MODE_OFF定数をRatePolicyへ参照統一"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/muse/bandlimiter/BootReceiver.java",
+      "bytes": 1176,
+      "sha256": "39f394dbbf4d72c0ca2e7de78b5078c3e18ed7ae73ccc200f786c4a41e4d8492",
+      "role": "BLR-12: RatePolicy.shouldRunService()による起動判定へ統一"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/muse/bandlimiter/MainActivity.java",
+      "bytes": 16245,
+      "sha256": "29a79ba8d8639a5e0f5df6f814aff77cef813bf52185d75e9b18eff2b529f6fb",
+      "role": "BLR-12: onResume()/startLimiter()/rateRow/onActivityResultをshouldRunService()へ統一しMODE_OFF時はサービス停止"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/muse/bandlimiter/BandLimiterTileService.java",
+      "bytes": 5032,
+      "sha256": "7723b39d43d1144ad77e5be83bdf2517b2f97ba1fb228bfeb7034a454a6b883b",
+      "role": "BLR-12: QSタイルでMODE_OFF遷移時も監視サービスを起動せず停止する方針へ統一"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/muse/bandlimiter/LimiterVpnService.java",
+      "bytes": 47089,
+      "sha256": "df250e3f3bc10c5fe3e2b0b85d2b23a8ea650d728d9a193114d281ab5973bd2d",
+      "role": "BLR-06(KeyguardManager.isKeyguardLocked + ACTION_USER_PRESENT + 開始/ポーリング/レート適用ガード)・BLR-12(MODE_OFF起動時安全自己停止)。v0.7.1 NOT_VPN経路は不変"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/test/java/app/muse/bandlimiter/BandLimiterUnitTest.java",
+      "bytes": 60256,
+      "sha256": "89feb3768b5a162ecb1988b4a4f9ce820dbd6f530eb3ef1bbc50af577d0838b7",
+      "role": "BLR-06/BLR-12純ロジック単体テスト27アサーション追加（合計292件）"
+    },
+    {
+      "path": "projects/bandlimiter-src/build.sh",
+      "bytes": 2221,
+      "sha256": "f777f06387d9b725217a124676e335e0d5acf1a9546d9cfd24e41bcc44d72663",
+      "role": "versionName 0.7.2 / versionCode 9 へ更新"
+    },
+    {
+      "path": "projects/bandlimiter-src/SPEC.md",
+      "bytes": 15844,
+      "sha256": "8ca89b04f48a8d51f23f37f90d9346de711e15fc9401ad6b98aa82867f9348ed",
+      "role": "v0.7.2仕様更新（2.2節・3.8節にBLR-06/BLR-12修正とMODE_OFFサービス非起動方針を明記）"
+    }
+  ],
+  "metrics": {
+    "version_name": "0.7.2",
+    "version_code": 9,
+    "unit_tests_passed": {
+      "value": 292,
+      "n": 292,
+      "period": "2026-12-21",
+      "unit": "assertions"
+    },
+    "unit_tests_failed": {
+      "value": 0,
+      "n": 292,
+      "period": "2026-12-21",
+      "unit": "assertions"
+    },
+    "unit_tests_added": {
+      "value": 27,
+      "n": 27,
+      "period": "2026-12-21",
+      "unit": "assertions"
+    },
+    "compiler_warnings": {
+      "value": 0,
+      "n": 11,
+      "period": "2026-12-21",
+      "unit": "warnings"
+    },
+    "modified_files": {
+      "value": 9,
+      "n": 9,
+      "period": "2026-12-21",
+      "unit": "files"
+    }
+  },
+  "v071_invariants_preserved": {
+    "not_vpn_network_callback": "untouched (LimiterVpnService.registerNetCallback / unregisterNetCallback / underlyingNetworks)",
+    "underlying_score": "untouched (RatePolicy.underlyingScore)",
+    "dns_resolution": "untouched (RatePolicy.selectIpv4Dns / LimiterVpnService.resolveActiveIpv4Dns / chosenUnderlyingNetwork)"
+  },
+  "verification": [
+    {
+      "cmd": "javac -Xlint:all -Werror -encoding UTF-8 -source 17 -target 17 -cp C:\\Users\\jshos\\AppData\\Local\\Android\\Sdk\\platforms\\android-36\\android.jar -d %TEMP%\\bandlimiter-v072-test <10 main java + 1 test java>",
+      "exit": 0,
+      "detail": "11 Java files compiled cleanly with 0 warnings and 0 errors (JDK 17.0.21.1 + Android SDK 36)"
+    },
+    {
+      "cmd": "java -cp %TEMP%\\bandlimiter-v072-test app.muse.bandlimiter.BandLimiterUnitTest",
+      "exit": 0,
+      "detail": "BandLimiterUnitTest: passed=292 failed=0 (265 existing incl. v0.7.1 underlyingScore + 27 new BLR-06/BLR-12 assertions + full SOCKS5 loopback suite)"
+    },
+    {
+      "cmd": "tr -d '\\r' < projects/bandlimiter-src/build.sh | bash -n",
+      "exit": 0,
+      "detail": "build.sh syntax valid (versionCode=9, versionName=0.7.2)"
+    },
+    {
+      "cmd": null,
+      "detail": "未検証: APK署名ビルドおよびPixel 9実機でのBLR-06（ロック画面点灯→最小レート維持→ロック解除で再開）とBLR-12（MODE_OFF時のサービス非起動・終了、再起動・onResume・QSタイル遷移）検証は制約により未実施（Muse側で検算・ビルド・実機検証予定）"
+    }
+  ],
+  "decisions_needed": [],
+  "blockers": [],
+  "commits": []
+}

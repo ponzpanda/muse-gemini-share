@@ -177,6 +177,54 @@ public final class BandLimiterUnitTest {
         long ub10 = RatePolicy.nextPollDelayMs(true, true, 10);
         check(ub1 > 3000L && ub1 <= 30000L, "usage backoff fail=1 increases: " + ub1);
         checkEq(ub10, 30000L, "usage backoff caps at 30000ms");
+
+        // BLR-06: Keyguard locked suppresses foreground polling & forces min rate
+        check(!RatePolicy.canPollForeground(false, false), "canPollForeground screen OFF unlocked -> false");
+        check(!RatePolicy.canPollForeground(false, true), "canPollForeground screen OFF locked -> false");
+        check(!RatePolicy.canPollForeground(true, true), "canPollForeground screen ON locked -> false");
+        check(RatePolicy.canPollForeground(true, false), "canPollForeground screen ON unlocked -> true");
+
+        checkEq(RatePolicy.resolveKbps(RatePolicy.PKG_X, true, true, 500, 500, 1000), 500,
+                "BLR-06: screen ON + keyguard locked after X -> min (500kbps)");
+        checkEq(RatePolicy.resolveKbps(RatePolicy.PKG_BRAVE, true, true, 800, 300, 1000), 300,
+                "BLR-06: screen ON + keyguard locked custom -> min (300kbps)");
+        checkEq(RatePolicy.resolveKbps(RatePolicy.PKG_X, false, false, 500, 500, 1000), 500,
+                "BLR-06: screen OFF + keyguard unlocked -> min (500kbps)");
+        checkEq(RatePolicy.resolveKbps(RatePolicy.PKG_X, false, true, 500, 500, 1000), 500,
+                "BLR-06: screen OFF + keyguard locked -> min (500kbps)");
+        checkEq(RatePolicy.resolveKbps(RatePolicy.PKG_X, true, false, 500, 500, 1000), 1000,
+                "BLR-06: screen ON + unlocked resumes X rate (1000kbps)");
+        checkEq(RatePolicy.resolveKbps(RatePolicy.PKG_BRAVE, true, false, 800, 300, 1000), 800,
+                "BLR-06: screen ON + unlocked resumes Brave rate (800kbps)");
+        checkEq(RatePolicy.resolveKbps("com.other.app", true, false, 800, 300, 1000), 300,
+                "BLR-06: screen ON + unlocked non-target -> min (300kbps)");
+
+        checkEq(RatePolicy.nextPollDelayMs(true, true, true, 0), -1L,
+                "BLR-06: poll screen ON + keyguard locked usage -> -1");
+        checkEq(RatePolicy.nextPollDelayMs(true, true, false, 0), -1L,
+                "BLR-06: poll screen ON + keyguard locked dumpsys -> -1");
+        checkEq(RatePolicy.nextPollDelayMs(false, false, true, 0), -1L,
+                "BLR-06: poll screen OFF + unlocked usage -> -1");
+        checkEq(RatePolicy.nextPollDelayMs(false, true, true, 0), -1L,
+                "BLR-06: poll screen OFF + locked usage -> -1");
+        checkEq(RatePolicy.nextPollDelayMs(true, false, true, 0), 3000L,
+                "BLR-06: poll screen ON + unlocked usage -> 3000ms");
+        checkEq(RatePolicy.nextPollDelayMs(true, false, false, 0), 5000L,
+                "BLR-06: poll screen ON + unlocked dumpsys -> 5000ms");
+        checkEq(RatePolicy.nextPollDelayMs(true, false, true, 10), 30000L,
+                "BLR-06: poll screen ON + unlocked usage backoff cap -> 30000ms");
+
+        // BLR-12: Unified service run policy (MODE_OFF never runs monitoring service)
+        checkEq(RatePolicy.MODE_AUTO, 0, "MODE_AUTO == 0");
+        checkEq(RatePolicy.MODE_ALWAYS, 1, "MODE_ALWAYS == 1");
+        checkEq(RatePolicy.MODE_OFF, 2, "MODE_OFF == 2");
+        check(!RatePolicy.shouldRunService(false, RatePolicy.MODE_AUTO), "shouldRunService disabled AUTO -> false");
+        check(!RatePolicy.shouldRunService(false, RatePolicy.MODE_ALWAYS), "shouldRunService disabled ALWAYS -> false");
+        check(!RatePolicy.shouldRunService(false, RatePolicy.MODE_OFF), "shouldRunService disabled OFF -> false");
+        check(RatePolicy.shouldRunService(true, RatePolicy.MODE_AUTO), "shouldRunService enabled AUTO -> true");
+        check(RatePolicy.shouldRunService(true, RatePolicy.MODE_ALWAYS), "shouldRunService enabled ALWAYS -> true");
+        check(!RatePolicy.shouldRunService(true, RatePolicy.MODE_OFF),
+                "BLR-12: shouldRunService enabled MODE_OFF -> false");
     }
 
     // -------------------------------------------------------------------------

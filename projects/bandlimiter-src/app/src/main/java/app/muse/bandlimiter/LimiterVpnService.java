@@ -1,6 +1,7 @@
 package app.muse.bandlimiter;
 
 import android.app.AppOpsManager;
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -82,6 +83,7 @@ public final class LimiterVpnService extends VpnService {
     private volatile boolean serviceDestroyed = false;
     private volatile boolean inForeground = false;
     private volatile boolean screenInteractive = true;
+    private volatile int lastStartId = -1;
     // Non-VPN underlying networks currently up (Wi-Fi / mobile), tracked via
     // a NOT_VPN NetworkCallback. The default network becomes our own VPN
     // while limiting, so it must never be used to judge metered state:
@@ -140,6 +142,7 @@ public final class LimiterVpnService extends VpnService {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        lastStartId = startId;
         String action = intent != null ? intent.getAction() : null;
         if (ACTION_STOP.equals(action)) {
             final int stopStartId = startId;
@@ -154,6 +157,26 @@ public final class LimiterVpnService extends VpnService {
             BandLimiterTileService.requestTileUpdate(this);
             submitLifecycle(() -> {
                 stopVpnInternal("停止中");
+                stopSelf(stopStartId);
+            });
+            return START_NOT_STICKY;
+        }
+
+        if (!RatePolicy.shouldRunService(Prefs.enabled(this), Prefs.mode(this))) {
+            final int stopStartId = startId;
+            final String reason = !Prefs.enabled(this)
+                    ? "停止中"
+                    : "制限解除モード（VPN停止）";
+            // Satisfy startForegroundService() contract before stopping self.
+            ensureForeground(reason);
+            serviceDestroyed = true;
+            cancelPendingEvaluate();
+            BandLimiterTileService.requestTileUpdate(this);
+            submitLifecycle(() -> {
+                if (RatePolicy.shouldRunService(Prefs.enabled(this), Prefs.mode(this))) {
+                    return;
+                }
+                stopVpnInternal(reason);
                 stopSelf(stopStartId);
             });
             return START_NOT_STICKY;
@@ -306,11 +329,23 @@ public final class LimiterVpnService extends VpnService {
         return pm == null || pm.isInteractive();
     }
 
+    private boolean isKeyguardLocked() {
+        KeyguardManager km = getSystemService(KeyguardManager.class);
+        return km != null && km.isKeyguardLocked();
+    }
+
+    private boolean isForegroundPollingAllowed() {
+        return RatePolicy.canPollForeground(
+                screenInteractive && isScreenInteractive(),
+                isKeyguardLocked());
+    }
+
     private void registerScreenReceiver() {
         if (screenReceiver != null) return;
         IntentFilter filter = new IntentFilter();
         filter.addAction(Intent.ACTION_SCREEN_OFF);
         filter.addAction(Intent.ACTION_SCREEN_ON);
+        filter.addAction(Intent.ACTION_USER_PRESENT);
         screenReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
@@ -330,7 +365,22 @@ public final class LimiterVpnService extends VpnService {
                     screenInteractive = true;
                     submitLifecycle(() -> {
                         if (!vpnUp || serviceDestroyed) return;
-                        if (isScreenInteractive()) {
+                        // BLR-06: Do not start foreground polling while lock screen
+                        // (keyguard) is active; wait for ACTION_USER_PRESENT.
+                        if (isForegroundPollingAllowed()) {
+                            startFgWatcher(vpnGeneration.get());
+                        } else {
+                            synchronized (rateLock) {
+                                lastFgPkg = null;
+                            }
+                            applyRateForForeground(false);
+                        }
+                    });
+                } else if (Intent.ACTION_USER_PRESENT.equals(act)) {
+                    screenInteractive = isScreenInteractive();
+                    submitLifecycle(() -> {
+                        if (!vpnUp || serviceDestroyed) return;
+                        if (isForegroundPollingAllowed()) {
                             startFgWatcher(vpnGeneration.get());
                         }
                     });
@@ -526,16 +576,23 @@ public final class LimiterVpnService extends VpnService {
     /** Runs exclusively on vpnLifecycleExecutor. */
     private void evaluateInternal() {
         if (serviceDestroyed) return;
-        if (!Prefs.enabled(this)) {
-            stopVpnInternal("停止中");
+        boolean enabled = Prefs.enabled(this);
+        int mode = Prefs.mode(this);
+        if (!RatePolicy.shouldRunService(enabled, mode)) {
+            String reason = !enabled ? "停止中" : "制限解除モード（VPN停止）";
+            stopVpnInternal(reason);
+            BandLimiterTileService.requestTileUpdate(this);
+            int id = lastStartId;
+            if (id >= 0) {
+                stopSelf(id);
+            } else {
+                stopSelf();
+            }
             return;
         }
-        int mode = Prefs.mode(this);
         boolean hasNet = hasActiveUnderlyingNetwork();
         boolean want;
-        if (mode == Prefs.MODE_OFF) {
-            want = false;
-        } else if (mode == Prefs.MODE_ALWAYS) {
+        if (mode == Prefs.MODE_ALWAYS) {
             want = hasNet;
         } else {
             want = hasNet && isMeteredNow();
@@ -549,7 +606,7 @@ public final class LimiterVpnService extends VpnService {
                 if (currentDns != null && !currentDns.equals(activeDns)) {
                     Log.i(TAG, "IPv4 DNS changed (" + currentDns + " -> " + activeDns + "); rebuilding VPN");
                     stopVpnInternal(null);
-                    if (!serviceDestroyed && Prefs.enabled(this)) {
+                    if (!serviceDestroyed && RatePolicy.shouldRunService(Prefs.enabled(this), Prefs.mode(this))) {
                         startVpnInternal();
                     }
                 } else {
@@ -558,9 +615,7 @@ public final class LimiterVpnService extends VpnService {
             }
         } else {
             String reason;
-            if (mode == Prefs.MODE_OFF) {
-                reason = "制限解除モード（VPN停止）";
-            } else if (!hasNet) {
+            if (!hasNet) {
                 reason = "圏外/オフライン（VPN停止）";
             } else {
                 reason = "Wi-Fi等のため無制限（VPN停止）";
@@ -639,10 +694,12 @@ public final class LimiterVpnService extends VpnService {
         boolean engineStarted = false;
         try {
             boolean interactive = isScreenInteractive();
+            boolean locked = isKeyguardLocked();
             screenInteractive = interactive;
             int initKbps = RatePolicy.resolveKbps(
                     null,
                     interactive,
+                    locked,
                     Prefs.braveKbps(this),
                     Prefs.youtubeKbps(this),
                     Prefs.xKbps(this));
@@ -726,7 +783,7 @@ public final class LimiterVpnService extends VpnService {
                     .apply();
 
             applyRateForForeground(true);
-            if (interactive) {
+            if (RatePolicy.canPollForeground(interactive, locked)) {
                 startFgWatcher(gen);
             }
             startStatsWriter(gen);
@@ -816,6 +873,8 @@ public final class LimiterVpnService extends VpnService {
         if (s == null || !vpnUp) return;
 
         boolean interactive = screenInteractive && isScreenInteractive();
+        boolean locked = isKeyguardLocked();
+        boolean fgAllowed = RatePolicy.canPollForeground(interactive, locked);
         int braveKbps = Prefs.braveKbps(this);
         int youtubeKbps = Prefs.youtubeKbps(this);
         int xKbps = Prefs.xKbps(this);
@@ -828,10 +887,16 @@ public final class LimiterVpnService extends VpnService {
         boolean labelChanged;
 
         synchronized (rateLock) {
-            effectivePkg = interactive ? lastFgPkg : null;
-            kbps = RatePolicy.resolveKbps(effectivePkg, interactive, braveKbps, youtubeKbps, xKbps);
+            effectivePkg = fgAllowed ? lastFgPkg : null;
+            kbps = RatePolicy.resolveKbps(effectivePkg, interactive, locked, braveKbps, youtubeKbps, xKbps);
             bps = RatePolicy.kbpsToBytesPerSec(kbps);
-            appLabel = interactive ? RatePolicy.displayName(effectivePkg) : "画面オフ・最小レート";
+            if (!interactive) {
+                appLabel = "画面オフ・最小レート";
+            } else if (locked) {
+                appLabel = "ロック画面・最小レート";
+            } else {
+                appLabel = RatePolicy.displayName(effectivePkg);
+            }
 
             rateChanged = (bps != appliedRateBps || kbps != appliedKbps);
             labelChanged = !Objects.equals(appLabel, appliedAppLabel);
@@ -847,7 +912,7 @@ public final class LimiterVpnService extends VpnService {
         }
 
         if (rateChanged || labelChanged || forceStatusRefresh) {
-            String curPkgToStore = (interactive && RatePolicy.isTargetPackage(effectivePkg))
+            String curPkgToStore = (fgAllowed && RatePolicy.isTargetPackage(effectivePkg))
                     ? effectivePkg
                     : "";
             Prefs.get(this).edit()
@@ -979,8 +1044,7 @@ public final class LimiterVpnService extends VpnService {
                     && vpnUp
                     && vpnGeneration.get() == expectedVpnGen
                     && fgGeneration.get() == myFgGen) {
-                boolean interactive = screenInteractive && isScreenInteractive();
-                if (!interactive) {
+                if (!isForegroundPollingAllowed()) {
                     synchronized (rateLock) {
                         lastFgPkg = null;
                     }
@@ -1053,9 +1117,14 @@ public final class LimiterVpnService extends VpnService {
 
                 long delayMs = RatePolicy.nextPollDelayMs(
                         screenInteractive && isScreenInteractive(),
+                        isKeyguardLocked(),
                         usingUsageStats,
                         consecutiveFailures);
                 if (delayMs < 0L) {
+                    synchronized (rateLock) {
+                        lastFgPkg = null;
+                    }
+                    applyRateForForeground(false);
                     return;
                 }
                 try {

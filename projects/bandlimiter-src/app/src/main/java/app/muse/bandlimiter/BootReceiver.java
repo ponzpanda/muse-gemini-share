@@ -14,10 +14,7 @@ public final class BootReceiver extends BroadcastReceiver {
         if (intent == null || !Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
             return;
         }
-        if (!Prefs.enabled(context)) {
-            return;
-        }
-        if (Prefs.mode(context) == Prefs.MODE_OFF) {
+        if (!RatePolicy.shouldRunService(Prefs.enabled(context), Prefs.mode(context))) {
             return;
         }
         // Only restart if VPN consent was already granted before reboot.

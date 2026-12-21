@@ -1,4 +1,4 @@
-# 帯域調節アプリ 仕様書 v0.7.1（2026-12-21）
+# 帯域調節アプリ 仕様書 v0.7.2（2026-12-21）
 
 パッケージ: `app.muse.bandlimiter` / アプリ名: BandLimiter
 対象端末: Pixel 9（Android 16/17, arm64, 非root）
@@ -43,12 +43,12 @@
 - **優先度 3: フォールバック**: 両権限とも未付与時は `fork/exec` を行わず最小レートを適用（失敗時は指数バックオフ上限 30 秒）。
 - **非前面・画面オフ時のルール（`RatePolicy.resolveKbps`）**:
   - 対象 3 アプリ以外のアプリが前面のときは **最小レート（`min(brave, youtube, x)`）** を適用する。
-  - `ACTION_SCREEN_OFF` / `PowerManager.isInteractive() == false` のときは **ポーリングを即時完全停止し、最小レートを適用**する（X 閲覧直後に画面オフして YouTube / Brave をバックグラウンド再生しても X の 1000kbps が残留しない）。`ACTION_SCREEN_ON` で即時 1 回検出してポーリングを再開する。
-- **UI / 操作性**:
+  - `ACTION_SCREEN_OFF` / `PowerManager.isInteractive() == false` のときは **ポーリングを即時完全停止し、最小レートを適用**する（X 閲覧直後に画面オフして YouTube / Brave をバックグラウンド再生しても X の 1000kbps が残留しない）。さらに `KeyguardManager.isKeyguardLocked() == true`（ロック画面点灯中）の間は前面ポーリングを開始せず最小レートを維持し、`ACTION_USER_PRESENT`（ロック解除）で即時再開する（ロック画面無効端末では `ACTION_SCREEN_ON` で即再開）。
+- **UI / 操作性 / `MODE_OFF` サービス起動方針**:
   - `MainActivity` は `ScrollView` ラップ、レート変更時は `ACTION_UPDATE_RATES` により VPN 再起動・再認証なしで即時レート反映。
   - 通知には適用中レート・対象アプリ名・停止アクションを表示（文言変化時のみ更新）。
   - `BandLimiterTileService` は `停止 → 自動 → ON固定 → 解除 → 停止` を循環切替し、VPN 未許可時のみ API 34+ 準拠の `startActivityAndCollapse(PendingIntent)` で `MainActivity` を開く。
-  - `BootReceiver` は `ACTION_BOOT_COMPLETED` を厳密検証し、`enabled && mode != MODE_OFF` なら Wi-Fi 起動時でも `startForegroundService()` で監視サービスを起動（起動後の Wi-Fi → モバイル自動切替を維持）。
+  - **`MODE_OFF`（制限解除モード）時は監視サービス（`LimiterVpnService`）自体を起動しない方針に統一**（`RatePolicy.shouldRunService(enabled, mode)`）。`BootReceiver`・`MainActivity`（`onResume()` / モード切替 / 有効スイッチ / レート変更）・`BandLimiterTileService`・`LimiterVpnService` の全経路で一致させ、`MODE_OFF` へ切替えた場合は稼働中の監視サービスを停止する。`enabled && mode != MODE_OFF` の場合は Wi-Fi 起動時でも `startForegroundService()` で監視サービスを起動し、起動後の Wi-Fi → モバイル自動切替を維持する。
 
 ## 3. 受け入れ基準
 - **A1.** Pixel 9 実機・モバイル回線＋制限 ON で、Brave の YouTube および公式 YouTube アプリが 240p 以下に収束し、途切れず再生できる。
@@ -87,3 +87,9 @@
 - **Wi-Fi復帰で制限が解除されないバグ**: v0.7は `registerDefaultNetworkCallback` で回線変化を見ていたが、VPN確立後はデフォルトネットワークが自VPNになり、Wi-Fi復帰イベントがVPNとして弾かれて再評価されなかった（Wi-Fi上でも500kbps制限が継続。ユーザーがOFFにしていた可能性）。あわせて `getActiveNetwork()` もVPN自身を返すため従量判定に使えない。
 - 修正: `NET_CAPABILITY_NOT_VPN` の `registerNetworkCallback` で下位回線（Wi-Fi／モバイル）を直接追跡し、検証済み優先・次に非従量優先（`RatePolicy.underlyingScore`）で採用回線を決めて従量判定・DNS解決を行う。
 - BLR-06（ロック画面誤復帰）／BLR-12（MODE_OFF起動不一致）は未修正のまま次回に残る。
+
+### 3.8 v0.7.2 修正（2026-12-21、Geminiレビュー BLR-06 / BLR-12 反映）
+- **BLR-06（ロック画面点灯での誤復帰防止）**: 画面オフ後に通知確認等でロック画面が点灯（`ACTION_SCREEN_ON` 発火・`KeyguardManager.isKeyguardLocked() == true`）した際、初回30分窓の `UsageStats` 走査が走って画面オフ前の X（1000kbps）へ誤復帰する問題に対処。`RatePolicy.canPollForeground(screenInteractive, keyguardLocked)` を導入し、`isKeyguardLocked()` が `true` の間は前面ポーリングを開始せず最小レート（`ロック画面・最小レート`）を維持、`ACTION_USER_PRESENT`（ロック解除）で再開するよう変更した（画面オフ中のポーリング停止は維持、ロック画面なし端末は `ACTION_SCREEN_ON` で即再開）。
+- **BLR-12（`MODE_OFF` 時のサービス起動方針統一）**: `BootReceiver` と `MainActivity.onResume()` 等で `MODE_OFF` 時の挙動が不一致だった問題に対処。`RatePolicy.shouldRunService(enabled, mode)`（`enabled && mode != MODE_OFF`）に統一し、`MODE_OFF` 時は監視サービス（`LimiterVpnService`）自体を起動せず、稼働中であれば停止する仕様とした（`BootReceiver` / `MainActivity` / `BandLimiterTileService` / `LimiterVpnService` すべて統一）。
+- **v0.7.1 経路の非変更**: `NET_CAPABILITY_NOT_VPN` 下位回線追跡・`RatePolicy.underlyingScore`・IPv4 DNS 解決経路は一切変更していない。
+- **バージョン**: `versionName 0.7.2` / `versionCode 9` へ更新。

@@ -22,9 +22,9 @@ public final class Prefs {
     public static final String KEY_DROPPED_UDP = "dropped_udp";
     public static final String KEY_DNS_BYPASS = "dns_bypass";
 
-    public static final int MODE_AUTO = 0;
-    public static final int MODE_ALWAYS = 1;
-    public static final int MODE_OFF = 2;
+    public static final int MODE_AUTO = RatePolicy.MODE_AUTO;
+    public static final int MODE_ALWAYS = RatePolicy.MODE_ALWAYS;
+    public static final int MODE_OFF = RatePolicy.MODE_OFF;
 
     public static final String PKG_BRAVE = RatePolicy.PKG_BRAVE;
     public static final String PKG_YOUTUBE = RatePolicy.PKG_YOUTUBE;
