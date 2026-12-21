@@ -30,6 +30,9 @@
 .PARAMETER ExtraProtected
     追加で保護対象に含めるパッケージ名の配列。
 
+.PARAMETER ExtraExcluded
+    自動保護（muse|sakiyomi 自動検出等）から除外する凍結アプリ等のパッケージ名配列。
+
 .PARAMETER ExtraCompile
     Phase 3 で追加コンパイル（speed-profile）したいパッケージ名の配列。
 
@@ -59,6 +62,7 @@ param(
     [string]$Serial = "",
     [string]$LogDir = ".\pixel9_opt_logs",
     [string[]]$ExtraProtected = @(),
+    [string[]]$ExtraExcluded = @(),
     [string[]]$ExtraCompile = @(),
     [switch]$IncludeBrave,
     [switch]$UndoProtectedWhitelist,
@@ -104,6 +108,12 @@ $ProtectedPackages = @(
     "com.ntt.ocnmobileone",
     "com.spotify.music",
     "jp.naver.line.android"
+)
+
+# --- 自動保護対象から除外する凍結アプリ等 (DRY-02) ---
+# muse|sakiyomi 自動検出および保護リスト・standby active 維持から除外し、現状（例: restricted）を維持する
+$ExcludedAutoProtectPackages = @(
+    "app.muse.keibamonitor"
 )
 
 # --- 自作アプリ群（Data Saver whitelist + standby active 維持、deviceidle whitelist 禁止）(P9O-01) ---
@@ -333,10 +343,15 @@ foreach ($line in ($pkgListRes.Output -split "`r?`n")) {
     }
 }
 
-# muse / sakiyomi 系を自動で保護リスト・自作アプリリストに追加
-$autoProtected = @($pkgUid.Keys | Where-Object { $_ -match "muse|sakiyomi" })
-$allProtected = @($ProtectedPackages + $autoProtected + $ExtraProtected) | Sort-Object -Unique
-$selfMadeActiveApps = @($SelfMadeActiveBase + $autoProtected) | Sort-Object -Unique
+# 除外リスト（凍結アプリ等）を構築し、muse / sakiyomi 自動検出・保護リスト・自作アプリ維持から除外 (DRY-02)
+$allExcluded = @($ExcludedAutoProtectPackages + $ExtraExcluded) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Sort-Object -Unique
+$autoMatchedRaw = @($pkgUid.Keys | Where-Object { $_ -match "muse|sakiyomi" })
+foreach ($exPkg in ($autoMatchedRaw | Where-Object { $allExcluded -contains $_ })) {
+    Write-Host "[Exclude] 除外リスト対象のため自動保護をスキップ: $exPkg" -ForegroundColor DarkGray
+}
+$autoProtected = @($autoMatchedRaw | Where-Object { $allExcluded -notcontains $_ })
+$allProtected = @($ProtectedPackages + $autoProtected + $ExtraProtected) | Where-Object { $allExcluded -notcontains $_ } | Sort-Object -Unique
+$selfMadeActiveApps = @($SelfMadeActiveBase + $autoProtected) | Where-Object { $allExcluded -notcontains $_ } | Sort-Object -Unique
 
 $sdkIntRaw = (Invoke-Adb @("shell", "getprop", "ro.build.version.sdk")).Output.Trim()
 $sdkInt = if ($sdkIntRaw -match '^\d+$') { [int]$sdkIntRaw } else { 0 }

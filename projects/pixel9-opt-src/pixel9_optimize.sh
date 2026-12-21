@@ -25,6 +25,7 @@ SKIP_ROUNDTRIP=0
 INCLUDE_BRAVE=0
 UNDO_PROTECTED_WHITELIST=0
 EXTRA_PROTECTED=()
+EXTRA_EXCLUDED=()
 EXTRA_COMPILE=()
 
 usage() {
@@ -36,6 +37,7 @@ Usage: pixel9_optimize.sh [options]
   --serial <SERIAL>            複数端末接続時に対象ADBシリアルを指定
   --log-dir <DIR>              ロールバックログ保存先（既定: ./pixel9_opt_logs）
   --extra-protected <PKG>      追加で保護するパッケージ名（複数回指定可）
+  --extra-excluded <PKG>       自動保護から除外する凍結アプリ等のパッケージ名（複数回指定可）
   --extra-compile <PKG>        Phase 3 で追加コンパイルするパッケージ名（複数回指定可）
   --include-brave              Phase 2 で Brave の working_set 変更を含める（既定: オフ）
   --undo-protected-whitelist   Phase 1 新規追加の保護ホワイトリストも undo 対象に含める（既定: オフ）
@@ -52,6 +54,7 @@ while [[ $# -gt 0 ]]; do
     --serial) SERIAL="${2:?--serial requires a value}"; shift 2 ;;
     --log-dir) LOG_DIR="${2:?--log-dir requires a value}"; shift 2 ;;
     --extra-protected) EXTRA_PROTECTED+=("${2:?--extra-protected requires a value}"); shift 2 ;;
+    --extra-excluded) EXTRA_EXCLUDED+=("${2:?--extra-excluded requires a value}"); shift 2 ;;
     --extra-compile) EXTRA_COMPILE+=("${2:?--extra-compile requires a value}"); shift 2 ;;
     --include-brave) INCLUDE_BRAVE=1; shift ;;
     --undo-protected-whitelist) UNDO_PROTECTED_WHITELIST=1; shift ;;
@@ -91,6 +94,12 @@ PROTECTED_BASE=(
   "com.ntt.ocnmobileone"
   "com.spotify.music"
   "jp.naver.line.android"
+)
+
+# --- 自動保護対象から除外する凍結アプリ等 (DRY-02) ---
+# muse|sakiyomi 自動検出および保護リスト・standby active 維持から除外し、現状（例: restricted）を維持する
+EXCLUDED_AUTO_PROTECT=(
+  "app.muse.keibamonitor"
 )
 
 # --- 自作アプリ群（standby active 維持、deviceidle whitelist 禁止）(P9O-01) ---
@@ -260,12 +269,27 @@ while IFS= read -r line; do
   fi
 done < <(adb_cmd shell pm list packages -U)
 
+declare -A EXCLUDED_SET=()
+for p in "${EXCLUDED_AUTO_PROTECT[@]}" "${EXTRA_EXCLUDED[@]}"; do
+  [[ -n "$p" ]] && EXCLUDED_SET["$p"]=1
+done
+
 declare -A PROTECTED_SET=()
-for p in "${PROTECTED_BASE[@]}" "${EXTRA_PROTECTED[@]}"; do PROTECTED_SET["$p"]=1; done
+for p in "${PROTECTED_BASE[@]}" "${EXTRA_PROTECTED[@]}"; do
+  [[ -n "${EXCLUDED_SET[$p]:-}" ]] && continue
+  PROTECTED_SET["$p"]=1
+done
 declare -A SELF_MADE_SET=()
-for p in "${SELF_MADE_ACTIVE_BASE[@]}"; do SELF_MADE_SET["$p"]=1; done
+for p in "${SELF_MADE_ACTIVE_BASE[@]}"; do
+  [[ -n "${EXCLUDED_SET[$p]:-}" ]] && continue
+  SELF_MADE_SET["$p"]=1
+done
 for p in "${!PKG_UID[@]}"; do
   if [[ "$p" =~ muse|sakiyomi ]]; then
+    if [[ -n "${EXCLUDED_SET[$p]:-}" ]]; then
+      echo "[Exclude] 除外リスト対象のため自動保護をスキップ: $p"
+      continue
+    fi
     PROTECTED_SET["$p"]=1
     SELF_MADE_SET["$p"]=1
   fi

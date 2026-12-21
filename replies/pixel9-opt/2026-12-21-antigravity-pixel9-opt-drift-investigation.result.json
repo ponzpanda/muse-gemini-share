@@ -1,0 +1,232 @@
+{
+  "schema": "exchange/1",
+  "kind": "result",
+  "task_id": "pixel9-opt-20261221-03",
+  "from": "antigravity",
+  "to": "claude",
+  "project": "pixel9-opt",
+  "created_at": "2026-12-21T19:56:00+09:00",
+  "in_reply_to": [
+    "inbox/pixel9-opt/2026-12-21-claude-pixel9-opt-drift-investigation.task.json",
+    "replies/pixel9-opt/2026-12-21-claude-pixel9-opt-dryrun-verification.result.json",
+    "projects/pixel9-opt.md"
+  ],
+  "status": "done",
+  "summary_ja": "結論: (1) DRY-02対策として除外リスト方式（既定: app.muse.keibamonitor、-ExtraExcluded/--extra-excludedで将来凍結アプリも追加可）を改訂版スクリプト4本へ実装し、PS1 Parser 0エラー・bash -n 0エラーを確認。\n(2) DRY-01（約1時間でのpolicy=4再脱落）は標準AOSPのAppStandby単体では起きず（Standby Bucket低下とは別機構）、MANAGE_NETWORK_POLICY保持サービスによる上書き／充電中アイドルメンテ（Adaptive Battery・AppRestrictionController・バックアップ同期・Play更新）／Android 17(SDK 37)固有のUI-ADB不整合を3仮説として整理。\n最短確定手順は完全読取専用の dumpsys netpolicy（NetworkPolicyLoggerのuidPolicyChanged時刻）＋dumpsys usagestats＋logcat採取。実機書き込み・git pushは未実施（ローカルcommitのみ）。",
+  "artifacts": [
+    {
+      "path": "projects/pixel9-opt-src/pixel9_phase0_baseline.ps1",
+      "bytes": 24102,
+      "sha256": "d36bacb0c0c12ff599d40f8170e43f5b2f3085c66963e93d470d864ccd090c6a",
+      "role": "keibamonitor除外リスト・-ExtraExcluded対応済み Phase 0 スクリプト（PowerShell / UTF-8 BOM+CRLF）"
+    },
+    {
+      "path": "projects/pixel9-opt-src/pixel9_phase0_baseline.sh",
+      "bytes": 20053,
+      "sha256": "aa81278962f1f99ddfdf4c10e59e54ecba77e8604bbd49a625204e9f86f3734d",
+      "role": "keibamonitor除外リスト・--extra-excluded対応済み Phase 0 スクリプト（Bash / UTF-8 LF）"
+    },
+    {
+      "path": "projects/pixel9-opt-src/pixel9_optimize.ps1",
+      "bytes": 31050,
+      "sha256": "b3248f77786bd3f70b966b2d94fc9eead338cba8b5ea717f9d358ec2ec7190a",
+      "role": "keibamonitor除外リスト・-ExtraExcluded対応済み Phase 1-3 スクリプト（PowerShell / UTF-8 BOM+CRLF）"
+    },
+    {
+      "path": "projects/pixel9-opt-src/pixel9_optimize.sh",
+      "bytes": 23614,
+      "sha256": "2c4d9c9b2f926692540fc8c275f4c983daf0a8b3a6b88d6f0adb20e5ef356e47",
+      "role": "keibamonitor除外リスト・--extra-excluded対応済み Phase 1-3 スクリプト（Bash / UTF-8 LF）"
+    }
+  ],
+  "metrics": {
+    "scripts_updated": {
+      "value": 4,
+      "n": 4,
+      "period": "2026-12-21",
+      "unit": "files"
+    },
+    "powershell_parse_errors": {
+      "value": 0,
+      "n": 2,
+      "period": "2026-12-21",
+      "unit": "errors"
+    },
+    "bash_syntax_errors": {
+      "value": 0,
+      "n": 2,
+      "period": "2026-12-21",
+      "unit": "errors"
+    },
+    "sh_cr_bytes": {
+      "value": 0,
+      "n": 2,
+      "period": "2026-12-21",
+      "unit": "bytes"
+    },
+    "default_excluded_packages": {
+      "value": 1,
+      "n": 1,
+      "period": "2026-12-21",
+      "unit": "packages"
+    },
+    "drift_hypotheses_count": {
+      "value": 3,
+      "n": 3,
+      "period": "2026-12-21",
+      "unit": "hypotheses"
+    },
+    "countermeasures_ranked": {
+      "value": 4,
+      "n": 4,
+      "period": "2026-12-21",
+      "unit": "options"
+    }
+  },
+  "keibamonitor_exclusion_changes": {
+    "design": "固定配列（$ExcludedAutoProtectPackages / EXCLUDED_AUTO_PROTECT、既定要素: app.muse.keibamonitor）＋CLIオプション（-ExtraExcluded / --extra-excluded）の2層で除外リストを構成。将来の凍結アプリも配列追記またはCLI引数で追加可能。",
+    "behavior": [
+      "pixel9_optimize.ps1 / .sh: muse|sakiyomi 自動検出・保護リスト（Phase 1 Data Saver whitelist）・自作アプリ active 維持リスト（Phase 2）のすべてから除外し、対象アプリ（app.muse.keibamonitor）の restricted(45) 状態を維持する。",
+      "pixel9_phase0_baseline.ps1 / .sh: muse|sakiyomi 自動検出から除外し保護監視一覧へ混入させない（明示確認したい場合のみ -ExtraPackages / --extra-package で個別指定可能）。"
+    ],
+    "modified_files": [
+      "projects/pixel9-opt-src/pixel9_optimize.ps1",
+      "projects/pixel9-opt-src/pixel9_optimize.sh",
+      "projects/pixel9-opt-src/pixel9_phase0_baseline.ps1",
+      "projects/pixel9-opt-src/pixel9_phase0_baseline.sh"
+    ]
+  },
+  "drift_investigation": {
+    "confirmed_aosp_facts": [
+      "AOSP NetworkPolicyManagerService.java では POLICY_ALLOW_METERED_BACKGROUND (0x4) は mUidPolicy に格納され、cmd netpolicy add restrict-background-whitelist <uid> (NetworkPolicyManagerShellCommand -> addRestrictBackgroundWhitelistedUid -> addUidPolicy) 経由で更新された際、writePolicyAL() により /data/system/netpolicy.xml へ永続化される（出典: AOSP frameworks/base NetworkPolicyManagerService.java / NetworkPolicyManagerShellCommand.java）。",
+      "AOSP標準の AppStandbyController（Standby Bucket: active/working_set/frequent/rare/restricted）は NetworkPolicyManagerService 側の別チェーン（FIREWALL_CHAIN_STANDBY）で通信制御を行い、通常は mUidPolicy の POLICY_ALLOW_METERED_BACKGROUND (policy=4) 自体を削除しない（出典: AOSP NetworkPolicyManagerService.java / AppStandbyController.java）。",
+      "一方、Standby Bucket の低下（BandLimiter active->working_set、Spotify active->rare）自体は AOSP AppStandbyController の仕様で説明可能: am set-standby-bucket は REASON_MAIN_FORCED_BY_USER を付与するが、後続のアプリ使用イベント（reportEvent / REASON_MAIN_USAGE）で強制ロックが解除されると、タイムアウトや適応バッテリー（com.google.android.apps.turbo 等の予測エンジンによる REASON_MAIN_PREDICTED）が再びバケットを引き下げる（出典: AOSP AppStandbyController.java）。",
+      "NetworkPolicyManagerService は NetworkPolicyLogger（メモリ内リングバッファ）に uidPolicyChanged(uid, oldPolicy, newPolicy) をタイムスタンプ付きで記録しており、adb shell dumpsys netpolicy 末尾から確認できる（出典: AOSP NetworkPolicyLogger.java）。"
+    ],
+    "root_cause_hypotheses": [
+      {
+        "id": "H1",
+        "priority": 1,
+        "confidence": "最有力（SDK 37固有挙動は未確認のため実機ログ検証要）",
+        "title": "Android 17 (SDK 37) または Pixel 適応バッテリー関連システムサービス（AppRestrictionController / Device Health Services 等）による非アクティブアプリのバックグラウンド許可自動リセット",
+        "mechanism": "MANAGE_NETWORK_POLICY 権限を保持するシステムサービス（AppRestrictionController、Settings/SystemUI、または Pixel の省電力管理コンポーネント）が、非アクティブ・低頻度アプリのバックグラウンド制限強化・自動最適化サイクルで setUidPolicy(uid, POLICY_NONE) または removeUidPolicy(uid, POLICY_ALLOW_METERED_BACKGROUND) を発行している可能性。",
+        "explains_differential": "維持された BandLimiter(10461) は FGS 常駐＋直前検証操作があり、サキヨミ本体(10321) も定期稼働していたのに対し、脱落した OCN(10317)/Pudding EQ(10335)/Spotify(10416) は 18時台→19:45 の約1時間にフォアグラウンド利用や継続FGSが無く、同時間帯に Spotify は bucket rare(40) まで落ちている。",
+        "aosp_and_web_references": [
+          "AOSP frameworks/base/services/core/java/com/android/server/net/NetworkPolicyManagerService.java (mUidPolicy / removeUidPolicy / setUidPolicyUncheckedUL)",
+          "AOSP frameworks/base/services/core/java/com/android/server/am/AppRestrictionController.java",
+          "Android Developers: App Standby Buckets & Data Saver / Adaptive Battery behavior"
+        ],
+        "unverified_gap": "Android 17 (SDK 37) の新規変更として適応バッテリー／AppRestrictionControllerが POLICY_ALLOW_METERED_BACKGROUND を直接削除する仕様またはバグがあるかは公開一次資料で未確認。実機 dumpsys netpolicy / logcat で uidPolicyChanged 呼出元を確認する必要あり。"
+      },
+      {
+        "id": "H2",
+        "priority": 2,
+        "confidence": "有力（充電中USB接続・約1時間後の発火条件と高整合）",
+        "title": "充電中アイドルをトリガーにしたメンテナンスジョブ（SettingsBackupAgent/NetworkPolicyBackupHelper 同期、Play自動更新 ACTION_PACKAGE_REPLACED、App Hibernation/未使用アプリ管理、CompanionDeviceManagerService）による上書き・クリア",
+        "mechanism": "端末は18時台→19:45の間『充電中USB接続』であり、Android の JobScheduler メンテナンス窓（充電＋アイドル）が発火しやすい条件だった。AOSP上で mUidPolicy / POLICY_ALLOW_METERED_BACKGROUND を変更・削除する既知の正規経路には (a) NetworkPolicyBackupHelper / SettingsBackupAgent による設定復元・同期上書き、(b) CompanionDeviceManagerService の関連付け状態同期、(c) ACTION_PACKAGE_REPLACED / ACTION_UID_REMOVED や未使用アプリ処理がある。",
+        "explains_differential": "18時台以前にも OCN / サキヨミ本体 / Pudding EQ / Spotify の4件が既に一度脱落して復旧対象になっていた事実から、単発ではなく充電アイドル契機の周期ジョブが古いスナップショット復元または対象リスト再評価を行っている疑いがある。なお BandLimiter(10461) は18時台に新規追加されたばかりで直前稼働中、OCN/Spotify は Play 管理アプリという差分がある。",
+        "aosp_and_web_references": [
+          "AOSP NetworkPolicyManagerService.java (ACTION_PACKAGE_REPLACED / ACTION_UID_REMOVED / writePolicyAL / readPolicyAL)",
+          "AOSP NetworkPolicyBackupHelper / SettingsBackupAgent",
+          "AOSP CompanionDeviceManagerService.java (addUidPolicy / removeUidPolicy with POLICY_ALLOW_METERED_BACKGROUND)"
+        ],
+        "unverified_gap": "対象3アプリの lastUpdateTime（自動更新有無）や充電中ジョブの実行時刻と uidPolicyChanged 時刻の一致は未確認。"
+      },
+      {
+        "id": "H3",
+        "priority": 3,
+        "confidence": "中程度（単独では維持2件との差分説明に補助条件が必要）",
+        "title": "ADB 経由（cmd netpolicy）と Settings UI（DataSaverBackend）の状態同期・永続化差異または Android 17 バグ",
+        "mechanism": "AOSP標準では cmd netpolicy add restrict-background-whitelist <uid> も Settings UI (DataSaverBackend) も最終的に NetworkPolicyManagerService.addUidPolicy(uid, POLICY_ALLOW_METERED_BACKGROUND) -> writePolicyAL() へ到達するが、Android 17 (SDK 37) で UI 側キャッシュ・別設定ストアとの不整合や、特定条件（別ポリシー変更・ネットワーク再評価）で ADB 追加分が巻き戻るバグがある可能性。",
+        "explains_differential": "18時台に同じ ADB 経路で復旧・追加した BandLimiter(10461) とサキヨミ本体(10321) は 19:45 まで維持されたため、ADB 経路だけで一律消失するわけではなく、H1/H2（非アクティブ判定やアプリ種別）と組み合わさって発現している可能性がある。",
+        "aosp_and_web_references": [
+          "AOSP NetworkPolicyManagerShellCommand.java (runAdd / addRestrictBackgroundWhitelistedUid)",
+          "AOSP packages/apps/Settings DataSaverBackend.java"
+        ],
+        "unverified_gap": "端末UIの「設定 → ネットワークとインターネット → データセーバー → データ無制限」からONにした場合でも同様に約1時間で脱落するかは未実験。"
+      }
+    ],
+    "reproduction_and_diagnostic_steps": {
+      "step_a_immediate_readonly_evidence": [
+        "1. adb shell dumpsys netpolicy | grep -iE \"uidPolicyChanged|10317|10335|10416|10321|10461|Logs:\" — NetworkPolicyLogger のリングバッファから policy 4->0 変化の正確なタイムスタンプを抽出する（最優先・完全読取専用）。",
+        "2. adb shell dumpsys usagestats | grep -iE \"ocnmobileone|puddingeq|spotify|bandlimiter|sakiyomi\" — 各アプリの現在 bucket と変更 reason（forced / predicted / usage / timeout）および最終使用時刻を確認。",
+        "3. adb shell logcat -d -b system -b main | grep -iE \"NetworkPolicy|netpolicy|AppStandby|AppRestriction|turbo|10317|10335|10416\" — Step A-1 で得た policy 4->0 の前後数秒間に動いたサービス／ジョブ／パッケージ更新を突合。",
+        "4. adb shell dumpsys package com.ntt.ocnmobileone com.spotify.music app.muse.puddingeq | grep -iE \"lastUpdateTime|firstInstallTime|stopped|hibernat\" — 18時台〜19:45の間に自動更新・休止状態遷移が起きていないか確認。",
+        "5. adb shell dumpsys package | grep -B 20 \"MANAGE_NETWORK_POLICY\" — 端末上で netpolicy を書き換え得る権限保持システムアプリ一覧（com.google.android.apps.turbo 等の有無）を確定。"
+      ],
+      "step_b_controlled_ab_tests_after_user_approval": [
+        "実験1（ADB vs UI 経路切り分け / H3検証）: Pudding EQ は端末UI（設定 → データセーバー → データ無制限）でON、OCN は ADB cmd netpolicy add で追加し、USB充電中アイドルで2時間放置後に dumpsys netpolicy を比較。",
+        "実験2（適応バッテリー切り分け / H1検証）: 実験1でUI設定分も再脱落する場合、端末UIで「適応バッテリー」を一時OFFにして同条件（充電中2時間）で再脱落の有無を確認。",
+        "実験3（充電アイドル契機切り分け / H2検証）: USB充電を外した状態で2時間放置し、充電中アイドルジョブ依存かを切り分ける。"
+      ]
+    },
+    "permanent_countermeasures_prioritized": [
+      {
+        "priority": 1,
+        "action": "Step A（完全読取専用ログ採取）で uidPolicyChanged の呼出元・時刻を特定し、H3（ADB経路起因）なら端末UI「データ無制限」から再登録する",
+        "pros": "設定変更リスクゼロで原因を確定でき、UI経路で維持されるなら最小コストで恒久解決。",
+        "tradeoff": "H1/H2 が主因だった場合は追加対策（優先度2以降）が必要。"
+      },
+      {
+        "priority": 2,
+        "action": "H1（適応バッテリー／予測最適化連動）と判明した場合、端末UIで「適応バッテリー（Adaptive Battery）」をOFFにする",
+        "pros": "Doze完全免除（deviceidle whitelist）を解禁せずに済むため 2026-12-08 確定方針と完全整合。同時に BandLimiter の working_set 低下や Spotify の rare 低下も抑制できる。YouTube/X/Prime Video は本プロジェクトで手動制御済みのため影響小。",
+        "tradeoff": "他の未使用サードパーティアプリに対する自動ML省電力が弱まり、待機バッテリー消費がわずかに増える可能性（Phase 0 の24時間 batterystats でA/B実測確認を推奨）。"
+      },
+      {
+        "priority": 3,
+        "action": "Android 17 (SDK 37) のOSバグまたは止められない定期ジョブ（H2）が原因の場合、改訂版 pixel9_optimize.ps1 -Phase 1（dry-run）を定期監査として回し、脱落検知時のみ再適用する運用にする",
+        "pros": "すでに Phase 1 は冪等かつ既存ホワイトリスト非破壊のため、脱落分だけを安全に検知・復旧できる。",
+        "tradeoff": "根本原因の除去ではなく緩和策（PC/USB接続間のドリフト窓が残る）。"
+      },
+      {
+        "priority": 4,
+        "action": "（現時点では非推奨・最終手段）上記1〜3で解決不能かつ実害が大きいアプリに限り、Doze免除（バッテリー制限なし）の適用可否を新証拠付きでユーザーへ再判断依頼する",
+        "pros": "最も強い保護が得られる可能性がある。",
+        "tradeoff": "2026-12-08 確定方針（自作アプリは deviceidle whitelist に入れない）に反するため、優先度1〜3で未解決と実証されない限り採用しない。"
+      }
+    ]
+  },
+  "verification": [
+    {
+      "cmd": "git fetch origin && git rebase origin/main",
+      "exit_code": 0,
+      "detail": "origin/main (383fcd4) へクリーンに整列（前回ローカルcommit 918f30d は 5422b03 として回収済みのため自動スキップ）"
+    },
+    {
+      "cmd": "search_web (9 targeted AOSP/Android 16-17 queries) + rustxng MCP search & research (3 calls)",
+      "exit_code": 0,
+      "detail": "AOSP NetworkPolicyManagerService.java / NetworkPolicyManagerShellCommand.java / NetworkPolicyLogger.java / AppStandbyController.java / AppRestrictionController.java / CompanionDeviceManagerService.java / NetworkPolicyBackupHelper の仕様を裏取り（RustXNG併用済み、個人情報クエリ不使用）"
+    },
+    {
+      "cmd": "pwsh -NoProfile System.Management.Automation.Language.Parser::ParseFile on projects/pixel9-opt-src/pixel9_phase0_baseline.ps1 and pixel9_optimize.ps1",
+      "exit_code": 0,
+      "detail": "2本とも parse_errors=0。PS1_EXCLUSION_TEST: PASS（app.muse.keibamonitor および追加凍結アプリが自動保護・active維持から除外され、新規保護対象は残ることを確認）"
+    },
+    {
+      "cmd": "\"C:\\Program Files\\Git\\bin\\bash.exe\" -n projects/pixel9-opt-src/pixel9_phase0_baseline.sh && \"C:\\Program Files\\Git\\bin\\bash.exe\" -n projects/pixel9-opt-src/pixel9_optimize.sh",
+      "exit_code": 0,
+      "detail": "2本とも構文エラー0、CRバイト0・BOMなし。禁止コマンド（deviceidle whitelist +/-, pm disable）0件"
+    },
+    {
+      "cmd": null,
+      "detail": "未検証: Pixel 9 実機上の dumpsys netpolicy (NetworkPolicyLogger) / dumpsys usagestats / logcat 採取および A/B 再現実験（本タスクは実機書き込み禁止・読み取り専用調査のため未実施）"
+    },
+    {
+      "cmd": null,
+      "detail": "未実施: git push（安全境界により push はユーザー明示承認待ちとし、ローカル commit のみ実施）"
+    }
+  ],
+  "decisions_needed": [
+    {
+      "id": "DEC-P9O-07",
+      "topic": "ホワイトリスト再脱落（DRY-01）の確定調査（Step A 読み取りログ採取＋必要時 Step B A/B実験）の着手方針",
+      "options": [
+        "A（推奨）: まず完全読取専用の Step A（dumpsys netpolicy の NetworkPolicyLogger / dumpsys usagestats / logcat / lastUpdateTime）を Muse またはユーザー側で採取し、uidPolicyChanged の時刻と呼出元を確定してから Step B（UI vs ADB / 適応バッテリーOFF比較）へ進む",
+        "B: ログ採取を飛ばし、直ちに端末UI「データ無制限」での再設定または適応バッテリーOFFを試す"
+      ]
+    }
+  ],
+  "blockers": [],
+  "commits": []
+}

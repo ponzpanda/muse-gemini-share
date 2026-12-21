@@ -21,6 +21,9 @@
 .PARAMETER ExtraPackages
     追加で状態（UID / Standby Bucket / AppOps）を確認したいパッケージ名の配列。
 
+.PARAMETER ExtraExcluded
+    muse|sakiyomi 自動検出から除外する凍結アプリ等のパッケージ名配列。
+
 .PARAMETER ResetBatteryStats
     全バックアップ完了後に `adb shell dumpsys batterystats --reset` を実行します（デフォルト: オフ）。
 
@@ -38,6 +41,7 @@ param(
     [string]$Serial = "",
     [string]$OutDir = "",
     [string[]]$ExtraPackages = @(),
+    [string[]]$ExtraExcluded = @(),
     [switch]$ResetBatteryStats,
     [switch]$IncludeRawSensitive
 )
@@ -374,7 +378,16 @@ $basePackages = @(
     "com.google.android.youtube",
     "com.twitter.android"
 )
-$autoMatched = $pkgUidMap.Keys | Where-Object { $_ -match "muse|sakiyomi" }
+# 自動検出から除外する凍結アプリ等 (DRY-02)
+$ExcludedAutoProtectPackages = @(
+    "app.muse.keibamonitor"
+)
+$allExcluded = @($ExcludedAutoProtectPackages + $ExtraExcluded) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Sort-Object -Unique
+$autoMatchedRaw = @($pkgUidMap.Keys | Where-Object { $_ -match "muse|sakiyomi" })
+foreach ($exPkg in ($autoMatchedRaw | Where-Object { $allExcluded -contains $_ })) {
+    Write-Host "[Phase 0 / Exclude] 除外リスト対象のため自動監視から除外: $exPkg" -ForegroundColor DarkGray
+}
+$autoMatched = @($autoMatchedRaw | Where-Object { $allExcluded -notcontains $_ })
 $targetPackages = @($basePackages + $autoMatched + $ExtraPackages) | Sort-Object -Unique
 
 # Doze 完全免除禁止対象 (projects/pixel9-opt.md 確定方針)

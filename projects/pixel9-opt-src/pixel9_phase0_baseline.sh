@@ -18,6 +18,7 @@ OUT_DIR=""
 RESET_BATTERYSTATS=0
 INCLUDE_RAW_SENSITIVE=0
 EXTRA_PACKAGES=()
+EXTRA_EXCLUDED=()
 
 usage() {
   cat <<'EOF'
@@ -25,6 +26,7 @@ Usage: pixel9_phase0_baseline.sh [options]
   --serial <SERIAL>          複数端末接続時に対象のADBシリアルを指定
   --out-dir <DIR>            出力先ディレクトリ（省略時: ./pixel9_baseline_YYYYMMDD_HHMMSS）
   --extra-package <PKG>      追加で状態確認するパッケージ名（複数回指定可）
+  --extra-excluded <PKG>     muse|sakiyomi 自動検出から除外する凍結アプリ等のパッケージ名（複数回指定可）
   --reset-batterystats       全取得完了後に dumpsys batterystats --reset を実行
   --include-raw-sensitive    マスク前生ダンプを <OUT_DIR>/raw_local_only へ追加保存（共有厳禁）
   -h, --help                 このヘルプを表示
@@ -43,6 +45,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --extra-package)
       EXTRA_PACKAGES+=("${2:?--extra-package requires a value}")
+      shift 2
+      ;;
+    --extra-excluded)
+      EXTRA_EXCLUDED+=("${2:?--extra-excluded requires a value}")
       shift 2
       ;;
     --reset-batterystats)
@@ -371,7 +377,16 @@ declare -A DOZE_PROHIBITED=(
   ["com.ntt.ocnmobileone"]=1
 )
 
-# 重複排除しつつ muse / sakiyomi 系を自動追加
+# 自動検出から除外する凍結アプリ等 (DRY-02)
+EXCLUDED_AUTO_PROTECT=(
+  "app.muse.keibamonitor"
+)
+declare -A EXCLUDED_SET=()
+for p in "${EXCLUDED_AUTO_PROTECT[@]}" "${EXTRA_EXCLUDED[@]}"; do
+  [[ -n "$p" ]] && EXCLUDED_SET["$p"]=1
+done
+
+# 重複排除しつつ muse / sakiyomi 系を自動追加（除外リスト対象はスキップ）
 declare -A SEEN_PKGS=()
 TARGET_PACKAGES=()
 add_pkg() {
@@ -385,6 +400,10 @@ add_pkg() {
 for p in "${BASE_PACKAGES[@]}"; do add_pkg "$p"; done
 for p in "${!PKG_UID_MAP[@]}"; do
   if [[ "$p" =~ muse|sakiyomi ]]; then
+    if [[ -n "${EXCLUDED_SET[$p]:-}" ]]; then
+      echo "[Phase 0 / Exclude] 除外リスト対象のため自動監視から除外: $p"
+      continue
+    fi
     add_pkg "$p"
   fi
 done
