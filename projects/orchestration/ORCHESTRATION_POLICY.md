@@ -73,3 +73,8 @@ agy／T3／ブラウザGeminiも同じ前提で動くこと。実装スキルは
 - 実測2026-12-21 15:57 JST: Gemini週次66.6%（リセット12-27 19:17）、Claude週次100%（未使用）。
   T3のclaude slug受理とsonnet単価は未実証・未計測で、初回委任で計測して台帳
   `quota-ledger.md` に記録する。
+
+## 2026-12-22 外部スキル/OSS導入時の出所確認（ユーザー指示）
+- skills.sh等のランキング・「安全」バッジを根拠にしない。公式作者または実在確認済み作者のGitHubアドレスを確認してから導入する。丸投げ導入禁止。
+- 新規OSS/依存/スキル導入前にmekiki（sahenjp/mekiki、read-only）で身元確認する。VM `~/workspace/tools/mekiki/mekiki`、PC `C:\Users\jshos\AppData\Local\Programs\Mekiki\mekiki.exe` v2026.12.9（公式リリースSHA256SUMS照合済み、agy MCP登録済み）。`inspect`/`compare`/`scan-skill`/hook。
+- バイナリ導入は公式リリース＋チェックサム照合必須。感染痕跡（ICM配下dxgibudget/icmhost）は2026-12-22実測でなし。
