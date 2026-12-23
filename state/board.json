@@ -9,8 +9,12 @@
   },
   "hosts": {
     "linux-sff": {
-      "role": "primary_24x7_hub_planned",
-      "t3": "not_provisioned_yet"
+      "agy": "resident_signed_in",
+      "collector_note": "sakiyomi collector switch judgement 24h 2026-12-24 16:35 / 48h 2026-12-25, do not disturb",
+      "exchange_gatekeeper": "built_schema_sha256_secret_grep_selftest_8of8_timer_6h",
+      "host": "ESPRIMO D588/V (Ubuntu Server, LAN+Tailscale)",
+      "role": "primary_24x7_hub_d588v_resident",
+      "t3": "resident_pending_user_decision_on_exposure_scope"
     },
     "pixel9": {
       "role": "fallback_entry_via_t3_connect",
@@ -18,12 +22,10 @@
     },
     "windows-pc": {
       "agy": "1.5.31",
-      "role": "phase0_and_windows_only_builds",
-      "t3": "phase0_complete",
-      "workspace": "D:\\agy-workspace",
       "pilot": {
-        "project": "muse-gemini-share",
         "mode": "supervised",
+        "note": "workspace-specific RULE block not loaded; separate rules files not individually named by agent",
+        "project": "muse-gemini-share",
         "result": "board.json rev2 read correctly, 8 projects/policies summarized, no edits/commands/commits",
         "rules_loaded": [
           "user_global (~/.gemini/GEMINI.md incl. External Content Security Boundary)"
@@ -31,10 +33,45 @@
         "skills_registered": [
           "defect-discovery",
           "defect-fixing-loop"
-        ],
-        "note": "workspace-specific RULE block not loaded; separate rules files not individually named by agent"
-      }
+        ]
+      },
+      "role": "phase0_and_windows_only_builds",
+      "t3": "phase0_complete",
+      "workspace": "D:\\agy-workspace"
     }
+  },
+  "orchestration": {
+    "defaults": {
+      "handoff": "files_only_board_and_result_json",
+      "max_concurrent_workers": 4,
+      "planner": "frontier_neon",
+      "quota": "shared_across_antigravity_app_cli_t3",
+      "single_agent_first": true,
+      "swarm_rounds_before_reeval": 1,
+      "workers": "efficient_tier_unless_leaf_needs_frontier_or_separate_pool"
+    },
+    "policy": "projects/orchestration/ORCHESTRATION_POLICY.md",
+    "skill": "swarm-budget (~/.gemini/config/skills/swarm-budget/SKILL.md)"
+  },
+  "phase0": {
+    "evidence": "Phone thread visible, approval test file v2/approval-test.txt created via Supervised approval (content verified, then cleaned by Muse), board.json rev2 read correctly by pilot thread",
+    "exit_gate": "Pixel 9 can dispatch & approve 1 Antigravity task on Windows T3 Code; board.json readable",
+    "st": "complete"
+  },
+  "phase1": {
+    "done": [
+      "d588v resident host",
+      "agy resident + signed in",
+      "exchange validation gatekeeper",
+      "agy night delegation isolation wrapper"
+    ],
+    "pending": [
+      "t3 resident on d588v (user decision: exposure scope)",
+      "outbox-v2 auto-drain daemon full operation",
+      "6 project registration on server t3",
+      "collector switch after judgement"
+    ],
+    "st": "server_premise_updated"
   },
   "projects": {
     "bandlimiter": {
@@ -134,26 +171,8 @@
     }
   },
   "queue": [],
-  "rev": 6,
+  "rev": 7,
   "schema": "exchange/2",
-  "ts": "2026-12-16T15:27:00+09:00",
-  "v": 2,
-  "phase0": {
-    "st": "complete",
-    "exit_gate": "Pixel 9 can dispatch & approve 1 Antigravity task on Windows T3 Code; board.json readable",
-    "evidence": "Phone thread visible, approval test file v2/approval-test.txt created via Supervised approval (content verified, then cleaned by Muse), board.json rev2 read correctly by pilot thread"
-  },
-  "orchestration": {
-    "policy": "projects/orchestration/ORCHESTRATION_POLICY.md",
-    "skill": "swarm-budget (~/.gemini/config/skills/swarm-budget/SKILL.md)",
-    "defaults": {
-      "single_agent_first": true,
-      "max_concurrent_workers": 4,
-      "swarm_rounds_before_reeval": 1,
-      "planner": "frontier_neon",
-      "workers": "efficient_tier_unless_leaf_needs_frontier_or_separate_pool",
-      "quota": "shared_across_antigravity_app_cli_t3",
-      "handoff": "files_only_board_and_result_json"
-    }
-  }
+  "ts": "2026-12-23T21:26:00+09:00",
+  "v": 2
 }
