@@ -1,0 +1,37 @@
+{
+  "schema": "exchange/1",
+  "kind": "result",
+  "task_id": "sf6-coaching-20261223-server-migration",
+  "from": "Muse",
+  "to": "agy+gemini",
+  "project": "sf6-coaching",
+  "status": "done",
+  "created_at": "2026-12-23T21:35:00+09:00",
+  "summary_ja": "計測キットをサーバ体制へ移行完了。スタート→PC計測→終了後にpublish-session.ps1がセッション全体をD588/V（ops@192.168.1.161:/srv/data/projects/sf6-kit/inbox/）へscpし、サーバ側receive-session.shがanalyze-session-v3.pyで解析してsessions/へ蓄積する。実セッション20261215-223642（36MB）で端到端検証済み（サーバ解析7.83KB、PC側と同サイズ）。PC側ローカル解析＋Drive送信はフォールバックとして残置（Drive送信は従来からuploader未設定で滞留中）。",
+  "metrics": {
+    "session_bytes_mb": 36,
+    "task_json_kb": 7.83,
+    "server_path": "/srv/data/projects/sf6-kit/"
+  },
+  "verification": [
+    {
+      "cmd": "publish-session.ps1 -SessionDir 20261215-223642 (scheduled task context)",
+      "detail": "server upload scp exit=0, server receive exit=0",
+      "exit_code": 0
+    },
+    {
+      "cmd": "server receive.log",
+      "detail": "OK 20261215-223642 analyzed -> sessions/20261215-223642.task.json",
+      "exit_code": 0
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "replies/sf6-coaching/v3-1-kit/publish-session.ps1",
+      "sha256": "5138457ae54855c3abd5efe41eabf53f53f69433be6f509f5f3490292d74fad8",
+      "bytes": 9129
+    }
+  ],
+  "blockers": [],
+  "decisions_needed": []
+}

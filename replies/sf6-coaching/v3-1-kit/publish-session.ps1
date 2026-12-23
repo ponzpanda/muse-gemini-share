@@ -118,6 +118,35 @@ function Invoke-FileUpload([string]$FilePath) {
   return $false
 }
 
+# --- Step 0: Upload session to D588/V server and analyze there ---------------
+# Added 2026-12-23 (server migration): raw session goes to the home server
+# (ops@192.168.1.161:/srv/data/projects/sf6-kit/inbox/<stamp>/), which runs
+# the analyzer and archives it. Local analyze + Drive upload below remain
+# as fallback until the server path is proven over several sessions.
+$ServerHost = 'ops@192.168.1.161'
+$ServerKey = Join-Path $KitDir 'keys\sf6_kit_server_ed25519'
+if (-not [string]::IsNullOrWhiteSpace($SessionDir) -and (Test-Path $SessionDir) -and (Test-Path $ServerKey)) {
+  $stamp = Split-Path $SessionDir -Leaf
+  $sshOpts = @('-i', $ServerKey, '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new', '-o', "UserKnownHostsFile=$(Join-Path $KitDir 'keys\known_hosts_server')", '-o', 'ConnectTimeout=5', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3')
+  if ($DryRun) {
+    PubLog "DRYRUN would upload session $stamp to server $ServerHost"
+  } else {
+    & ssh.exe @sshOpts $ServerHost "mkdir -p /srv/data/projects/sf6-kit/inbox/$stamp" 2>&1 | ForEach-Object { PubLog "server mkdir: $_" }
+    $mkdirExit = $LASTEXITCODE
+    if ($mkdirExit -eq 0) {
+      & scp.exe @sshOpts -r "$SessionDir\*" "${ServerHost}:/srv/data/projects/sf6-kit/inbox/$stamp/" 2>&1 | ForEach-Object { PubLog "server scp: $_" }
+      $scpExit = $LASTEXITCODE
+      PubLog "server upload scp exit=$scpExit stamp=$stamp"
+      if ($scpExit -eq 0) {
+        & ssh.exe @sshOpts $ServerHost "/srv/data/projects/sf6-kit/bin/receive-session.sh $stamp" 2>&1 | ForEach-Object { PubLog "server receive: $_" }
+        PubLog "server receive exit=$LASTEXITCODE stamp=$stamp"
+      }
+    } else {
+      PubLog "server upload skipped: mkdir exit=$mkdirExit (server unreachable?)"
+    }
+  }
+}
+
 # --- Step 1: Run Stage 2 analyzer on SessionDir (if provided) -----------------
 if (-not [string]::IsNullOrWhiteSpace($SessionDir) -and (Test-Path $SessionDir)) {
   $analyzer = Join-Path $KitDir 'analyze-session-v3.py'
