@@ -229,3 +229,20 @@
 - 再判定: **agy/Geminiの常駐反対は正しかった**。3〜5 tok/s・RSS 3.5〜4.9GBでは常駐生成役として遅く、省電力・静音・メモリ余裕を削る価値がない。用途は短時間オンデマンドの分類・要約補助に限定し、既定はDecision 2／OpenRouter／FTS5。埋め込み用途は未実測で保留のまま。
 - Muse Glimmer 1.5は30B・INT4でも16.0GB＋実行バッファで16GB RAMに収まらず対象外（上記調査）。Muse系を使うなら将来の32GB級GPU機か3060機＋RAM増設後の再検討。
 - 後片付け: プロセス完全停止を確認。ランタイムとモデル2点（計約5.1GB）は専用フォルダ `/srv/data/llm-trial/` に保持（ディスク空き435GB、再実測・埋め込み試行に再利用）。tarball・取得スクリプト・生ログは削除。
+
+## 13. 全プロジェクト移行（2026-12-23 19:48 ユーザー指示、実施済み）
+
+棚卸し正本: `MIGRATION-INVENTORY-20261223.md`。Phase 0凍結はユーザーの
+全移行指示で上書きし、軽量なもの（記録・受け皿・見張り材料・ダイジェスト・
+検索基盤）を今実施、コレクター本番切替と重負荷常駐は判定後へ回した。
+
+- 受け皿14件 `/srv/data/projects/`、ops.sqlite3 schema v2（横断台帳）
+- d588-monitor（5分毎）: heartbeat取込＋LAN/ISP定点観測
+- X収集（xcopy RSS毎時・FxTwitter展開・EmbeddingGemma 2検索・日次ダイジェスト材料）
+- ハード見張り受け皿（timer disabled）、exchange検証ゲート（6時間毎）
+- agy夜間委任の隔離ラッパー（FS RO既定・quota記録）、PC死活記録＋WoL手動ゲート
+- 検証: コレクター600/600・3600/3600欠落0、integrity ok、load 0.18
+- 判定後: コレクターseam切替、shadow本番、vision前処理、t3常駐化判断、
+  restic（パスワード保管場所決定後）、Gadget（UB500購入・ペアリング後）
+- 不可: 競馬DB移転（凍結・持ち出し禁止）、通信経路組込み、常駐生成LLM、
+  Gmail操作移転、個人pendingのサーバー保管
