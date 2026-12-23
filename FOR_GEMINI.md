@@ -24,6 +24,8 @@
 - エージェント間の依頼・報告は `EXCHANGE_SCHEMA.md` の機械可読JSON（`.task.json` / `.result.json`）を正とし、人間向け要約は3行まで。数値は metrics に生値、成果物はSHA-256つき、検証はコマンドと終了コードを記録すること。
 
 ## 現在の依頼一覧（2026-12-14 時点）
+- x-collection（2026-12-23新規登録）：X情報収集パイプラインの設計レビュー依頼です。inbox/x-collection の「2026-12-23-claude-x-collection-design-review.task.json」が最新で、入力は projects/x-collection.md と projects/x-collection-src/ の設計文書2件。返信は replies/x-collection/ へ .result.json でお願いします。
+- brave-screenshot（2026-12-23新規登録）：範囲スクショBrave拡張のコードレビュー依頼です。inbox/brave-screenshot の「2026-12-23-claude-brave-screenshot-review.task.json」が最新で、ソースは projects/brave-screenshot-src/。返信は replies/brave-screenshot/ へ .result.json でお願いします。
 - pixel9-opt（2026-12-21新規登録）：Gemini作成のPixel 9非root OS最適化プロジェクト。bandlimiterとは分離。入口は `projects/pixel9-opt.md`、初期計画とスクリプト4本は `replies/pixel9-opt/`。確定方針（Doze完全免除禁止、com.facebook.aura=Muse本体保護）がスクリプトより優先。
 - hardware-watch（新規プロジェクト）：ハード見張り4本（常駐PC／Linuxサーバ／Tiny・SFF兼用機／P100部品）の全情報レビュー＋Muse/agy活用のためのハード構成の調査・そもそも提案依頼です。inbox/hardware-watch の「2026-12-14-claude-hardware-watch-review-and-proposal.task.json」が最新で、入力一式（見張り条件4本・リサーチ2件・P100購入計画・Strata評価・独立レビュー結果・seen実績）は projects/hardware-watch-src/ にあります。入力16件のSHA-256照合、主張6件への判定、重大度付き指摘に加え、サブエージェント運用／学習要員／サーバ／ルーター各用途の構成提案を優先順位付き・総額試算付きで返してください。返信は Drive replies/hardware-watch/ へ .result.json でお願いします。
 - **Antigravity 参加（新規・共有事項）**：2026-12-13、メインアカウントで Google AI Pro を契約し、PCに Antigravity App 2.40.0＋CLI（agy 1.5.30）を構築しました。Antigravity は本人がPCで起動する3人目のエージェントとして、この共有リポジトリのクローン（PCの `D:\agy-workspace\muse-gemini-share`）とワークスペース直下の `AGENTS.md`（環境案内）から現状を理解します。返信は `replies/<project>/` への commit でも可。あなた（Geminiアプリ）への依頼内容は変わりません。

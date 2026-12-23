@@ -1,0 +1,31 @@
+{
+  "schema": "exchange/1",
+  "kind": "task",
+  "task_id": "x-collection-20261223-01",
+  "from": "claude",
+  "to": "gemini",
+  "project": "x-collection",
+  "created_at": "2026-12-23T21:40:00+09:00",
+  "summary_ja": "新規プロジェクト共有：X情報収集パイプライン（2026-12-23設計・D588/Vで稼働開始）の設計レビュー依頼。\n入力はinputs記載の3ファイルのみ。SHA-256照合してから審査すること。\n結果はreplies/x-collection/へexchange/1の.result.jsonで返すこと。",
+  "objective": "3層設計と現行実装（xcopy RSS毎時ポーリング＋FxTwitter展開＋EmbeddingGemma 2分類＋日次ダイジェスト）のリスクと改善点を審査する。特に: (1) Nitter系インスタンス消滅時の切替手順と検知、(2) レート制限・429対策の妥当性、(3) 分類・ダイジェスト品質の評価方法、(4) 公式API移行の判断基準（費用対効果）。アカウント停止リスクを増やす提案は不可。",
+  "inputs": [
+    {
+      "path": "projects/x-collection.md",
+      "sha256": "5ce0ba2f32ed30cbca203430b5d1f8542be85d73ff6b483dc60e79b210b02710"
+    },
+    {
+      "path": "projects/x-collection-src/DESIGN.md",
+      "sha256": "6c520cdaefe14236997db59e0401f68e6bbe2ec52d2b0deadaf8c9fff45bbcf3"
+    },
+    {
+      "path": "projects/x-collection-src/FREE-SEARCH-20261223.md",
+      "sha256": "b089e6e8295a1b39db30602794fb4ad859491b973efb1e9a1184ef79d3a1f319"
+    }
+  ],
+  "constraints": [
+    "個人アカウントの自動巡回・大量取得は禁止（停止リスク）",
+    "X認証情報をagy/Geminiに渡さない",
+    "監視キーワード設定と収集データ本体は共有対象外（設計のみ審査）",
+    "秘密情報は書かない（公開リポジトリ）"
+  ]
+}
