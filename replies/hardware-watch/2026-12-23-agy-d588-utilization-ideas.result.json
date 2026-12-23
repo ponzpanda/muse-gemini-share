@@ -1,0 +1,151 @@
+{
+  "schema": "exchange/1",
+  "task_id": "2026-12-23-agy-d588-utilization-ideas",
+  "status": "completed",
+  "summary_ja": "D588/Vは1秒コレクター600/600・28℃・800MHzと常駐基盤として極めて優秀であり、記録集約・監視移管・限定的な夜間agy委任・決定論的前処理に集中すべき。\n一方、CPU負荷とメモリを圧迫する3-8BローカルLLM常駐や、通信経路介入・探索ループ移行・秘密情報/競馬DBの外部退避は明確に避けるべき。\n12/25の48時間切替判定合格後、監視・記録・バックアップ・夜間委任の順で段階的に立ち上げるのが最も低リスク高効果。",
+  "findings": [
+    {
+      "id": "muse-1",
+      "title": "Muse提案1: 全プロジェクト記録係（SQLite WAL集約）",
+      "category": "critique",
+      "evaluation": "実現性・省電力・保守コストの全てで高評価。既に/srv/dataにSQLite WAL 12テーブル+signal_events append-onlyの骨格があるため追加投資が小さい。イベント駆動・バッチINSERT中心ならidle 97.7%・28℃を維持できる。ただし自由形式ログを無制限に入れると肥大化・スキーマ乱立を招くため、共通エンベロープ（project/event_type/ts/payload_json）と保持期間・VACUUM方針を先に固定すべき。",
+      "expected_effect": "ルーター測定・SF6セッション・枠/失敗台帳の横断検索が可能になり、障害原因や振り返りの参照速度が大幅に向上する。",
+      "implementation_cost": "低（既存SQLite骨格への取込スクリプト・ローテーション追加のみ、数時間〜1日）。",
+      "resident_load": "極小（CPU <1%未満の瞬間書き込み、メモリ数十MB、電力増ほぼゼロ）。",
+      "maintenance_cost": "低〜中（スキーマ変更管理と80%ディスク警告に連動したアーカイブ/削除ルール維持）。",
+      "risk": "他プロジェクトからの同時書き込み競合や肥大化によるSSD摩耗・コレクターI/O遅延（WAL設定と容量上限で緩和可能）。"
+    },
+    {
+      "id": "muse-2",
+      "title": "Muse提案2: agy常駐による夜間・仕事中の委任実行",
+      "category": "critique",
+      "evaluation": "実現性は高く、投資対効果も大きい（T3/agy導入済みでpaste-codeサインインのみ）。API待ち中心のため省電力制約とも両立しやすい。ただし自律実行が本番コレクターや/srv/data、秘密情報・競馬DBに触れる事故を防ぐため、専用ワークツリー隔離・読み取り専用権限・最大稼働時間とログ上限の強制が必須。",
+      "expected_effect": "調査・コード修正案・テスト・朝のブリーフ作成を不在時に完了でき、日中の意思決定と開発速度が上がる。",
+      "implementation_cost": "低〜中（agyサインイン、systemdユニット/タイマー、隔離ワークスペースとガードレール設定）。",
+      "resident_load": "低〜中（待機時はほぼゼロ。ビルド/テスト実行時のみCPU・メモリが一時上昇し、電力感も小）。",
+      "maintenance_cost": "中（認証トークン更新、朝の差分レビュー、暴走/ハング時のキュー清掃）。",
+      "risk": "無監視実行による意図しないファイル変更、API課金/クォータ消費、コレクターとのCPU競合（nice/CPUQuotaで制限必須）。"
+    },
+    {
+      "id": "muse-3",
+      "title": "Muse提案3: 見張り・定期チェックの移管（VM依存解除）",
+      "category": "critique",
+      "evaluation": "実現性・省電力ともに最高評価。D588は10分窓600/600（VMは536/600・最大欠落64秒）とネットワーク/時刻安定性で圧倒しており、5分毎heartbeatも稼働済み。監視負荷は極めて軽い。ただしD588単体に完全集約するとD588自体が停止した際に無通知になるため、外部からの死活監視（Dead Man's Switch）だけは別途残すべき。",
+      "expected_effect": "VM側の取りこぼし由来の誤検知が減り、定期チェック基盤の信頼性向上とVM依存コスト/保守の削減につながる。",
+      "implementation_cost": "低（既存のheartbeat・監視スクリプトの移設と閾値調整）。",
+      "resident_load": "極小（定期実行時のみCPU数%、メモリ十数MB、常時電力増ほぼゼロ）。",
+      "maintenance_cost": "低（systemd timerと通知先設定の維持のみ）。",
+      "risk": "単一障害点（SPOF）化によりD588停止・回線断時にアラート自体が飛ばなくなるリスク。"
+    },
+    {
+      "id": "muse-4",
+      "title": "Muse提案4: 小型ローカルLLM補助役（3-8B級常駐）",
+      "category": "critique",
+      "evaluation": "本機には不適。i5-8500（6コア/GPUなし/RAM 16GB）で3-8BをCPU推論すると4〜8GBのRAMを占有し、推論中は全コア高負荷となって800MHz/28℃の省電力・静音プロファイルを破壊する。さらに1秒コレクター（1コア約14.5%）へのスケジューリング遅延や熱・電力悪化を招くため、保守コスト・リスクに見合わない。",
+      "expected_effect": "分類・要約・埋め込みのローカル完結（ただし処理速度は遅く、品質もクラウドAPIに劣る）。",
+      "implementation_cost": "中（llama.cpp/Ollama導入、量子化選定、メモリ・CPU制限チューニング）。",
+      "resident_load": "大（常駐RAM 4〜8GB、推論時CPU 100%張り付き、消費電力・発熱が急増）。",
+      "maintenance_cost": "中〜高（モデル更新、OOM/スワップ監視、コレクターとの資源競合調整）。",
+      "risk": "メモリ圧迫によるOOM Killer発動（コレクター停止リスク）、熱上昇・電力悪化、遅すぎて結局使われなくなる。"
+    },
+    {
+      "id": "muse-5",
+      "title": "Muse提案5: vision前処理の常駐化（Tier S 1秒特徴量計算）",
+      "category": "critique",
+      "evaluation": "「サキヨミ本番発火ルール凍結・探索ループ移行なし」の制約内で、決定論的な特徴量・shadow-cvdの増分計算に限定するなら実現性・省電力ともに良好。バッチ一括処理のスパイクを避け、600/600の綺麗な1秒データから遅延なく前処理できる。コレクターとプロセス分離しnice/ioniceを下げてWAL読み取り専用で動かすことが条件。",
+      "expected_effect": "後段の分析・検証時に大規模な特徴量再計算待ちが不要になり、1秒データの鮮度を保ったまま即参照できる。",
+      "implementation_cost": "中（既存特徴量ロジックの切り出し、増分チェックポイント管理、最大稼働/自己終了制御）。",
+      "resident_load": "低（1秒〜1分単位の増分計算なら1コア数%〜10%未満、メモリ50〜150MB程度、電力感小）。",
+      "maintenance_cost": "低〜中（特徴量定義変更時の再計算手順と出力テーブル容量管理）。",
+      "risk": "探索ループへのなし崩し的拡張（制約違反）、または未最適化計算によるCPU・I/O負荷増大。"
+    },
+    {
+      "id": "muse-6",
+      "title": "Muse提案6: バックアップハブ（restic→Drive一本化）",
+      "category": "critique",
+      "evaluation": "技術的実現性は高いが、「秘密情報・競馬DBを持ち出さない」制約との境界設計が最重要。resticのクライアント側暗号化があっても、持ち出し禁止対象は明示的に除外リスト（exclude）で切り離し、設定ファイル・コード・公開可能台帳・ルーター設定のみを退避すべき。パスワード保管場所はDrive上に置かず、ローカルのroot限定鍵+オフライン控え（紙/物理メディア）にすべき。",
+      "expected_effect": "PC・ルーター設定・構築済み環境の破損/SSD故障時の復旧手順が一本化され、運用安心感が増す。",
+      "implementation_cost": "低（パスワード保管方針の決定、exclude定義、rclone認証とsystemd timer設定）。",
+      "resident_load": "低（夜間バッチ実行時のみCPU/ネットワーク負荷。待機時はゼロ）。",
+      "maintenance_cost": "中（rcloneトークン期限管理、定期的なリストア検証、Drive容量監視）。",
+      "risk": "秘密情報・競馬DBの誤アップロード、resticパスワード紛失による全バックアップ復号不能。"
+    },
+    {
+      "id": "idea-1",
+      "title": "追加提案1: 非侵入型・LAN/ISP品質ベースライン観測（対SF6/WHW03診断）",
+      "category": "new_idea",
+      "evaluation": "実測でVMより圧倒的に安定した有線通信品質（欠落0秒）を示したD588だからこそ効く活用法。通信経路に一切入らず（WHW03維持）、低頻度（例: 10〜30秒に1回）でゲートウェイ・DNS・外部基準点へのRTT/ジッター/パケットロスを計測しSQLiteに記録する。SF6のラグ発生時やサキヨミ欠落時に「ISP側か宅内Wi-Fi/PC側か」を即切り分けできる。",
+      "expected_effect": "ゲーム遅延や通信不調の原因切り分けが客観データで数秒で完了する。",
+      "implementation_cost": "低（軽量probeスクリプト＋最大稼働・ログ上限・heartbeat付きsystemdユニット）。",
+      "resident_load": "極小（CPU <0.5%、メモリ10MB未満、ネットワーク帯域ほぼゼロ、電力増なし）。",
+      "maintenance_cost": "低（計測対象の固定と古いデータの自動集約/削除のみ）。",
+      "risk": "高頻度プローブ化による誤検知や帯域影響（頻度上限とゲーム時間帯の抑制オプションで回避可能）。"
+    },
+    {
+      "id": "idea-2",
+      "title": "追加提案2: Tailscale限定・読み取り専用ステータス/SQLiteビューア",
+      "category": "new_idea",
+      "evaluation": "ufwでTailscale+LANのみ許可されており、SQLite WALに全データが集約される構成に最適。SSHせずともスマホやPCブラウザからサキヨミ600/600鮮度、shadow-cvd、SF6記録、温度/ディスクを一目で確認できる軽量ROビューア（Datasetteや極小HTTP）をTailscale IPバインドのみで立てる。",
+      "expected_effect": "外出先やゲーム合間にシステムの健全性と蓄積データを即座に視認でき、運用確認の手間が激減する。",
+      "implementation_cost": "低（Tailscale IP限定バインド、SQLite URI mode=ro設定、systemd登録）。",
+      "resident_load": "極小（待機時CPU 0%、メモリ20〜40MB、電力増ほぼゼロ）。",
+      "maintenance_cost": "低（読み取り専用かつ公開範囲がTailscale閉域のため保守負担が極小）。",
+      "risk": "バインド設定ミスによるLAN/外部露出や、重いクエリ実行によるDBロック（Tailscale IP固定＋ROモード＋クエリタイムアウトで防止）。"
+    },
+    {
+      "id": "idea-3",
+      "title": "追加提案3: 1秒バケット完全性・時刻ドリフト自動監査",
+      "category": "new_idea",
+      "evaluation": "D588が600/600・fut_oi取得・429なしを達成した強みを切替後も恒久保証する仕組み。10分/1時間窓での1秒バケット充填率、最大連続欠落秒数、chrony/NTP時刻オフセットを自動集計し、VM切替後の劣化やサイレント欠損を即検知する。",
+      "expected_effect": "12/25の本番切替判定の自動化と、切替後のデータ品質劣化（無言の取りこぼし）ゼロ維持。",
+      "implementation_cost": "低（SQLite集計クエリ＋heartbeat連携スクリプト）。",
+      "resident_load": "極小（5〜10分毎の軽量集計のみ、メモリ数MB、電力影響なし）。",
+      "maintenance_cost": "極低（閾値調整のみ）。",
+      "risk": "閾値が厳しすぎることによる通知ノイズ（10分窓99.5%未満など段階的アラートで緩和）。"
+    },
+    {
+      "id": "idea-4",
+      "title": "追加提案4: Tailscale経由・メインPC向けWoLゲートウェイ兼省電力連携",
+      "category": "new_idea",
+      "evaluation": "D588のNIC/WoL固定・24時間常駐を活かし、高負荷作業（ローカルLLMや重いVision学習）はメインGPU PCに逃がす設計。外出先からTailscale経由でD588にSSHし、メインPCをWoLで起動・疎通確認する踏み台にすることで、D588の28℃・省電力を保ったまま必要な時だけ計算力を引き出せる。",
+      "expected_effect": "D588に重いLLMを載せずに済み、メインPCの待機電力も削減できる。",
+      "implementation_cost": "極低（wakeonlan導入と疎通確認ワンライナー/スクリプトのみ）。",
+      "resident_load": "ゼロ（オンデマンド実行のため常駐負荷なし）。",
+      "maintenance_cost": "極低。",
+      "risk": "メインPC側のWoL/電源設定変更による不発（定期テストのみで十分）。"
+    },
+    {
+      "id": "priority-roadmap",
+      "title": "推奨優先順位（P0→P1→P2）",
+      "category": "priority",
+      "evaluation": "まずは12/25の48時間判定合格とコレクター切替を最優先（P0）とし、次に基盤の堅牢化と可視化（P1: 記録係・監視移管+外部死活・ROビューア・限定バックアップ）、最後に付加価値の自動化（P2: agy夜間委任・決定論的vision前処理・品質監査）へ進むのが最も安全。",
+      "expected_effect": "本番データの連続性を1秒も損なわず、段階的にD588の価値を引き上げられる。",
+      "implementation_cost": "段階的（各フェーズ数時間〜1日単位で切り離して導入可能）。",
+      "resident_load": "全フェーズ完了後もidle 90%以上・28〜32℃・総メモリ消費1GB未満に収まる見込み。",
+      "maintenance_cost": "低（各機能が疎結合かつsystemd/heartbeatで統一管理されるため）。",
+      "risk": "P0切替完了前にP1/P2を同時投入して切り分けが複雑化するリスク（12/25合格まで変更凍結を推奨）。"
+    },
+    {
+      "id": "avoid-list",
+      "title": "やらない方がいいこと（明確な非推奨）",
+      "category": "avoid",
+      "evaluation": "以下4点は制約違反または費用対効果の悪化を招くため実施しない。(1) 3-8B級ローカルLLMのCPU常駐（RAM・発熱・コレクター競合）、(2) D588の通信経路組み込み・DNS単一障害点化・powertop --auto-tune適用（ゲーム遅延・WoL破壊）、(3) サキヨミ探索ループ移行および秘密情報・競馬DBの外部クラウド退避、(4) USBドングル未購入状態でのBluetooth Gadget SDK常駐検証。",
+      "expected_effect": "28℃・800MHzの安定性、ゲーム通信品質、秘密情報境界を確実に防衛できる。",
+      "implementation_cost": "ゼロ（やらない判断）。",
+      "resident_load": "ゼロ（不要な負荷・発熱・メモリ圧迫を回避）。",
+      "maintenance_cost": "ゼロ（無駄なトラブルシュートを回避）。",
+      "risk": "非推奨項目を強行した場合、600/600の安定稼働と省電力チューニングが崩壊する。"
+    }
+  ],
+  "metrics": {
+    "model": "gemini-4-hydrogen-medium",
+    "duration_seconds": 43.61654269,
+    "usage": {
+      "input_tokens": 14099,
+      "output_tokens": 7801,
+      "thinking_tokens": 3895,
+      "cache_read_tokens": 0,
+      "total_tokens": 21900
+    }
+  }
+}
