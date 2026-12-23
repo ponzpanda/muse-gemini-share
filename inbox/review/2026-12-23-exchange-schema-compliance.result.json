@@ -1,0 +1,42 @@
+{
+  "schema": "exchange/1",
+  "kind": "result",
+  "task_id": "review-20261223-exchange-schema",
+  "from": "Muse",
+  "status": "done",
+  "summary_ja": "exchange検証ゲートの共用テストで直近8件中6件のスキーマ逸脱を実測。\n書き手側ヘルパーtools/exchange_write.pyを追加し、ゲートは当面advisoryとする。",
+  "artifacts": [
+    {
+      "path": "inbox/review/2026-12-23-exchange-schema-compliance.md",
+      "sha256": "ec584699d198558bd939225feedb5e229e7438d34358bbbcea9303de9dde4469"
+    },
+    {
+      "path": "tools/exchange_write.py",
+      "sha256": "6cd7433908d2720a04c9246fc75bcb16524863a003c20922cad623d2e8862713"
+    }
+  ],
+  "metrics": {
+    "checked_recent_result_json": 8,
+    "gate_fail": 6,
+    "gate_pass": 2,
+    "fail_kind": 3,
+    "fail_verification_exit": 3,
+    "fail_sha256_format": 1,
+    "period": "2026-12-21..2026-12-23"
+  },
+  "verification": [
+    {
+      "cmd": "python3 /srv/data/projects/exchange/validate_exchange.py <recent 8 result.json>",
+      "exit": 1,
+      "detail": "2 PASS / 6 FAIL（kind逸脱3、verification exit欠落3、sha256形式1）"
+    },
+    {
+      "cmd": "python3 tools/exchange_write.py check inbox/review/2026-12-23-exchange-schema-compliance.result.json --root . --strict-files",
+      "exit": 0,
+      "detail": "本ファイル自身がローカルcheck PASS（生成直後に実測）"
+    }
+  ],
+  "decisions_needed": [],
+  "blockers": [],
+  "commits": []
+}
