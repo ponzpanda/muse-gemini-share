@@ -1,0 +1,79 @@
+{
+  "schema": "exchange/1",
+  "task": "sakiyomi-v6-impl-staging",
+  "status": "completed",
+  "created_at": "2026-12-23T23:21:00+09:00",
+  "summary": [
+    "Muse検算の5修正を反映した staging 実装一式を /srv/data/projects/sakiyomi/v6/impl/ 配下に作成した（本番切替・実機書込み・実ntfy送信なし）。",
+    "単一Pythonファイル（標準ライブラリのみ）の3系統評価エンジン・append-only SQLite台帳・systemd雛形・照合スクリプト・薄型Androidアプリソース(v5.0.0/vc65)・並行検証手順を実装した。",
+    "凍結モデル重みについて Python v6 / Java ModelEngine.java(12桁一致) / JS worker.js(丸め後一致) のクロス検証と単体テスト13件全合格を確認した。"
+  ],
+  "artifacts": [
+    "/srv/data/projects/sakiyomi/v6/impl/server/sakiyomi_engine.py",
+    "/srv/data/projects/sakiyomi/v6/impl/server/test_engine.py",
+    "/srv/data/projects/sakiyomi/v6/impl/server/sakiyomi-engine.service",
+    "/srv/data/projects/sakiyomi/v6/impl/server/compare.py",
+    "/srv/data/projects/sakiyomi/v6/impl/app/AndroidManifest.xml",
+    "/srv/data/projects/sakiyomi/v6/impl/app/build.sh",
+    "/srv/data/projects/sakiyomi/v6/impl/app/res/values/strings.xml",
+    "/srv/data/projects/sakiyomi/v6/impl/app/src/app/muse/sakiyomi/StateStore.java",
+    "/srv/data/projects/sakiyomi/v6/impl/app/src/app/muse/sakiyomi/NtfyService.java",
+    "/srv/data/projects/sakiyomi/v6/impl/app/src/app/muse/sakiyomi/MainActivity.java",
+    "/srv/data/projects/sakiyomi/v6/impl/app/src/app/muse/sakiyomi/SettingsActivity.java",
+    "/srv/data/projects/sakiyomi/v6/impl/PARALLEL-VERIFY.md",
+    "/srv/data/projects/sakiyomi/v6/impl/result.json"
+  ],
+  "muse_corrections_applied": {
+    "no_p_tie_or_p_down_in_signal2": true,
+    "three_streams_recorded_every_minute": [
+      "notify_candidate (Binance closed, App v4.19 compat, BASE/GOLD latch + CD + quiet-hours notify suppression)",
+      "shadow_coinbase_closed (Coinbase closed, Kraken fallback)",
+      "shadow_worker_compat (Coinbase incl. in-progress bar, Worker v4.17.5 compat, EXP 8 + shadow reasons)"
+    ],
+    "off_lan_via_ntfy_body_json_and_cache_restore": true,
+    "http_state_bind_default_localhost": "127.0.0.1:8765",
+    "status_event_every_5m_silent": true,
+    "dry_run_default_in_staging": true,
+    "settlement_00s_strict_tie_loss_plus_optional_readonly_7s": true,
+    "exp_5m_300s_and_restart_recovery_from_ledger": true,
+    "app_thin_v5_0_0_vc65_legacy_prefs_preserved": [
+      "vib_on",
+      "quiet_hours_on",
+      "auto_pip_on"
+    ]
+  },
+  "test_results": [
+    {
+      "command": "chmod +x /srv/data/projects/sakiyomi/v6/impl/app/build.sh && bash -n /srv/data/projects/sakiyomi/v6/impl/app/build.sh && python3 -m py_compile /srv/data/projects/sakiyomi/v6/impl/server/sakiyomi_engine.py /srv/data/projects/sakiyomi/v6/impl/server/compare.py /srv/data/projects/sakiyomi/v6/impl/server/test_engine.py && python3 /srv/data/projects/sakiyomi/v6/impl/server/test_engine.py",
+      "exit_code": 0,
+      "summary": "Ran 13 tests in 0.268s — OK (all passed: golden vector, no p_down/p_tie, flat bias check, latch separation BASE+247s/GOLD no starvation, 180s cooldown, quiet hours record-only/suppress signal notify, tie=LOSS, append-only triggers & hash chain, restart recovery 1m+5m, EXP 8 rules + shadow reasons, drift detection n>=30 & |gap|>5pt, 3-stream EVAL + compare.py smoke, read-only sec1 lookup)."
+    },
+    {
+      "command": "cross-parity check (scratch): javac/java inputs/ModelEngine.java + node inputs/worker.js analyzeCandles vs sakiyomi_engine.analyze_candles on fixed 300-bar golden vector",
+      "exit_code": 0,
+      "summary": "1m: PY p_up=0.479407263771887 (DOWN 52.0592736228113%, z=-0.09478020099999698) == JAVA (DOWN 52.059273622811%, z=-0.094780201000) == JS rounded (DOWN 52.06%, z=-0.0948). 5m: PY p_up=0.5013008863869087 (UP 50.13008863869087%, z=0.005984090882350242) == JAVA (UP 50.130088638691%, z=0.005984090882) == JS rounded (UP 50.13%, z=0.006)."
+    },
+    {
+      "command": "secret & forbidden-field grep across /srv/data/projects/sakiyomi/v6/impl/",
+      "exit_code": 0,
+      "summary": "No real ntfy topics, tokens, or Worker hostnames embedded. References to p_tie/p_down exist only in docstrings and unit test negative assertions."
+    }
+  ],
+  "not_implemented_and_decisions_needed": [
+    "Android APK ビルドはブリーフ指示どおり未実施（Muse 検算時に ANDROID_SDK_ROOT 指定で app/build.sh を実行する想定）。Java ソースは未コンパイルのため、Muse ビルド時に import / API レベル差異があれば修正要。",
+    "実取引所（Binance / Coinbase / Kraken）に対する --once --dry-run の実疎通テストは未実施（外部通信依存・ユニットテストは合成足で検証済み）。staging 開始時に1回手動実行を推奨。",
+    "1秒コレクター DB（+7s 実戦参照用）の実際のテーブル名/カラム名は未確認（ops.sqlite3 には未接触）。sakiyomi_engine.read_sec1_price_readonly は読み取り専用で汎用カラム探索し、未設定・非互換時は null を返す設計。",
+    "既存の shadow-cvd との連携（台帳追記）および V サーバー等での外部デッドマン監視は本stagingスコープ外。並行検証・コレクター判定通過後の次工程で接続要。",
+    "アプリ側の設定保存は標準 SharedPreferences（既存キー vib_on / quiet_hours_on / auto_pip_on 引継ぎ）。EncryptedSharedPreferences は依存ライブラリ（AndroidX）なしの単一 build.sh 構成とトレードオフのため未使用。秘密の強化が必要なら次版で Android Keystore 暗号化を追加判断。"
+  ],
+  "constraints_verified": {
+    "no_production_deploy": true,
+    "no_device_write": true,
+    "no_worker_change_or_delete": true,
+    "no_real_ntfy_sent": true,
+    "no_collector_or_ops_sqlite3_write": true,
+    "no_secrets_in_files": true,
+    "no_holdout_access": true,
+    "no_threshold_or_weight_change": true
+  }
+}

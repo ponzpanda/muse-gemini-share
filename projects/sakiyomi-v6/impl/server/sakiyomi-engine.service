@@ -1,0 +1,51 @@
+# Sakiyomi v6 Engine - systemd user unit template (staging)
+# Install path (after Go decision only; do NOT install during staging):
+#   ~/.config/systemd/user/sakiyomi-engine.service
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now sakiyomi-engine.service
+#
+# Secrets file (~/.config/sakiyomi/secrets.env, chmod 600) example keys:
+#   NTFY_SERVER_URL=https://ntfy.sh
+#   NTFY_TOPIC=<random-secret-topic>
+#   NTFY_TOKEN=
+#   ENABLE_NTFY=false
+#   DRY_RUN=true
+#   HTTP_BIND=127.0.0.1
+#   HTTP_PORT=8765
+#   HTTP_TOKEN=
+#   LEDGER_DB_PATH=/srv/data/projects/sakiyomi/v6/impl/data/signal_events.sqlite3
+#   SEC1_DB_PATH=
+
+[Unit]
+Description=Sakiyomi v6 BTC Signal Engine (staging)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+WorkingDirectory=/srv/data/projects/sakiyomi/v6/impl/server
+EnvironmentFile=%h/.config/sakiyomi/secrets.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /srv/data/projects/sakiyomi/v6/impl/server/sakiyomi_engine.py --daemon --dry-run
+Restart=always
+RestartSec=5
+WatchdogSec=120
+TimeoutStopSec=15
+
+# Resource & log limits
+Nice=5
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
+MemoryMax=256M
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=100
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=sakiyomi-engine
+
+# Basic hardening (user service compatible)
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target
