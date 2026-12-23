@@ -252,7 +252,7 @@ class TestSettlementAndLedger(unittest.TestCase):
             finally:
                 ledger.close()
 
-    def test_quiet_hours_records_and_suppresses_notify(self) -> None:
+    def test_quiet_hours_records_and_still_sends_notify(self) -> None:
         # 03:00 JST is inside quiet hours (00:00-07:00 JST)
         now_ms = jst_epoch_ms(2026, 12, 24, 3, 0, 2)
         self.assertTrue(eng.is_quiet_hours_jst(now_ms, 0, 7))
@@ -297,14 +297,14 @@ class TestSettlementAndLedger(unittest.TestCase):
                 engine.notifier.send_json_event = lambda **kw: (sent_calls.append(kw["title"]), (True, "mock"))[1]
                 try:
                     res = engine.run_cycle(now_ms=now_ms)
-                    # Quiet hours: SIGNAL is recorded in ledger, SIGNAL ntfy is NOT sent
-                    # (only SILENT STATUS liveness heartbeat may be emitted)
-                    self.assertEqual(res["eval"]["notify_action"], "quiet_hours_logged")
+                    # Quiet hours: SIGNAL is recorded AND sent; the app toggle
+                    # decides whether to notify (server must not suppress).
+                    self.assertEqual(res["eval"]["notify_action"], "notified")
                     self.assertEqual(len(res["emitted_signals"]), 1)
-                    self.assertEqual(res["emitted_signals"][0]["priority"], "SILENT_LOG")
+                    self.assertNotEqual(res["emitted_signals"][0]["priority"], "SILENT_LOG")
                     self.assertTrue(res["emitted_signals"][0]["quiet_suppressed"])
                     signal_sent = [t for t in sent_calls if "GOLD_SUSTAINED" in t or "BASELINE" in t]
-                    self.assertEqual(signal_sent, [])
+                    self.assertEqual(len(signal_sent), 1)
                 finally:
                     engine.close()
             finally:

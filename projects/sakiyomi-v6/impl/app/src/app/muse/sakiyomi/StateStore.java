@@ -46,8 +46,8 @@ public final class StateStore {
 
     public static final String DEFAULT_NTFY_SERVER = "https://ntfy.sh";
     public static final String ACTION_STATE_UPDATED = "app.muse.sakiyomi.ACTION_STATE_UPDATED";
-    public static final long WARN_AGE_MS = 6L * 60L * 1000L;   // 6 min (status interval is 5 min)
-    public static final long DANGER_AGE_MS = 10L * 60L * 1000L; // 10 min -> stopped warning
+    public static final long WARN_AGE_MS = 150L * 1000L;        // 2.5 min (status interval is 1 min)
+    public static final long DANGER_AGE_MS = 5L * 60L * 1000L;  // 5 min -> stopped warning
 
     private StateStore() {}
 
@@ -62,6 +62,35 @@ public final class StateStore {
         Calendar cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Tokyo"));
         int h = cal.get(Calendar.HOUR_OF_DAY);
         return h >= 0 && h < 7;
+    }
+
+    /** "1分枠" / "5分枠" from horizon_label (default: production 1m). */
+    public static String horizonText(JSONObject o) {
+        return "5m".equals(o.optString("horizon_label", "1m")) ? "5分枠" : "1分枠";
+    }
+
+    public static int horizonMinutes(JSONObject o) {
+        return "5m".equals(o.optString("horizon_label", "1m")) ? 5 : 1;
+    }
+
+    /** Entry = anchor candle close; settle = entry + horizon. */
+    public static long entryMs(JSONObject o) {
+        long anchorBar = o.optLong("anchor_bar_open_ms", 0L);
+        if (anchorBar > 0L) return anchorBar + 60_000L;
+        return parseIsoUtcMs(o.optString("ts_utc", ""), 0L);
+    }
+
+    public static long settleMs(JSONObject o) {
+        long entry = entryMs(o);
+        return entry > 0L ? entry + horizonMinutes(o) * 60_000L : 0L;
+    }
+
+    public static String jstHm(long epochMs) {
+        if (epochMs <= 0L) return "--:--";
+        Calendar cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Tokyo"));
+        cal.setTimeInMillis(epochMs);
+        return String.format(java.util.Locale.US, "%02d:%02d",
+                cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE));
     }
 
     public static long parseIsoUtcMs(String isoUtc, long fallbackMs) {
@@ -158,10 +187,12 @@ public final class StateStore {
                 }
                 ed.putString(CACHE_SOURCE, obj.optString("source", ""));
                 updateLastEventMs(sp, ed, tsMs);
+                // Quiet-hours suppression is decided here by the user's
+                // toggle (NtfyService checks isQuietHoursJst), not by the
+                // server's quiet_suppressed flag.
                 boolean isNewLive = (!fromCachePoll)
                         && !eventId.isEmpty()
                         && !eventId.equals(prevId)
-                        && !obj.optBoolean("quiet_suppressed", false)
                         && !"SILENT_LOG".equals(obj.optString("priority", ""));
                 if (isNewLive) {
                     ed.putString(CACHE_LAST_EVENT_ID, eventId);
@@ -180,6 +211,14 @@ public final class StateStore {
                 clearLatchIfMatches(sp, ed, CACHE_GOLD_SIGNAL, parentId);
                 clearLatchIfMatches(sp, ed, CACHE_BASE_SIGNAL, parentId);
                 prependRecentSettlement(sp, ed, obj);
+                JSONObject todayStats = obj.optJSONObject("today_stats");
+                if (todayStats != null) {
+                    ed.putString(CACHE_TODAY_STATS, todayStats.toString());
+                }
+                JSONArray recent = obj.optJSONArray("recent_settlements");
+                if (recent != null && recent.length() > 0) {
+                    ed.putString(CACHE_RECENT_SETTLEMENTS, recent.toString());
+                }
                 long tsMs = parseIsoUtcMs(obj.optString("ts_utc", ""), nowMs);
                 updateLastEventMs(sp, ed, tsMs);
                 ed.apply();
@@ -268,6 +307,7 @@ public final class StateStore {
             item.put("settled_at_jst", settlement.optString("settled_at_jst", ""));
             item.put("tier_label", settlement.optString("tier_label", ""));
             item.put("direction", settlement.optString("direction", ""));
+            item.put("horizon_label", settlement.optString("horizon_label", "1m"));
             item.put("anchor_price", settlement.optDouble("anchor_price", 0.0));
             item.put("exit_price", settlement.optDouble("exit_price", 0.0));
             item.put("won", settlement.optBoolean("won", false));

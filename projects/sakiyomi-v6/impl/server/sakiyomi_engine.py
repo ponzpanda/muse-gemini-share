@@ -26,6 +26,7 @@ import argparse
 import dataclasses
 import datetime as dt
 import hashlib
+import http.client
 import http.server
 import json
 import math
@@ -146,13 +147,13 @@ class EngineConfig:
     cooldown_sec: int = 180
     exp_5m_cooldown_sec: int = 360
     shadow_min_interval_sec: int = 300
-    status_interval_sec: int = 300
+    status_interval_sec: int = 60
     drift_min_samples: int = 30
     drift_gap_pt: float = 5.0
     missing_gap_sec: int = 150
     settle_max_overdue_sec: int = 600
     fetch_timeout_sec: int = 8
-    poll_offset_sec: int = 2
+    poll_offset_sec: int = 1
     binance_url: str = "https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=1m&limit=305"
     coinbase_url: str = "https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60"
     kraken_url: str = "https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=1"
@@ -205,13 +206,13 @@ class EngineConfig:
             cooldown_sec=env_int("COOLDOWN_SEC", 180),
             exp_5m_cooldown_sec=env_int("EXP_5M_COOLDOWN_SEC", 360),
             shadow_min_interval_sec=env_int("SHADOW_MIN_INTERVAL_SEC", 300),
-            status_interval_sec=env_int("STATUS_INTERVAL_SEC", 300),
+            status_interval_sec=env_int("STATUS_INTERVAL_SEC", 60),
             drift_min_samples=env_int("DRIFT_MIN_SAMPLES", 30),
             drift_gap_pt=env_float("DRIFT_GAP_PT", 5.0),
             missing_gap_sec=env_int("MISSING_GAP_SEC", 150),
             settle_max_overdue_sec=env_int("SETTLE_MAX_OVERDUE_SEC", 600),
             fetch_timeout_sec=env_int("FETCH_TIMEOUT_SEC", 8),
-            poll_offset_sec=env_int("POLL_OFFSET_SEC", 2),
+            poll_offset_sec=env_int("POLL_OFFSET_SEC", 1),
         )
 
 
@@ -1228,9 +1229,48 @@ def filter_closed_candles(candles: Sequence[Candle], now_ms: int) -> List[Candle
 # ntfy notifier (dry-run by default in staging)
 # ---------------------------------------------------------------------------
 
+def _ascii_header(value: str) -> str:
+    """HTTP headers are latin-1 only; fold Japanese titles to ASCII.
+
+    Body JSON (UTF-8) is unchanged, so app display/judgement is unaffected.
+    2026-12-24: settlement/signal titles with Japanese brackets failed with
+    a latin-1 codec error, so no signal notification was ever sent.
+    """
+    text = (value.replace("【1分版】", "[1m] ")
+            .replace("【5分版】", "[5m] ")
+            .replace("【", "[").replace("】", "]"))
+    return text.encode("ascii", "replace").decode("ascii")
+
+
 class NtfyNotifier:
     def __init__(self, cfg: EngineConfig) -> None:
         self.cfg = cfg
+        self._conn: Optional[http.client.HTTPSConnection] = None
+        self._lock = threading.Lock()
+
+    def _post(self, path: str, body: bytes, headers: Dict[str, str]) -> int:
+        parsed = urllib.parse.urlparse(self.cfg.ntfy_server_url)
+        host = parsed.hostname or "ntfy.sh"
+        with self._lock:
+            for attempt in (0, 1):
+                try:
+                    if self._conn is None:
+                        self._conn = http.client.HTTPSConnection(
+                            host, parsed.port or 443, timeout=self.cfg.fetch_timeout_sec)
+                    self._conn.request("POST", path, body=body, headers=headers)
+                    resp = self._conn.getresponse()
+                    resp.read()
+                    return resp.status
+                except Exception:
+                    try:
+                        if self._conn is not None:
+                            self._conn.close()
+                    except Exception:
+                        pass
+                    self._conn = None
+                    if attempt == 1:
+                        raise
+            return 0
 
     def can_send(self) -> bool:
         return bool(self.cfg.enable_ntfy and (not self.cfg.dry_run) and self.cfg.ntfy_topic)
@@ -1246,10 +1286,10 @@ class NtfyNotifier:
             return False, "dry_run"
         if not self.cfg.ntfy_topic:
             return False, "no_topic"
-        url = f"{self.cfg.ntfy_server_url}/{urllib.parse.quote(self.cfg.ntfy_topic, safe='')}"
+        path = "/" + urllib.parse.quote(self.cfg.ntfy_topic, safe="")
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         headers = {
-            "Title": title,
+            "Title": _ascii_header(title),
             "Priority": ntfy_priority,
             "Content-Type": "application/json; charset=utf-8",
             "X-Event-Type": str(payload.get("event_type", "")),
@@ -1258,11 +1298,9 @@ class NtfyNotifier:
             headers["Tags"] = tags
         if self.cfg.ntfy_token:
             headers["Authorization"] = f"Bearer {self.cfg.ntfy_token}"
-        req = urllib.request.Request(url, data=body, headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=self.cfg.fetch_timeout_sec) as resp:
-                status = getattr(resp, "status", 200)
-                return (200 <= status < 300), f"http_{status}"
+            status = self._post(path, body, headers)
+            return (200 <= status < 300), f"http_{status}"
         except Exception as exc:
             log(f"ntfy send failed: {exc}")
             return False, f"error:{exc}"
@@ -1378,9 +1416,9 @@ class SakiyomiEngine:
         Muse correction #1: NO p_down, NO p_tie. Only p_up and confidence_pct.
         """
         expires_at_ms = now_ms + horizon_sec * 1000
-        sub_parts = [f"5m {p5.direction} {p5.confidence_pct:.1f}%"]
+        sub_parts = [f"参考5分足 {p5.direction} {p5.confidence_pct:.1f}%"]
         if sustained_2m:
-            sub_parts.append("持続2m")
+            sub_parts.append("持続確認")
         if p1.high_vol:
             sub_parts.append("高ボラ")
         return {
@@ -1408,6 +1446,9 @@ class SakiyomiEngine:
             "source": source,
             "quiet_suppressed": quiet_suppressed,
             "display_subtitle": " / ".join(sub_parts),
+            "horizon_text": "5分版" if horizon_label == "5m" else "1分版",
+            "entry_at_jst": epoch_ms_to_jst_hms(p1.bar_open_ms + 60_000),
+            "settle_at_jst": epoch_ms_to_jst_hms(p1.bar_open_ms + 60_000 + horizon_sec * 1000),
         }
 
     def settle_pending(
@@ -1511,8 +1552,16 @@ class SakiyomiEngine:
             if stream == STREAM_NOTIFY:
                 self.latch.mark_settled(item["event_id"], now_ms)
                 if item["tier_label"] in ("GOLD_SUSTAINED", "BASELINE"):
+                    # Canonical stats ride the settlement itself so the app
+                    # updates wins/losses immediately (not at next 5-min status).
+                    settle_payload["today_stats"] = self.ledger.get_today_stats(
+                        now_ms, stream=STREAM_NOTIFY
+                    )
+                    settle_payload["recent_settlements"] = (
+                        self.ledger.get_recent_settlements(stream=STREAM_NOTIFY, limit=5)
+                    )
                     self.notifier.send_json_event(
-                        title=f"Sakiyomi {item['tier_label']} {'WIN' if won else 'LOSS'}",
+                        title=f"【{'5分版' if horizon_label == '5m' else '1分版'}】Sakiyomi {item['tier_label']} {'WIN' if won else 'LOSS'}",
                         payload=settle_payload,
                         ntfy_priority="min",
                         tags="white_check_mark" if won else "x",
@@ -1555,23 +1604,48 @@ class SakiyomiEngine:
         bn_all: Optional[List[Candle]] = None
         bn_closed: Optional[List[Candle]] = None
         bn_err: Optional[str] = None
-        try:
-            bn_all = self._binance_fetcher()
-            bn_closed = filter_closed_candles(bn_all, now_ms)
-        except Exception as exc:
-            bn_err = str(exc)
-            log(f"Binance fetch error: {exc}")
-
         cb_all: Optional[List[Candle]] = None
         cb_closed: Optional[List[Candle]] = None
         cb_source = "Coinbase"
         cb_err: Optional[str] = None
-        try:
-            cb_all, cb_source = self._coinbase_fetcher()
-            cb_closed = filter_closed_candles(cb_all, now_ms)
-        except Exception as exc:
-            cb_err = str(exc)
-            log(f"Coinbase/Kraken fetch error: {exc}")
+
+        def _fetch_bn() -> None:
+            nonlocal bn_all, bn_closed, bn_err
+            # Wait until the just-closed bar is actually published; polling
+            # at :01 without this would silently evaluate the previous bar.
+            expected_open = (now_ms // 60_000 - 1) * 60_000
+            deadline = time.time() + 4.0
+            while True:
+                try:
+                    bn_all = self._binance_fetcher()
+                    bn_closed = filter_closed_candles(bn_all, max(now_ms, int(time.time() * 1000)) if abs(int(time.time()*1000)-now_ms) < 15_000 else now_ms)
+                    bn_err = None
+                except Exception as exc:
+                    bn_err = str(exc)
+                    log(f"Binance fetch error: {exc}")
+                    return
+                if bn_closed and bn_closed[-1].open_time_ms >= expected_open:
+                    return
+                if time.time() >= deadline or abs(int(time.time()*1000)-now_ms) >= 15_000:
+                    return
+                time.sleep(0.15)
+
+        def _fetch_cb() -> None:
+            nonlocal cb_all, cb_closed, cb_source, cb_err
+            try:
+                cb_all, cb_source = self._coinbase_fetcher()
+                cb_closed = filter_closed_candles(cb_all, now_ms)
+            except Exception as exc:
+                cb_err = str(exc)
+                log(f"Coinbase/Kraken fetch error: {exc}")
+
+        threads = [threading.Thread(target=_fetch_bn), threading.Thread(target=_fetch_cb)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join()
+        if abs(int(time.time()*1000)-now_ms) < 15_000:
+            now_ms = max(now_ms, int(time.time() * 1000))
 
         if bn_closed is None and cb_all is None:
             self.consecutive_fetch_errors += 1
@@ -1643,7 +1717,7 @@ class SakiyomiEngine:
                         sustained_2m=res_notify["sustained_2m"],
                         tier_label=slot.tier_label,
                         latch_group_id=slot.latch_group_id,
-                        priority="SILENT_LOG" if quiet else slot.priority,
+                        priority=slot.priority,
                         horizon_label="1m",
                         horizon_sec=60,
                         target_open_ms=target_open_ms,
@@ -1671,17 +1745,17 @@ class SakiyomiEngine:
                         expires_at_ms=payload["expires_at_ms"],
                     )
                     emitted_signals.append(payload)
-                    if quiet:
-                        notify_action = "quiet_hours_logged"
-                    else:
-                        ntfy_prio = "high" if slot.tier_label == "GOLD_SUSTAINED" else "default"
-                        sent, reason = self.notifier.send_json_event(
-                            title=f"Sakiyomi {slot.tier_label} {p1.direction} {p1.confidence_pct:.1f}%",
-                            payload=payload,
-                            ntfy_priority=ntfy_prio,
-                            tags="star" if slot.tier_label == "GOLD_SUSTAINED" else "bell",
-                        )
-                        notify_action = "notified" if sent else f"logged_{reason}"
+                    # Quiet hours: server always sends; the app's own
+                    # quiet-hours toggle decides whether to notify.
+                    # (2026-12-24: server-side suppression ignored the
+                    # user's OFF toggle, so 01:02/06:12 signals never arrived.)
+                    sent, reason = self.notifier.send_json_event(
+                        title=f"【1分版】Sakiyomi {slot.tier_label} {p1.direction} {p1.confidence_pct:.1f}%",
+                        payload=payload,
+                        ntfy_priority="high",
+                        tags="star" if slot.tier_label == "GOLD_SUSTAINED" else "bell",
+                    )
+                    notify_action = "notified" if sent else f"logged_{reason}"
             else:
                 notify_action = skip_reason or "below_threshold"
 
@@ -1957,7 +2031,7 @@ class SakiyomiEngine:
         with self._state_lock:
             self.latest_state = state
 
-        # 9. Emit STATUS event every 5 minutes (SILENT_LOG) for off-LAN dead-man liveness
+        # 9. Emit STATUS event every minute (SILENT_LOG) for off-LAN dead-man liveness
         should_send_status = force_status or (
             self.last_status_sent_ms == 0
             or (now_ms - self.last_status_sent_ms) >= self.cfg.status_interval_sec * 1000

@@ -87,7 +87,7 @@ public class SettingsActivity extends Activity {
         header.addView(backBtn);
 
         TextView title = new TextView(this);
-        title.setText("設定 (v5.0.0)");
+        title.setText("設定 (v5.0.6)");
         title.setTextSize(18);
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         title.setTextColor(0xFFF8FAFC);

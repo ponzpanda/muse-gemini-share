@@ -132,6 +132,16 @@ public class MainActivity extends Activity {
         buildPipOverlay(root);
         setContentView(root);
 
+        // One-time provisioning via adb intent extra (only while topic unset,
+        // so other apps cannot hijack an already-configured install).
+        try {
+            String provTopic = getIntent() != null ? getIntent().getStringExtra("ntfy_topic") : null;
+            SharedPreferences sp0 = StateStore.prefs(this);
+            if (provTopic != null && !provTopic.trim().isEmpty()
+                    && sp0.getString(StateStore.KEY_NTFY_TOPIC, "").trim().isEmpty()) {
+                sp0.edit().putString(StateStore.KEY_NTFY_TOPIC, provTopic.trim()).apply();
+            }
+        } catch (Exception ignored) {}
         requestNotifPermissionIfNeeded();
         ensureNtfyService();
     }
@@ -258,7 +268,7 @@ public class MainActivity extends Activity {
         mainRow.addView(heroDirView, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         heroConfView = new TextView(this);
-        heroConfView.setText("--%");
+        heroConfView.setText("");
         heroConfView.setTextSize(28);
         heroConfView.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         heroConfView.setTextColor(0xFFCBD5E1);
@@ -495,14 +505,14 @@ public class MainActivity extends Activity {
         }
 
         // Today stats
-        String statsStr = "0勝0敗";
+        String statsStr = "今日 0勝0敗";
         try {
             JSONObject st = new JSONObject(sp.getString(StateStore.CACHE_TODAY_STATS, "{}"));
             int w = st.optInt("wins", 0);
             int l = st.optInt("losses", 0);
             int total = w + l;
             if (total > 0) {
-                statsStr = String.format(Locale.US, "%d勝%d敗 %.0f%%", w, l, w * 100.0 / total);
+                statsStr = String.format(Locale.US, "今日 %d勝%d敗 %.0f%%", w, l, w * 100.0 / total);
             }
         } catch (Exception ignored) {
         }
@@ -540,51 +550,55 @@ public class MainActivity extends Activity {
             String sub = primary.optString("display_subtitle", "");
 
             heroCard.setBackground(roundedBg(isGold ? 0xFF261E06 : 0xFF0C2238, 20, isGold ? 0xFFFACC15 : 0xFF38BDF8));
-            heroTierBadge.setText(isGold ? "★ GOLD_SUSTAINED" : "BASELINE");
+            heroTierBadge.setText(StateStore.horizonText(primary));
             heroTierBadge.setTextColor(isGold ? 0xFF2D2204 : 0xFF082F49);
             heroTierBadge.setBackground(roundedBg(isGold ? 0xFFFACC15 : 0xFF38BDF8, 10, 0));
             heroTtlView.setText(String.format(Locale.US, "残 %ds", remSec));
             heroTtlView.setTextColor(isGold ? 0xFFFDE047 : 0xFF7DD3FC);
-            heroDirView.setText("UP".equals(dir) ? "↑ UP" : "↓ DOWN");
+            heroDirView.setText("UP".equals(dir) ? "▲ 上に賭けろ" : "▼ 下に賭けろ");
             heroDirView.setTextColor(isGold ? 0xFFFDE047 : 0xFF7DD3FC);
-            heroConfView.setText(String.format(Locale.US, "%.1f%%", conf));
+            heroConfView.setText("");
             heroConfView.setTextColor(isGold ? 0xFFFDE047 : 0xFF7DD3FC);
-            heroMetaView.setText(String.format(Locale.US, "基準 $%,.2f | %s", anchor, sub));
+            heroMetaView.setText(String.format(
+                    Locale.US, "%s→%s決済（%d分後）",
+                    StateStore.jstHm(StateStore.entryMs(primary)),
+                    StateStore.jstHm(StateStore.settleMs(primary)),
+                    StateStore.horizonMinutes(primary)));
 
             if (secondary != null) {
                 long secExp = secondary.optLong("expires_at_ms", 0L);
                 int secRem = secExp > 0L ? (int) Math.max(0L, (secExp - now + 999L) / 1000L) : 0;
                 secondaryPillView.setVisibility(View.VISIBLE);
                 secondaryPillView.setText(String.format(
-                        Locale.US, "並行決済中: BASE %s $%,.2f 残%ds",
-                        secondary.optString("direction", ""),
-                        secondary.optDouble("anchor_price", 0.0),
+                        Locale.US, "並行中: %s %s 残%ds",
+                        StateStore.horizonText(secondary),
+                        "UP".equals(secondary.optString("direction", "")) ? "▲上" : "▼下",
                         secRem));
             } else {
                 secondaryPillView.setVisibility(View.GONE);
             }
 
-            pipHeader.setText((isGold ? "★GOLD" : "BASE") + " 残" + remSec + "s | " + statsStr);
-            pipMain.setText(String.format(Locale.US, "%s %.1f%%", "UP".equals(dir) ? "↑ UP" : "↓ DOWN", conf));
+            pipHeader.setText(StateStore.horizonText(primary) + " 残" + remSec + "s | " + statsStr);
+            pipMain.setText("UP".equals(dir) ? "▲ 上" : "▼ 下");
             pipMain.setTextColor(isGold ? 0xFFFDE047 : 0xFF7DD3FC);
-            pipSub.setText(String.format(Locale.US, "$%,.0f", anchor));
+            pipSub.setText(StateStore.jstHm(StateStore.settleMs(primary)) + "決済");
         } else {
             heroCard.setBackground(roundedBg(quietNow ? 0xFF131829 : 0xFF121826, 20, quietNow ? 0xFF6366F1 : 0xFF253047));
             heroTierBadge.setText(quietNow ? "深夜休止" : "待機中");
             heroTierBadge.setTextColor(quietNow ? 0xFFC7D2FE : 0xFFCBD5E1);
             heroTierBadge.setBackground(roundedBg(quietNow ? 0xFF312E81 : 0xFF1E293B, 10, 0));
-            heroTtlView.setText(livePriceStr.isEmpty() ? "" : ("$" + formatPrice(livePriceStr)));
+            heroTtlView.setText("");
             heroDirView.setText("待機中");
             heroDirView.setTextColor(0xFFE2E8F0);
-            heroConfView.setText("--%");
+            heroConfView.setText("");
             heroConfView.setTextColor(0xFF94A3B8);
-            heroMetaView.setText(buildLatestEvalSubtitle(sp));
+            heroMetaView.setText("次の通知待ち（1分枠）");
             secondaryPillView.setVisibility(View.GONE);
 
             pipHeader.setText("待機 | " + statsStr);
             pipMain.setText("待機中");
             pipMain.setTextColor(0xFFE2E8F0);
-            pipSub.setText(livePriceStr.isEmpty() ? "--" : ("$" + formatPrice(livePriceStr)));
+            pipSub.setText("通知待ち");
         }
 
         renderSettlements(sp);
@@ -596,7 +610,7 @@ public class MainActivity extends Activity {
             if (ev.has("p1m_pct")) {
                 return String.format(
                         Locale.US,
-                        "直近参考: 1m %s %.1f%% / 5m %s %.1f%%",
+                        "次の通知待ち",
                         ev.optString("p1m_dir", ""),
                         ev.optDouble("p1m_pct", 0.0),
                         ev.optString("p5m_dir", ""),
@@ -637,21 +651,16 @@ public class MainActivity extends Activity {
                 TextView left = new TextView(this);
                 left.setText(String.format(
                         Locale.US,
-                        "%s [%s] %s",
+                        "%s %s %s",
                         r.optString("settled_at_jst", ""),
-                        isGold ? "GOLD" : "BASE",
-                        r.optString("direction", "")));
+                        StateStore.horizonText(r),
+                        "UP".equals(r.optString("direction", "")) ? "▲上" : "▼下"));
                 left.setTextSize(12);
                 left.setTextColor(0xFFF1F5F9);
                 row.addView(left, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
                 TextView right = new TextView(this);
-                right.setText(String.format(
-                        Locale.US,
-                        "$%,.0f→$%,.0f  %s",
-                        r.optDouble("anchor_price", 0.0),
-                        r.optDouble("exit_price", 0.0),
-                        won ? "○ WIN" : "× LOSS"));
+                right.setText(won ? "○ 勝ち" : "× 負け");
                 right.setTextSize(12);
                 right.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
                 right.setTextColor(won ? 0xFF86EFAC : 0xFFFDA4AF);
