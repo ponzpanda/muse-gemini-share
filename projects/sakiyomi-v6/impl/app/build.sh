@@ -8,7 +8,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BUILD_DIR="${SCRIPT_DIR}/build"
-PKG_NAME="sakiyomi-v5.0.6-vc71"
+PKG_NAME="sakiyomi-v5.0.8-vc73"
 
 SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
 if [[ -z "${SDK_ROOT}" || ! -d "${SDK_ROOT}" ]]; then

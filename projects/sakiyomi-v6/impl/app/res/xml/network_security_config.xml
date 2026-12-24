@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cleartext HTTP is permitted only to the home server (LAN provisioning
+     endpoint and optional LAN state helper). Everything else, including
+     the self-hosted ntfy stream via Tailscale Funnel, must use HTTPS. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">192.168.1.161</domain>
+    </domain-config>
+</network-security-config>

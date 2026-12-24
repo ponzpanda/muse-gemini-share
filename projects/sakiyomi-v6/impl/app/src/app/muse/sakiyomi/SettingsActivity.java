@@ -8,6 +8,8 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.Window;
@@ -87,7 +89,7 @@ public class SettingsActivity extends Activity {
         header.addView(backBtn);
 
         TextView title = new TextView(this);
-        title.setText("設定 (v5.0.6)");
+        title.setText("設定 (v5.0.8)");
         title.setTextSize(18);
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         title.setTextColor(0xFFF8FAFC);
@@ -130,7 +132,7 @@ public class SettingsActivity extends Activity {
                 false);
         connCard.addView(ntfyServerInput);
 
-        connCard.addView(makeLabel("ntfy認証トークン（任意）"));
+        connCard.addView(makeLabel("ntfy認証トークン（自前サーバーでは必須・移行で自動設定）"));
         ntfyTokenInput = makeInput(
                 prefs.getString(StateStore.KEY_NTFY_TOKEN, ""),
                 "未使用なら空欄",
@@ -155,7 +157,20 @@ public class SettingsActivity extends Activity {
         saveBtn.setOnClickListener(v -> saveAndRestart());
         connCard.addView(saveBtn, sbLp);
 
+        Button provisionBtn = new Button(this);
+        provisionBtn.setText("自前サーバーへ移行を再試行（自宅LAN内）");
+        provisionBtn.setTextSize(14);
+        provisionBtn.setTextColor(0xFFFFFFFF);
+        provisionBtn.setBackground(roundedBg(0xFF2563EB, 12, 0xFF60A5FA));
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        pbLp.topMargin = dp(10);
+        provisionBtn.setOnClickListener(v -> provisionRetry());
+        connCard.addView(provisionBtn, pbLp);
+
         root.addView(connCard, ccLp);
+
+
         scroll.addView(root);
         setContentView(scroll);
     }
@@ -200,7 +215,7 @@ public class SettingsActivity extends Activity {
         return et;
     }
 
-    private void saveAndRestart() {
+    private void saveFields() {
         String topic = ntfyTopicInput.getText().toString().trim();
         String server = ntfyServerInput.getText().toString().trim();
         if (server.isEmpty()) server = StateStore.DEFAULT_NTFY_SERVER;
@@ -213,15 +228,46 @@ public class SettingsActivity extends Activity {
                 .putString(StateStore.KEY_NTFY_TOKEN, token)
                 .putString(StateStore.KEY_LAN_STATE_URL, lanUrl)
                 .apply();
+    }
 
+    private void startNtfyService(String action) {
         Intent svc = new Intent(this, NtfyService.class);
-        svc.setAction(NtfyService.ACTION_RESTART);
+        svc.setAction(action);
         if (Build.VERSION.SDK_INT >= 26) {
             startForegroundService(svc);
         } else {
             startService(svc);
         }
+    }
+
+    private void saveAndRestart() {
+        saveFields();
+        startNtfyService(NtfyService.ACTION_RESTART);
         Toast.makeText(this, "保存しました", Toast.LENGTH_SHORT).show();
         finish();
+    }
+
+    /** Manual LAN provisioning retry (delegated to NtfyService, single-flight there). */
+    private void provisionRetry() {
+        saveFields();
+        if (prefs.getString(StateStore.KEY_NTFY_TOPIC, "").trim().isEmpty()) {
+            Toast.makeText(this, "先にntfyトピックを入力してください", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        startNtfyService(NtfyService.ACTION_PROVISION);
+        Toast.makeText(this, "移行を試行中…（自宅LAN内のみ成功します）", Toast.LENGTH_SHORT).show();
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            String server = prefs.getString(
+                    StateStore.KEY_NTFY_SERVER_URL, StateStore.DEFAULT_NTFY_SERVER);
+            String token = prefs.getString(StateStore.KEY_NTFY_TOKEN, "");
+            ntfyServerInput.setText(server);
+            ntfyTokenInput.setText(token);
+            boolean migrated = server.contains(".ts.net") && !token.trim().isEmpty();
+            Toast.makeText(this, migrated
+                            ? "移行済み：自前サーバーの接続設定を保存しました"
+                            : "移行できませんでした（LAN外かサーバー未応答）。従来設定で継続します",
+                    Toast.LENGTH_LONG).show();
+        }, 4500L);
     }
 }

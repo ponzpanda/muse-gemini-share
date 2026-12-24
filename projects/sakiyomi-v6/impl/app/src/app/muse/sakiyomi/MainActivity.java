@@ -40,7 +40,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
 /**
- * Sakiyomi v6 thin Android client (v5.0.0 / versionCode 65).
+ * Sakiyomi v6 thin Android client (v5.0.8 / versionCode 73).
  * - Single screen: server health status, active signal/Tier (GOLD/BASE latch separation),
  *   recent 3-5 settlements, today stats.
  * - Zero local inference, zero Binance WS, zero slot animations.
@@ -534,7 +534,7 @@ public class MainActivity extends Activity {
             heroDirView.setTextColor(0xFFFCA5A5);
             heroConfView.setText("!");
             heroConfView.setTextColor(0xFFFCA5A5);
-            heroMetaView.setText("最終受信から10分以上経過、または設定未完了です");
+            heroMetaView.setText("しばらく受信がありません。サーバーか通知経路を確認中です");
             secondaryPillView.setVisibility(View.GONE);
             pipHeader.setText("警告 | " + statsStr);
             pipMain.setText("停止疑い");

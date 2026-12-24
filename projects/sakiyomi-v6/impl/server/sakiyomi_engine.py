@@ -135,6 +135,10 @@ class EngineConfig:
     ledger_db_path: str = "/srv/data/projects/sakiyomi/v6/impl/data/signal_events.sqlite3"
     ntfy_server_url: str = "https://ntfy.sh"
     ntfy_topic: str = ""
+    # Optional dual-send mirror base URL (e.g. https://ntfy.sh while the
+    # primary is the self-hosted ntfy). No Authorization header is ever
+    # sent to the secondary; empty disables dual-send.
+    ntfy_secondary_url: str = ""
     ntfy_token: str = ""
     enable_ntfy: bool = False
     dry_run: bool = True
@@ -147,7 +151,10 @@ class EngineConfig:
     cooldown_sec: int = 180
     exp_5m_cooldown_sec: int = 360
     shadow_min_interval_sec: int = 300
-    status_interval_sec: int = 60
+    # Default 600s is safe for the ntfy.sh free daily quota (1min STATUS
+    # exhausted it, 2026-12-24 429). With the self-hosted ntfy primary,
+    # set STATUS_INTERVAL_SEC=60 (app freshness warnings assume 60s).
+    status_interval_sec: int = 600
     drift_min_samples: int = 30
     drift_gap_pt: float = 5.0
     missing_gap_sec: int = 150
@@ -193,6 +200,7 @@ class EngineConfig:
                 "/srv/data/projects/sakiyomi/v6/impl/data/signal_events.sqlite3",
             ).strip(),
             ntfy_server_url=os.environ.get("NTFY_SERVER_URL", "https://ntfy.sh").strip().rstrip("/"),
+            ntfy_secondary_url=os.environ.get("NTFY_SECONDARY_URL", "").strip().rstrip("/"),
             ntfy_topic=os.environ.get("NTFY_TOPIC", "").strip(),
             ntfy_token=os.environ.get("NTFY_TOKEN", "").strip(),
             enable_ntfy=enable_ntfy,
@@ -206,7 +214,7 @@ class EngineConfig:
             cooldown_sec=env_int("COOLDOWN_SEC", 180),
             exp_5m_cooldown_sec=env_int("EXP_5M_COOLDOWN_SEC", 360),
             shadow_min_interval_sec=env_int("SHADOW_MIN_INTERVAL_SEC", 300),
-            status_interval_sec=env_int("STATUS_INTERVAL_SEC", 60),
+            status_interval_sec=env_int("STATUS_INTERVAL_SEC", 600),
             drift_min_samples=env_int("DRIFT_MIN_SAMPLES", 30),
             drift_gap_pt=env_float("DRIFT_GAP_PT", 5.0),
             missing_gap_sec=env_int("MISSING_GAP_SEC", 150),
@@ -1243,34 +1251,98 @@ def _ascii_header(value: str) -> str:
 
 
 class NtfyNotifier:
+    """Primary ntfy sender with optional dual-send mirror.
+
+    - Primary: cfg.ntfy_server_url (self-hosted http://127.0.0.1:2586 or
+      https://ntfy.sh); Authorization sent only here, only if token set.
+    - Secondary: cfg.ntfy_secondary_url (env NTFY_SECONDARY_URL, optional).
+      Never receives the Authorization header. Single attempt with a short
+      timeout, synchronous best-effort: it must not stall the evaluation
+      loop, and its failure never masks the primary result. The secondary
+      is attempted even when the primary fails; both failures are logged.
+    - Return value: (primary_ok, reason); when dual-send is on the reason
+      gains ";secondary=<http_NNN|error:...>".
+    """
+
+    SECONDARY_TIMEOUT_SEC = 3
+
     def __init__(self, cfg: EngineConfig) -> None:
         self.cfg = cfg
-        self._conn: Optional[http.client.HTTPSConnection] = None
+        # Persistent connections keyed by (scheme, host, port) so primary
+        # and secondary destinations never share a connection.
+        self._conns: Dict[Tuple[str, str, int], http.client.HTTPConnection] = {}
         self._lock = threading.Lock()
 
-    def _post(self, path: str, body: bytes, headers: Dict[str, str]) -> int:
-        parsed = urllib.parse.urlparse(self.cfg.ntfy_server_url)
+    def _post(
+        self,
+        base_url: str,
+        path: str,
+        body: bytes,
+        headers: Dict[str, str],
+        timeout_sec: int,
+        attempts: int,
+    ) -> int:
+        parsed = urllib.parse.urlparse(base_url)
+        scheme = (parsed.scheme or "https").lower()
         host = parsed.hostname or "ntfy.sh"
+        port = parsed.port or (443 if scheme == "https" else 80)
+        full_path = parsed.path.rstrip("/") + path
+        key = (scheme, host, port)
         with self._lock:
-            for attempt in (0, 1):
+            for attempt in range(max(1, attempts)):
                 try:
-                    if self._conn is None:
-                        self._conn = http.client.HTTPSConnection(
-                            host, parsed.port or 443, timeout=self.cfg.fetch_timeout_sec)
-                    self._conn.request("POST", path, body=body, headers=headers)
-                    resp = self._conn.getresponse()
+                    conn = self._conns.get(key)
+                    if conn is None:
+                        conn_cls = (
+                            http.client.HTTPSConnection
+                            if scheme == "https"
+                            else http.client.HTTPConnection
+                        )
+                        conn = conn_cls(host, port, timeout=timeout_sec)
+                        self._conns[key] = conn
+                    else:
+                        conn.timeout = timeout_sec
+                        if conn.sock is not None:
+                            conn.sock.settimeout(timeout_sec)
+                    conn.request("POST", full_path, body=body, headers=headers)
+                    resp = conn.getresponse()
                     resp.read()
                     return resp.status
                 except Exception:
                     try:
-                        if self._conn is not None:
-                            self._conn.close()
+                        stale = self._conns.pop(key, None)
+                        if stale is not None:
+                            stale.close()
                     except Exception:
                         pass
-                    self._conn = None
-                    if attempt == 1:
+                    if attempt >= max(1, attempts) - 1:
                         raise
             return 0
+
+    def _send_one(
+        self,
+        base_url: str,
+        path: str,
+        body: bytes,
+        base_headers: Dict[str, str],
+        auth_token: str,
+        timeout_sec: int,
+        attempts: int,
+        label: str,
+        event_type: str,
+    ) -> Tuple[bool, str]:
+        headers = dict(base_headers)
+        if auth_token:
+            headers["Authorization"] = f"Bearer {auth_token}"
+        prefix = "ntfy " if label == "primary" else f"ntfy {label} "
+        try:
+            status = self._post(base_url, path, body, headers, timeout_sec, attempts)
+        except Exception as exc:
+            log(f"{prefix}send failed: {exc}")
+            return False, f"error:{exc}"
+        if not (200 <= status < 300):
+            log(f"{prefix}send rejected: http_{status} event={event_type}")
+        return (200 <= status < 300), f"http_{status}"
 
     def can_send(self) -> bool:
         return bool(self.cfg.enable_ntfy and (not self.cfg.dry_run) and self.cfg.ntfy_topic)
@@ -1288,22 +1360,42 @@ class NtfyNotifier:
             return False, "no_topic"
         path = "/" + urllib.parse.quote(self.cfg.ntfy_topic, safe="")
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        headers = {
+        base_headers = {
             "Title": _ascii_header(title),
             "Priority": ntfy_priority,
             "Content-Type": "application/json; charset=utf-8",
             "X-Event-Type": str(payload.get("event_type", "")),
         }
         if tags:
-            headers["Tags"] = tags
-        if self.cfg.ntfy_token:
-            headers["Authorization"] = f"Bearer {self.cfg.ntfy_token}"
-        try:
-            status = self._post(path, body, headers)
-            return (200 <= status < 300), f"http_{status}"
-        except Exception as exc:
-            log(f"ntfy send failed: {exc}")
-            return False, f"error:{exc}"
+            base_headers["Tags"] = tags
+        event_type = str(payload.get("event_type", ""))
+        primary_ok, primary_reason = self._send_one(
+            self.cfg.ntfy_server_url,
+            path,
+            body,
+            base_headers,
+            auth_token=self.cfg.ntfy_token,
+            timeout_sec=self.cfg.fetch_timeout_sec,
+            attempts=2,
+            label="primary",
+            event_type=event_type,
+        )
+        if not self.cfg.ntfy_secondary_url:
+            return primary_ok, primary_reason
+        # Attempted even if the primary failed; result only annotates the
+        # reason, the bool stays the primary outcome.
+        _secondary_ok, secondary_reason = self._send_one(
+            self.cfg.ntfy_secondary_url,
+            path,
+            body,
+            base_headers,
+            auth_token="",
+            timeout_sec=min(self.cfg.fetch_timeout_sec, self.SECONDARY_TIMEOUT_SEC),
+            attempts=1,
+            label="secondary",
+            event_type=event_type,
+        )
+        return primary_ok, f"{primary_reason};secondary={secondary_reason}"
 
 
 # ---------------------------------------------------------------------------
@@ -2031,7 +2123,8 @@ class SakiyomiEngine:
         with self._state_lock:
             self.latest_state = state
 
-        # 9. Emit STATUS event every minute (SILENT_LOG) for off-LAN dead-man liveness
+        # 9. Emit STATUS (SILENT_LOG) every status_interval_sec for off-LAN
+        #    dead-man liveness (60s on self-hosted ntfy via STATUS_INTERVAL_SEC)
         should_send_status = force_status or (
             self.last_status_sent_ms == 0
             or (now_ms - self.last_status_sent_ms) >= self.cfg.status_interval_sec * 1000

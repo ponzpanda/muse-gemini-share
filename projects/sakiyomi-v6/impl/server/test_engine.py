@@ -527,5 +527,135 @@ class TestExpAndDriftAndCompare(unittest.TestCase):
             self.assertAlmostEqual(eng.read_sec1_price_readonly(p, 1766500007), 95123.45, places=2)
 
 
+class TestNtfyDualSend(unittest.TestCase):
+    """Dual-send mirror (NTFY_SECONDARY_URL): auth isolation + failure rules."""
+
+    def _notifier(self, secondary: str = "https://ntfy.sh") -> eng.NtfyNotifier:
+        cfg = eng.EngineConfig(
+            ntfy_server_url="http://127.0.0.1:2586",
+            ntfy_secondary_url=secondary,
+            ntfy_topic="test-topic-never-sent",
+            ntfy_token="test-token-never-sent",
+            enable_ntfy=True,
+            dry_run=False,
+        )
+        return eng.NtfyNotifier(cfg)
+
+    def test_dual_send_both_and_auth_only_on_primary(self) -> None:
+        notifier = self._notifier()
+        calls = []
+
+        def fake_post(base_url, path, body, headers, timeout_sec, attempts):
+            calls.append((base_url, path, dict(headers), timeout_sec, attempts))
+            return 200
+
+        notifier._post = fake_post  # type: ignore[method-assign]
+        ok, reason = notifier.send_json_event(
+            "t", {"event_type": "STATUS", "schema": "status/1"}, ntfy_priority="min"
+        )
+        self.assertTrue(ok)
+        self.assertEqual(reason, "http_200;secondary=http_200")
+        self.assertEqual([c[0] for c in calls], ["http://127.0.0.1:2586", "https://ntfy.sh"])
+        self.assertIn("Authorization", calls[0][2])
+        self.assertNotIn("Authorization", calls[1][2])
+        # Secondary: single attempt, short timeout (must not stall the loop).
+        self.assertEqual(calls[1][4], 1)
+        self.assertLessEqual(calls[1][3], eng.NtfyNotifier.SECONDARY_TIMEOUT_SEC)
+        self.assertEqual(calls[0][4], 2)
+
+    def test_secondary_attempted_when_primary_fails(self) -> None:
+        notifier = self._notifier()
+        seen = []
+
+        def fake_post(base_url, path, body, headers, timeout_sec, attempts):
+            seen.append(base_url)
+            if "127.0.0.1" in base_url:
+                raise OSError("connection refused (test)")
+            return 200
+
+        notifier._post = fake_post  # type: ignore[method-assign]
+        ok, reason = notifier.send_json_event("t", {"event_type": "SIGNAL"})
+        self.assertFalse(ok)  # bool is the primary outcome only
+        self.assertEqual(seen, ["http://127.0.0.1:2586", "https://ntfy.sh"])
+        self.assertIn("secondary=http_200", reason)
+
+    def test_secondary_failure_does_not_mask_primary(self) -> None:
+        notifier = self._notifier()
+
+        def fake_post(base_url, path, body, headers, timeout_sec, attempts):
+            return 429 if "ntfy.sh" in base_url else 200
+
+        notifier._post = fake_post  # type: ignore[method-assign]
+        ok, reason = notifier.send_json_event("t", {"event_type": "STATUS"})
+        self.assertTrue(ok)
+        self.assertEqual(reason, "http_200;secondary=http_429")
+
+    def test_no_secondary_keeps_legacy_reason(self) -> None:
+        notifier = self._notifier(secondary="")
+        calls = []
+        notifier._post = lambda *a: (calls.append(a), 200)[1]  # type: ignore[method-assign]
+        ok, reason = notifier.send_json_event("t", {"event_type": "STATUS"})
+        self.assertTrue(ok)
+        self.assertEqual(reason, "http_200")
+        self.assertEqual(len(calls), 1)
+
+    def test_env_secondary_url_and_status_interval(self) -> None:
+        old = {k: os.environ.get(k) for k in ("NTFY_SECONDARY_URL", "STATUS_INTERVAL_SEC")}
+        try:
+            os.environ["NTFY_SECONDARY_URL"] = "https://ntfy.sh/"
+            os.environ["STATUS_INTERVAL_SEC"] = "60"
+            cfg = eng.EngineConfig.from_env()
+            self.assertEqual(cfg.ntfy_secondary_url, "https://ntfy.sh")
+            self.assertEqual(cfg.status_interval_sec, 60)
+        finally:
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    def test_post_supports_plain_http_primary(self) -> None:
+        # Self-hosted primary is http://127.0.0.1:2586; the old _post was
+        # HTTPSConnection-only and could not reach it at all.
+        import http.server
+        import threading
+
+        received = {}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):  # noqa: N802
+                received["path"] = self.path
+                received["auth"] = self.headers.get("Authorization")
+                received["body"] = self.rfile.read(int(self.headers["Content-Length"]))
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, *args):  # silence
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            cfg = eng.EngineConfig(
+                ntfy_server_url=f"http://127.0.0.1:{server.server_address[1]}",
+                ntfy_topic="test-topic-never-sent",
+                ntfy_token="test-token-never-sent",
+                enable_ntfy=True,
+                dry_run=False,
+            )
+            ok, reason = eng.NtfyNotifier(cfg).send_json_event(
+                "t", {"event_type": "STATUS", "schema": "status/1"}
+            )
+            self.assertTrue(ok)
+            self.assertEqual(reason, "http_200")
+            self.assertEqual(received["path"], "/test-topic-never-sent")
+            self.assertTrue(str(received["auth"]).startswith("Bearer "))
+            self.assertEqual(json.loads(received["body"])["schema"], "status/1")
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

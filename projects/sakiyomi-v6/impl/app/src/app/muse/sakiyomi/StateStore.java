@@ -44,9 +44,11 @@ public final class StateStore {
     public static final String CACHE_LAST_EVENT_MS = "v6_cache_last_event_ms";
     public static final String CACHE_LAST_EVENT_ID = "v6_cache_last_event_id";
 
+
     public static final String DEFAULT_NTFY_SERVER = "https://ntfy.sh";
     public static final String ACTION_STATE_UPDATED = "app.muse.sakiyomi.ACTION_STATE_UPDATED";
-    public static final long WARN_AGE_MS = 150L * 1000L;        // 2.5 min (status interval is 1 min)
+    // Self-hosted ntfy: STATUS every 60s, so freshness warnings are tight.
+    public static final long WARN_AGE_MS = 3L * 60L * 1000L;    // 3 min without STATUS -> warn
     public static final long DANGER_AGE_MS = 5L * 60L * 1000L;  // 5 min -> stopped warning
 
     private StateStore() {}

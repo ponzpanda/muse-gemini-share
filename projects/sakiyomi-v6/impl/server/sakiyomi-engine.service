@@ -5,7 +5,9 @@
 #   systemctl --user enable --now sakiyomi-engine.service
 #
 # Secrets file (~/.config/sakiyomi/secrets.env, chmod 600) example keys:
-#   NTFY_SERVER_URL=https://ntfy.sh
+#   NTFY_SERVER_URL=http://127.0.0.1:2586
+#   NTFY_SECONDARY_URL=https://ntfy.sh
+#   STATUS_INTERVAL_SEC=60
 #   NTFY_TOPIC=<random-secret-topic>
 #   NTFY_TOKEN=
 #   ENABLE_NTFY=false
