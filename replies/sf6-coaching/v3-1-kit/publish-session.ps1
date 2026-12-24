@@ -127,18 +127,22 @@ $ServerHost = 'ops@192.168.1.161'
 $ServerKey = Join-Path $KitDir 'keys\sf6_kit_server_ed25519'
 if (-not [string]::IsNullOrWhiteSpace($SessionDir) -and (Test-Path $SessionDir) -and (Test-Path $ServerKey)) {
   $stamp = Split-Path $SessionDir -Leaf
-  $sshOpts = @('-i', $ServerKey, '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new', '-o', "UserKnownHostsFile=$(Join-Path $KitDir 'keys\known_hosts_server')", '-o', 'ConnectTimeout=5', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3')
+  $sshOpts = @('-F', 'NUL', '-i', $ServerKey, '-o', 'IdentityAgent=none', '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new', '-o', "UserKnownHostsFile=$(Join-Path $KitDir 'keys\known_hosts_server')", '-o', 'ConnectTimeout=5', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3')
   if ($DryRun) {
     PubLog "DRYRUN would upload session $stamp to server $ServerHost"
   } else {
-    & ssh.exe @sshOpts $ServerHost "mkdir -p /srv/data/projects/sf6-kit/inbox/$stamp" 2>&1 | ForEach-Object { PubLog "server mkdir: $_" }
+    $tmpOut = Join-Path $logsDir 'server-cmd-tmp.txt'
+    & ssh.exe @sshOpts $ServerHost "mkdir -p /srv/data/projects/sf6-kit/inbox/$stamp" > $tmpOut 2>&1
     $mkdirExit = $LASTEXITCODE
+    if (Test-Path $tmpOut) { Get-Content $tmpOut | ForEach-Object { PubLog "server mkdir: $_" } }
     if ($mkdirExit -eq 0) {
-      & scp.exe @sshOpts -r "$SessionDir\*" "${ServerHost}:/srv/data/projects/sf6-kit/inbox/$stamp/" 2>&1 | ForEach-Object { PubLog "server scp: $_" }
+      & scp.exe @sshOpts -r "$SessionDir\*" "${ServerHost}:/srv/data/projects/sf6-kit/inbox/$stamp/" > $tmpOut 2>&1
       $scpExit = $LASTEXITCODE
+      if (Test-Path $tmpOut) { Get-Content $tmpOut | ForEach-Object { PubLog "server scp: $_" } }
       PubLog "server upload scp exit=$scpExit stamp=$stamp"
       if ($scpExit -eq 0) {
-        & ssh.exe @sshOpts $ServerHost "/srv/data/projects/sf6-kit/bin/receive-session.sh $stamp" 2>&1 | ForEach-Object { PubLog "server receive: $_" }
+        & ssh.exe @sshOpts $ServerHost "/srv/data/projects/sf6-kit/bin/receive-session.sh $stamp" > $tmpOut 2>&1
+        if (Test-Path $tmpOut) { Get-Content $tmpOut | ForEach-Object { PubLog "server receive: $_" } }
         PubLog "server receive exit=$LASTEXITCODE stamp=$stamp"
       }
     } else {
