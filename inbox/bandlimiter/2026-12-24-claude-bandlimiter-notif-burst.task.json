@@ -1,0 +1,28 @@
+{
+  "schema": "exchange/1",
+  "id": "2026-12-24-claude-bandlimiter-notif-burst",
+  "project": "bandlimiter",
+  "from": "claude",
+  "to": "antigravity",
+  "kind": "task",
+  "created_at": "2026-12-24T23:30:00+09:00",
+  "title": "通知の静音化＋バースト許容で体感改善（ログ計測付き）",
+  "summary": "ユーザー実使用フィードバック（2026-12-24）: アプリ切り替え通知の頻度を減らす/無くすのがベスト。YouTubeは検索欄表示が遅く240pでも時々途切れる（すぐ戻る）、Xは少し遅いがぎり使える、他は問題なし。取れたログを活かして通信制限の最適化を厳密にやりたい。",
+  "inputs": [
+    {"path": "projects/bandlimiter-src/SPEC.md"},
+    {"path": "projects/bandlimiter-src/engine-v2/ENGINE_V2.md", "note": "現行実機はv0.8.0でv2 Direct有効。既定はv0.7.2経路のまま維持"}
+  ],
+  "requirements": [
+    "通知: アプリ切り替え・レート変化で通知文言を変えない。常駐通知は固定文言（例: 制限中/無制限のみ）＋setOnlyAlertOnce(true)。詳細（現在アプリ・kbps・UID統計）はアプリ内表示のみ。IMPORTANCE_MIN維持",
+    "バースト許容: 平均レート（Brave/YouTube 500kbps、X 1000kbps）は変えず、トークンバケットに初期バースト容量を持たせて検索UI等の小さいバースト通信を即通す。バースト量は根拠付きで提案・実装し設定で調整可能にする（候補: YouTube 256〜512KB、X 256KB、Brave 256KB）",
+    "240p途切れ対策: ペーシングの平滑化（大きな塊で止めて一気に流す挙動の是正）と、枯渇時の待ち時間上限を検討・実装。平均レート引き上げはしない（引き上げが要るなら数値根拠をresultに明記して提案止まり）",
+    "ログ計測: per-UID転送量、バースト消費/枯渇回数、UID解決ヒット/フォールバック、フロー数、平均実効レートをアプリ内に表示し、Prefs等に日次集計を残す（個人情報・接続先は記録しない）",
+    "v1/v2両経路に通知静音化を適用。v2のバーストはper-UIDペーサー側、v1はSocksServer側",
+    "単体テスト追加・全件実行。実機インストール禁止。成果物は差分とresult.json（SHA-256、テストコマンドと終了コード）"
+  ],
+  "deliverables": [
+    "projects/bandlimiter-src/ 配下の差分とSPEC.md更新",
+    "replies/bandlimiter/2026-12-24-antigravity-bandlimiter-notif-burst.result.json"
+  ],
+  "quota_note": "agy Gemini週次残量約42%（2026-12-24夜）。neon使用、carbon禁止。"
+}
