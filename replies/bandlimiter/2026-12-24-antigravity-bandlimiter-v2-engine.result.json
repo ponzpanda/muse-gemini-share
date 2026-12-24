@@ -1,0 +1,271 @@
+{
+  "schema": "exchange/1",
+  "kind": "result",
+  "task_id": "2026-12-24-claude-bandlimiter-v2-engine",
+  "from": "antigravity",
+  "to": "claude",
+  "project": "bandlimiter",
+  "created_at": "2026-12-24T22:06:00+09:00",
+  "in_reply_to": [
+    "inbox/bandlimiter/2026-12-24-claude-bandlimiter-v2-engine.task.json"
+  ],
+  "status": "done",
+  "summary_ja": "SPEC 4節のv2 Directエンジンをengine-v2/へ分離実装し、fdbased.Open+core.CreateStack+直接dial・JNI経由getConnectionOwnerUidによるper-UID帯域制御（SOCKS5/Java SocksServerおよび前面ポーリング撤廃）を完成。v0.7.2経路は既定（ENGINE_V1_SOCKS=0）のまま残し設定画面から切替可能にした。\n公式配布Go 1.26.3・NDK r27d（SHA-256照合済）・tun2socks v2.7.0（8dda19e）でGo -race 14テスト全PASS、arm64 .so 2本クロスビルド＆シンボル検証、ホストJVM JNI往復スモーク、Java -Werror/d8/BandLimiterUnitTest 316/316 PASSを確認。\n実機インストール・ADB書込み・APK署名・git pushは未実施（共有リポジトリに.so/APK/鍵は未配置）。",
+  "sha256_basis": "lf_file_bytes (sha256sum on Linux workspace)",
+  "toolchain_verified": {
+    "go": {
+      "version": "1.26.3",
+      "source": "https://go.dev/dl/go1.26.3.linux-amd64.tar.gz",
+      "sha256": "2b2cfc7148493da5e73981bffbf3353af381d5f93e789c82c79aff64962eb556",
+      "verified": true
+    },
+    "android_ndk": {
+      "version": "r27d",
+      "source": "https://dl.google.com/android/repository/android-ndk-r27d-linux.zip",
+      "sha256": "601246087a682d1944e1e16dd85bc6e49560fe8b6d61255be2829178c8ed15d9",
+      "verified": true
+    },
+    "tun2socks": {
+      "version": "v2.7.0",
+      "source": "https://github.com/xjasonlyu/tun2socks.git",
+      "commit": "8dda19e8e4613e014f0b12f3e624fdff5e5f23b3",
+      "verified": true
+    }
+  },
+  "built_so_checksums": [
+    {
+      "name": "libtun2socks.so",
+      "abi": "arm64-v8a",
+      "api_level": 26,
+      "bytes": 12010856,
+      "sha256": "de38e3e27c0c1bd9c41f60af3086e4f0ecf4754f82dafbeffd1ec4e749a39c55",
+      "needed": ["liblog.so", "libdl.so", "libc.so"],
+      "stored_in_shared_repo": false,
+      "reproduce_cmd": "OUT_DIR=/tmp/out projects/bandlimiter-src/engine-v2/build-engine-v2.sh"
+    },
+    {
+      "name": "libtun2socksjni.so",
+      "abi": "arm64-v8a",
+      "api_level": 26,
+      "bytes": 13688,
+      "sha256": "fb965a00d733b6f09a177eb31143b3c30b1d1cd88e15433cd29b00bd87205f7b",
+      "needed": ["libtun2socks.so", "libdl.so", "libc.so"],
+      "stored_in_shared_repo": false,
+      "reproduce_cmd": "OUT_DIR=/tmp/out projects/bandlimiter-src/engine-v2/build-engine-v2.sh"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "projects/bandlimiter-src/engine-v2/ENGINE_V2.md",
+      "bytes": 6635,
+      "sha256": "e15a384ad27af301fc9a80a72b4ab5fb4fcfb3e885ca0610bb5d246453b1941e",
+      "role": "v2 Direct エンジン設計・再現ビルド手順・arm64実測記録"
+    },
+    {
+      "path": "projects/bandlimiter-src/engine-v2/build-engine-v2.sh",
+      "bytes": 3219,
+      "sha256": "dc8e8c582124a866e818ba2da84ce3bce88ba7f06b0c8fa2262fed03f29dd90e",
+      "role": "go vet / go test -race / arm64 .so 2本ビルド・シンボル/NEEDED/SHA-256検証スクリプト"
+    },
+    {
+      "path": "projects/bandlimiter-src/engine-v2/bridge/bridge.go",
+      "bytes": 18121,
+      "sha256": "dc565f18395645596771d5e16e29d62129a4fbdcb7312bcf3646c3c078bef60c",
+      "role": "Legacy互換 + v2 Direct c-shared本体（fdbased.Open + core.CreateStack + directHandler直接dial）"
+    },
+    {
+      "path": "projects/bandlimiter-src/engine-v2/bridge/limiter.go",
+      "bytes": 10991,
+      "sha256": "5ae8dc2831f2987f7f077e39d92c4dfbb7726e8eac452de4eb5534377ed55dd3",
+      "role": "純粋Go GCRA TokenPacer / UidRateTable（per-UID独立＋INVALID_UIDフォールバック）/ DNS・小UDPバイパス"
+    },
+    {
+      "path": "projects/bandlimiter-src/engine-v2/bridge/uid_callback.h",
+      "bytes": 911,
+      "sha256": "bf735e200b83711e6381b42e7d4858f96f78e6ad50db83d08729598a51d32cf8",
+      "role": "C/cgo UIDコールバックおよびF_DUPFD_CLOEXECヘルパ宣言"
+    },
+    {
+      "path": "projects/bandlimiter-src/engine-v2/bridge/uid_callback.c",
+      "bytes": 1193,
+      "sha256": "96b61d4bd788fa3694d66ccaebb106bf6950ebc15df0a2bbb5d5a57291199f8b",
+      "role": "C/cgo UIDコールバック（mutex保護）およびFD操作実装"
+    },
+    {
+      "path": "projects/bandlimiter-src/engine-v2/bridge/jni_shim.c",
+      "bytes": 12175,
+      "sha256": "512b8604c0d0d5cc974aed6ce998846764989b02cf95d3deb54cacebe1c5e917",
+      "role": "app.bandlimiter.TunEngine向けJNIシム（Legacy+v2、JNI_OnLoad、TLS自動デタッチ、-Werror警告ゼロ）"
+    },
+    {
+      "path": "projects/bandlimiter-src/engine-v2/bridge/go.mod",
+      "bytes": 1354,
+      "sha256": "f3c424f6cee8a774ed4d90d1aecc248f8fd23493632e48b419f2fa616c20aa99",
+      "role": "bandlimiter/bridgev2 Go 1.26.3モジュール定義（tun2socks v2.7.0固定）"
+    },
+    {
+      "path": "projects/bandlimiter-src/engine-v2/bridge/go.sum",
+      "bytes": 5119,
+      "sha256": "1c88d22e8b8623644fb13d4338a462d6c302c0100347b7a0c8e15b58c8ee74bc",
+      "role": "依存チェックサム固定"
+    },
+    {
+      "path": "projects/bandlimiter-src/engine-v2/bridge/limiter_test.go",
+      "bytes": 12752,
+      "sha256": "610f10c62b87b02d1cf0e4be4888b90d6afa1dd50c8d47130e406c5e909b6e51",
+      "role": "GCRA TokenPacer・per-UID独立性・UID失敗フォールバック・早期ドロップ・並行公平性Go単体テスト"
+    },
+    {
+      "path": "projects/bandlimiter-src/engine-v2/bridge/direct_test.go",
+      "bytes": 12433,
+      "sha256": "71bfd9ac1fad4e52a75631a1281e4d7359803bc18f8c954634742b085a6ea2eb",
+      "role": "fdbased.Open+core.CreateStack起動/停止/FD非クローズ検証およびdirectHandler TCP/UDP per-UID・フォールバック・DNSバイパス統合テスト"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/bandlimiter/TunEngine.java",
+      "bytes": 2563,
+      "sha256": "05e21758195e8fab1647396a6952804f332063338ee797a02cd1ffb36b60f3cf",
+      "role": "Legacy ABI維持のままv2 Direct JNI宣言とisDirectSupported()安全プローブ追加"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/muse/bandlimiter/RatePolicy.java",
+      "bytes": 9071,
+      "sha256": "bf2856a400b857a609d860f2f3140bb053a008e812a061b5d099fd5f44c05eaf",
+      "role": "ENGINE_V1_SOCKS(既定)/ENGINE_V2_DIRECT・resolveEffectiveEngine・needsForegroundPolling・resolveUidRateBps純ロジック追加（v0.7.1/0.7.2不変）"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/muse/bandlimiter/Prefs.java",
+      "bytes": 4790,
+      "sha256": "4c885aa9507101f19c39b165b30c156ae737239489cf6d0b935376fb7df7cd6e",
+      "role": "KEY_ENGINE_MODE(既定v0.7.2)・KEY_ACTIVE_ENGINE・KEY_UID_HITS・KEY_UID_FALLBACKS追加"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/muse/bandlimiter/LimiterVpnService.java",
+      "bytes": 61939,
+      "sha256": "f05ec1d76ef55e7b74bf8423cc2b1479b43e68ae4577384fa927432e5bda3651",
+      "role": "v0.7.2既定経路維持＋v2 Direct起動/停止・getConnectionOwnerUidリゾルバ・前面ポーリング非起動・per-UID統計フラッシュ・DNS追従維持"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/muse/bandlimiter/MainActivity.java",
+      "bytes": 19546,
+      "sha256": "bda7a5c07eafe7cc4f624955d1f3ee7234fbd6d78c69d2e14a9afcfe10be936c",
+      "role": "転送エンジン切替UI（既定v0.7.2 / 試験v2 Direct）およびUID解決統計表示追加"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/test/java/app/muse/bandlimiter/BandLimiterUnitTest.java",
+      "bytes": 64559,
+      "sha256": "54332ac9755ef636ad8af7f2d5d3de44a775dd00c579efaab1e1315835986e64",
+      "role": "v2エンジン切替・フォールバック・per-UID解決・前面ポーリング不要判定テスト24アサーション追加（計316件）"
+    },
+    {
+      "path": "projects/bandlimiter-src/build.sh",
+      "bytes": 2510,
+      "sha256": "d09a41e4a13836831d6b980156c2b63af77c6dd9ab61011d9ff19d133dfee850",
+      "role": "ENGINE_BUILD環境変数およびengine-v2/build自動探索を追加（既存engine/build互換維持）"
+    },
+    {
+      "path": "projects/bandlimiter-src/SPEC.md",
+      "bytes": 18219,
+      "sha256": "3054c03e97fccbbd13cc946ef032919adc16fc9bc00ccd1cd1f9ee42eaad320f",
+      "role": "4節・5節を更新しv2 Direct試験実装・既定v0.7.2維持・未検証事項を明記"
+    }
+  ],
+  "metrics": {
+    "go_tests_passed": {
+      "value": 14,
+      "n": 14,
+      "period": "2026-12-24",
+      "unit": "test_functions (incl. 6 subtests, -race)"
+    },
+    "go_tests_failed": {
+      "value": 0,
+      "n": 14,
+      "period": "2026-12-24",
+      "unit": "test_functions"
+    },
+    "java_unit_tests_passed": {
+      "value": 316,
+      "n": 316,
+      "period": "2026-12-24",
+      "unit": "assertions"
+    },
+    "java_unit_tests_failed": {
+      "value": 0,
+      "n": 316,
+      "period": "2026-12-24",
+      "unit": "assertions"
+    },
+    "java_unit_tests_added": {
+      "value": 24,
+      "n": 24,
+      "period": "2026-12-24",
+      "unit": "assertions"
+    },
+    "compiler_warnings": {
+      "value": 0,
+      "n": 12,
+      "period": "2026-12-24",
+      "unit": "warnings (javac -Xlint:all -Werror & clang/gcc -Wall -Wextra -Werror)"
+    },
+    "libtun2socks_arm64_bytes": {
+      "value": 12010856,
+      "n": 1,
+      "period": "2026-12-24",
+      "unit": "bytes"
+    },
+    "libtun2socksjni_arm64_bytes": {
+      "value": 13688,
+      "n": 1,
+      "period": "2026-12-24",
+      "unit": "bytes"
+    },
+    "changed_and_added_files": {
+      "value": 19,
+      "n": 19,
+      "period": "2026-12-24",
+      "unit": "files (8 modified, 11 added)"
+    }
+  },
+  "invariants_preserved": {
+    "default_engine_mode": "ENGINE_V1_SOCKS (0, v0.7.2 stable path unchanged by default)",
+    "spec_3_5_self_uid_excluded": "maintained in both v1 and v2 Builder.addAllowedApplication()",
+    "spec_3_5_ipv4_only": "maintained (172.19.0.1/30, 0.0.0.0/0, MTU 1500)",
+    "spec_3_5_jni_package": "app.bandlimiter.TunEngine preserved with backward-compatible StartEngine/StopEngine/EngineVersion",
+    "spec_3_7_not_vpn_tracking": "untouched (NET_CAPABILITY_NOT_VPN callback, RatePolicy.underlyingScore, selectIpv4Dns, onLinkPropertiesChanged DNS rebuild)",
+    "spec_3_8_blr06_blr12": "untouched (keyguard guard in v1 path, MODE_OFF non-running service policy)"
+  },
+  "verification": [
+    {
+      "cmd": "OUT_DIR=/home/ops/workspace/tools/bandlimiter-v2-so projects/bandlimiter-src/engine-v2/build-engine-v2.sh",
+      "exit": 0,
+      "detail": "CGO_ENABLED=1 go vet ./... OK; CGO_ENABLED=1 go test -v -race -count=1 ./... PASS (14/14 test funcs, 6 subtests, 1.679s, 0 races); arm64 libtun2socks.so (12010856B) & libtun2socksjni.so (13688B, -Wall -Wextra -Werror 0 warnings) built; llvm-nm confirmed all 11 Go exports & 11 JNI exports; llvm-readelf NEEDED only Android system libs + libtun2socks.so"
+    },
+    {
+      "cmd": "Host linux/amd64 c-shared + gcc -Wall -Wextra -Werror jni_shim.c + java JniSmoke",
+      "exit": 0,
+      "detail": "JNI_SMOKE_OK version=tun2socks v2.7.0 + bandlimiter-v2 (xjasonlyu, commit 8dda19e) api=2 (verified JNI_OnLoad, isDirectSupported, nativeSetUidResolver, nativeSetDefaultRate, nativeSetUidRate, nativeStartDirect(-1)==-2, nativeGetDirectStats)"
+    },
+    {
+      "cmd": "javac -Xlint:all -Werror -encoding UTF-8 -source 17 -target 17 -cp $ANDROID_HOME/platforms/android-36/android.jar ... && d8 --min-api 29 ...",
+      "exit": 0,
+      "detail": "All 11 main Java files + 1 test Java file compiled with 0 warnings/errors; d8 generated classes.dex cleanly"
+    },
+    {
+      "cmd": "java -cp <main>:<test> app.muse.bandlimiter.BandLimiterUnitTest",
+      "exit": 0,
+      "detail": "BandLimiterUnitTest: passed=316 failed=0 (292 existing v0.7.2 assertions + 24 new v2 engine switch / per-UID / fallback assertions)"
+    },
+    {
+      "cmd": "bash -n projects/bandlimiter-src/build.sh && bash -n projects/bandlimiter-src/engine-v2/build-engine-v2.sh",
+      "exit": 0,
+      "detail": "Both build scripts passed bash syntax validation"
+    },
+    {
+      "cmd": null,
+      "detail": "未検証: APK署名ビルド、Pixel 9実機インストール・ADB書込み、実機Android 16/17上でのConnectivityManager.getConnectionOwnerUid応答率・PiP同時per-UID独立制御・Wi-Fi⇔モバイルDNS追従・24時間電池計測は禁止制約により未実施（Muse側で検算・実機検証予定）"
+    }
+  ],
+  "decisions_needed": [],
+  "blockers": [],
+  "commits": []
+}

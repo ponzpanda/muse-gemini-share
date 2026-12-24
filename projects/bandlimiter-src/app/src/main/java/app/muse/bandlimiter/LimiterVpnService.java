@@ -30,6 +30,8 @@ import android.util.Log;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.ArrayList;
@@ -52,6 +54,7 @@ public final class LimiterVpnService extends VpnService {
 
     public static final String ACTION_STOP = "app.muse.bandlimiter.STOP";
     public static final String ACTION_UPDATE_RATES = "app.muse.bandlimiter.UPDATE_RATES";
+    public static final String ACTION_SWITCH_ENGINE = "app.muse.bandlimiter.SWITCH_ENGINE";
 
     // Flip to false if a future native libtun2socks.so regression ever requires No-Auth fallback.
     private static final boolean ENABLE_SOCKS_AUTH = true;
@@ -79,6 +82,10 @@ public final class LimiterVpnService extends VpnService {
     private final AtomicLong fgGeneration = new AtomicLong(0L);
 
     private volatile SocksServer socks;
+    private volatile ParcelFileDescriptor directPfd;
+    private volatile int activeEngine = RatePolicy.ENGINE_V1_SOCKS;
+    private volatile boolean directSupportChecked = false;
+    private volatile boolean directSupported = false;
     private volatile boolean vpnUp = false;
     private volatile boolean serviceDestroyed = false;
     private volatile boolean inForeground = false;
@@ -103,6 +110,39 @@ public final class LimiterVpnService extends VpnService {
     // Guarded by statsLock
     private long lastFlushedSessionBytes = 0L;
     private long lastFlushedDroppedUdp = 0L;
+    private long lastFlushedUidHits = 0L;
+    private long lastFlushedUidFallbacks = 0L;
+
+    // Invoked from Go v2 direct engine once per new TCP/UDP flow via JNI.
+    // Must never throw across the JNI boundary.
+    private final TunEngine.UidResolver uidResolver = (proto, localIp, localPort, remoteIp, remotePort) -> {
+        try {
+            if (localIp == null || remoteIp == null) {
+                return android.os.Process.INVALID_UID;
+            }
+            if (proto != android.system.OsConstants.IPPROTO_TCP
+                    && proto != android.system.OsConstants.IPPROTO_UDP) {
+                return android.os.Process.INVALID_UID;
+            }
+            ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+            if (cm == null) {
+                return android.os.Process.INVALID_UID;
+            }
+            InetSocketAddress local = new InetSocketAddress(InetAddress.getByAddress(localIp), localPort);
+            InetSocketAddress remote = new InetSocketAddress(InetAddress.getByAddress(remoteIp), remotePort);
+            return cm.getConnectionOwnerUid(proto, local, remote);
+        } catch (Throwable t) {
+            return android.os.Process.INVALID_UID;
+        }
+    };
+
+    private boolean isDirectV2Supported() {
+        if (!directSupportChecked) {
+            directSupported = TunEngine.isDirectSupported();
+            directSupportChecked = true;
+        }
+        return directSupported;
+    }
 
     // Guarded by notifLock
     private String lastNotificationText = null;
@@ -192,11 +232,21 @@ public final class LimiterVpnService extends VpnService {
             submitLifecycle(() -> {
                 if (serviceDestroyed) return;
                 if (vpnUp) {
-                    applyRateForForeground(true);
+                    if (activeEngine == RatePolicy.ENGINE_V2_DIRECT) {
+                        pushDirectPerUidRates(true);
+                    } else {
+                        applyRateForForeground(true);
+                    }
                 } else {
                     evaluateInternal();
                 }
             });
+            return START_STICKY;
+        }
+
+        if (ACTION_SWITCH_ENGINE.equals(action)) {
+            cancelPendingEvaluate();
+            submitLifecycle(this::evaluateInternal);
             return START_STICKY;
         }
 
@@ -356,6 +406,7 @@ public final class LimiterVpnService extends VpnService {
                     stopFgWatcher();
                     submitLifecycle(() -> {
                         if (!vpnUp || serviceDestroyed) return;
+                        if (!RatePolicy.needsForegroundPolling(activeEngine)) return;
                         synchronized (rateLock) {
                             lastFgPkg = null;
                         }
@@ -365,6 +416,7 @@ public final class LimiterVpnService extends VpnService {
                     screenInteractive = true;
                     submitLifecycle(() -> {
                         if (!vpnUp || serviceDestroyed) return;
+                        if (!RatePolicy.needsForegroundPolling(activeEngine)) return;
                         // BLR-06: Do not start foreground polling while lock screen
                         // (keyguard) is active; wait for ACTION_USER_PRESENT.
                         if (isForegroundPollingAllowed()) {
@@ -380,6 +432,7 @@ public final class LimiterVpnService extends VpnService {
                     screenInteractive = isScreenInteractive();
                     submitLifecycle(() -> {
                         if (!vpnUp || serviceDestroyed) return;
+                        if (!RatePolicy.needsForegroundPolling(activeEngine)) return;
                         if (isForegroundPollingAllowed()) {
                             startFgWatcher(vpnGeneration.get());
                         }
@@ -603,12 +656,22 @@ public final class LimiterVpnService extends VpnService {
                 startVpnInternal();
             } else {
                 String activeDns = resolveActiveIpv4Dns();
-                if (currentDns != null && !currentDns.equals(activeDns)) {
+                int desiredEngine = RatePolicy.resolveEffectiveEngine(
+                        Prefs.engineMode(this), isDirectV2Supported());
+                if (desiredEngine != activeEngine) {
+                    Log.i(TAG, "Engine mode changed (" + activeEngine + " -> " + desiredEngine + "); rebuilding VPN");
+                    stopVpnInternal(null);
+                    if (!serviceDestroyed && RatePolicy.shouldRunService(Prefs.enabled(this), Prefs.mode(this))) {
+                        startVpnInternal();
+                    }
+                } else if (currentDns != null && !currentDns.equals(activeDns)) {
                     Log.i(TAG, "IPv4 DNS changed (" + currentDns + " -> " + activeDns + "); rebuilding VPN");
                     stopVpnInternal(null);
                     if (!serviceDestroyed && RatePolicy.shouldRunService(Prefs.enabled(this), Prefs.mode(this))) {
                         startVpnInternal();
                     }
+                } else if (activeEngine == RatePolicy.ENGINE_V2_DIRECT) {
+                    pushDirectPerUidRates(true);
                 } else {
                     applyRateForForeground(true);
                 }
@@ -645,6 +708,36 @@ public final class LimiterVpnService extends VpnService {
     private static void getPackageInfoLegacy(PackageManager pm, String pkg)
             throws PackageManager.NameNotFoundException {
         pm.getPackageInfo(pkg, 0);
+    }
+
+    private int resolveInstalledPackageUid(String pkg) {
+        try {
+            PackageManager pm = getPackageManager();
+            if (Build.VERSION.SDK_INT >= 33) {
+                return pm.getPackageUid(pkg, PackageManager.PackageInfoFlags.of(0L));
+            }
+            return getPackageUidLegacy(pm, pkg);
+        } catch (PackageManager.NameNotFoundException e) {
+            return android.os.Process.INVALID_UID;
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static int getPackageUidLegacy(PackageManager pm, String pkg)
+            throws PackageManager.NameNotFoundException {
+        return pm.getPackageUid(pkg, 0);
+    }
+
+    private void closeDirectPfd() {
+        ParcelFileDescriptor pfd = this.directPfd;
+        this.directPfd = null;
+        if (pfd != null) {
+            try {
+                pfd.close();
+            } catch (Exception e) {
+                Log.w(TAG, "Failed to close direct TUN ParcelFileDescriptor", e);
+            }
+        }
     }
 
     private String randomHex(int numBytes) {
@@ -686,6 +779,13 @@ public final class LimiterVpnService extends VpnService {
         }
         if (allowed.isEmpty()) {
             setStatus("対象アプリ（Brave / YouTube / X）が見つかりません");
+            return;
+        }
+
+        int desiredEngine = RatePolicy.resolveEffectiveEngine(
+                Prefs.engineMode(this), isDirectV2Supported());
+        if (desiredEngine == RatePolicy.ENGINE_V2_DIRECT) {
+            startVpnDirectInternal(allowed);
             return;
         }
 
@@ -764,6 +864,8 @@ public final class LimiterVpnService extends VpnService {
             synchronized (statsLock) {
                 lastFlushedSessionBytes = 0L;
                 lastFlushedDroppedUdp = 0L;
+                lastFlushedUidHits = 0L;
+                lastFlushedUidFallbacks = 0L;
             }
             synchronized (rateLock) {
                 lastFgPkg = null;
@@ -773,13 +875,17 @@ public final class LimiterVpnService extends VpnService {
                 lastFgSourceWritten = null;
             }
             this.socks = newSocks;
+            this.activeEngine = RatePolicy.ENGINE_V1_SOCKS;
             this.currentDns = dns;
             this.vpnUp = true;
 
             Prefs.get(this).edit()
+                    .putInt(Prefs.KEY_ACTIVE_ENGINE, RatePolicy.ENGINE_V1_SOCKS)
                     .putLong(Prefs.KEY_SESSION_BYTES, 0L)
                     .putLong(Prefs.KEY_DROPPED_UDP, 0L)
                     .putLong(Prefs.KEY_DNS_BYPASS, 0L)
+                    .putLong(Prefs.KEY_UID_HITS, 0L)
+                    .putLong(Prefs.KEY_UID_FALLBACKS, 0L)
                     .apply();
 
             applyRateForForeground(true);
@@ -807,10 +913,174 @@ public final class LimiterVpnService extends VpnService {
                 }
             }
             this.socks = null;
+            this.activeEngine = RatePolicy.ENGINE_V1_SOCKS;
             this.vpnUp = false;
             this.currentDns = null;
             String errMsg = t.getMessage();
             setStatus("起動エラー" + (errMsg != null && !errMsg.isEmpty() ? ": " + errMsg : ""));
+        }
+    }
+
+    /**
+     * v2 Direct Engine startup path (SPEC §4):
+     * - No loopback SOCKS5 or Java SocksServer.
+     * - Maintains SPEC §3.5 invariants (IPv4 only, self UID never added to allowedApplications).
+     * - Maintains v0.7.2 active underlying IPv4 DNS selection and DNS-change rebuild.
+     * - Uses pfd.getFd() (native duplicates via F_DUPFD_CLOEXEC) for fdsan safety.
+     * - Zero foreground polling (no UsageStats / dumpsys dependency).
+     */
+    private void startVpnDirectInternal(List<String> allowed) {
+        ParcelFileDescriptor pfd = null;
+        boolean resolverRegistered = false;
+        boolean directStarted = false;
+        try {
+            String dns = resolveActiveIpv4Dns();
+            Builder b = new Builder();
+            b.setSession("BandLimiter-v2");
+            b.setMtu(1500);
+            b.addAddress("172.19.0.1", 30);
+            b.addRoute("0.0.0.0", 0);
+            b.addDnsServer(dns);
+            for (String pkg : allowed) {
+                b.addAllowedApplication(pkg);
+            }
+            b.setConfigureIntent(PendingIntent.getActivity(
+                    this,
+                    0,
+                    new Intent(this, MainActivity.class),
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+
+            pfd = b.establish();
+            if (pfd == null) {
+                setStatus("VPNを確立できませんでした");
+                return;
+            }
+
+            resolverRegistered = TunEngine.nativeSetUidResolver(uidResolver);
+            if (!resolverRegistered) {
+                Log.w(TAG, "nativeSetUidResolver returned false; per-UID will fall back to default rate");
+            }
+
+            int braveKbps = Prefs.braveKbps(this);
+            int youtubeKbps = Prefs.youtubeKbps(this);
+            int xKbps = Prefs.xKbps(this);
+            int minKbps = RatePolicy.minTargetKbps(braveKbps, youtubeKbps, xKbps);
+            long minBps = RatePolicy.kbpsToBytesPerSec(minKbps);
+            pushDirectRatesToNative(braveKbps, youtubeKbps, xKbps, minBps);
+
+            int rc = TunEngine.nativeStartDirect(pfd.getFd(), 1500, minBps, minBps);
+            if (rc != 0) {
+                if (resolverRegistered) {
+                    TunEngine.nativeSetUidResolver(null);
+                }
+                pfd.close();
+                pfd = null;
+                setStatus("v2エンジン起動失敗 (rc=" + rc + ")");
+                return;
+            }
+            directStarted = true;
+
+            long gen = vpnGeneration.incrementAndGet();
+            synchronized (statsLock) {
+                lastFlushedSessionBytes = 0L;
+                lastFlushedDroppedUdp = 0L;
+                lastFlushedUidHits = 0L;
+                lastFlushedUidFallbacks = 0L;
+            }
+            synchronized (rateLock) {
+                lastFgPkg = null;
+                appliedRateBps = minBps;
+                appliedKbps = minKbps;
+                appliedAppLabel = "v2 per-UID";
+                lastFgSourceWritten = "v2 per-UID（ポーリング不要）";
+            }
+
+            this.socks = null;
+            this.directPfd = pfd;
+            pfd = null; // ownership transferred to this.directPfd
+            this.activeEngine = RatePolicy.ENGINE_V2_DIRECT;
+            this.currentDns = dns;
+            this.vpnUp = true;
+
+            Prefs.get(this).edit()
+                    .putInt(Prefs.KEY_ACTIVE_ENGINE, RatePolicy.ENGINE_V2_DIRECT)
+                    .putString(Prefs.KEY_FG_SOURCE, "v2 per-UID（ポーリング不要）")
+                    .putLong(Prefs.KEY_SESSION_BYTES, 0L)
+                    .putLong(Prefs.KEY_DROPPED_UDP, 0L)
+                    .putLong(Prefs.KEY_DNS_BYPASS, 0L)
+                    .putLong(Prefs.KEY_UID_HITS, 0L)
+                    .putLong(Prefs.KEY_UID_FALLBACKS, 0L)
+                    .apply();
+
+            pushDirectPerUidRates(true);
+            // No foreground polling watcher in v2 Direct mode!
+            startStatsWriter(gen);
+        } catch (Throwable t) {
+            Log.e(TAG, "Failed to start v2 direct VPN", t);
+            if (directStarted) {
+                try {
+                    TunEngine.nativeStopDirect();
+                } catch (Throwable ignored) {
+                    // Best-effort cleanup.
+                }
+            }
+            if (resolverRegistered) {
+                try {
+                    TunEngine.nativeSetUidResolver(null);
+                } catch (Throwable ignored) {
+                    // Best-effort cleanup.
+                }
+            }
+            if (pfd != null) {
+                try {
+                    pfd.close();
+                } catch (Exception ignored) {
+                    // Best-effort cleanup.
+                }
+            }
+            closeDirectPfd();
+            this.activeEngine = RatePolicy.ENGINE_V1_SOCKS;
+            this.vpnUp = false;
+            this.currentDns = null;
+            String errMsg = t.getMessage();
+            setStatus("v2起動エラー" + (errMsg != null && !errMsg.isEmpty() ? ": " + errMsg : ""));
+        }
+    }
+
+    private void pushDirectRatesToNative(int braveKbps, int youtubeKbps, int xKbps, long defaultBps) {
+        TunEngine.nativeSetDefaultRate(defaultBps, defaultBps);
+        registerNativePkgRate(RatePolicy.PKG_BRAVE, RatePolicy.kbpsToBytesPerSec(braveKbps));
+        registerNativePkgRate(RatePolicy.PKG_YOUTUBE, RatePolicy.kbpsToBytesPerSec(youtubeKbps));
+        registerNativePkgRate(RatePolicy.PKG_X, RatePolicy.kbpsToBytesPerSec(xKbps));
+    }
+
+    private void registerNativePkgRate(String pkg, long bps) {
+        int uid = resolveInstalledPackageUid(pkg);
+        if (uid >= 0) {
+            TunEngine.nativeSetUidRate(uid, bps, bps);
+        }
+    }
+
+    private void pushDirectPerUidRates(boolean forceStatusRefresh) {
+        if (!vpnUp || activeEngine != RatePolicy.ENGINE_V2_DIRECT) return;
+        int braveKbps = Prefs.braveKbps(this);
+        int youtubeKbps = Prefs.youtubeKbps(this);
+        int xKbps = Prefs.xKbps(this);
+        int minKbps = RatePolicy.minTargetKbps(braveKbps, youtubeKbps, xKbps);
+        long minBps = RatePolicy.kbpsToBytesPerSec(minKbps);
+
+        pushDirectRatesToNative(braveKbps, youtubeKbps, xKbps, minBps);
+
+        if (forceStatusRefresh) {
+            Prefs.get(this).edit()
+                    .putInt(Prefs.KEY_CUR_KBPS, minKbps)
+                    .putString(Prefs.KEY_CUR_PKG, "")
+                    .apply();
+            String modeTag = (Prefs.mode(this) == Prefs.MODE_ALWAYS) ? "ON固定" : "従量回線";
+            String statusText = "制限中（" + modeTag + "・v2 Direct）";
+            String notifText = RatePolicy.directNotificationText(braveKbps, youtubeKbps, xKbps);
+            setStatusAndNotification(statusText, notifText);
+            BandLimiterTileService.requestTileUpdate(this);
         }
     }
 
@@ -819,27 +1089,47 @@ public final class LimiterVpnService extends VpnService {
         stopFgWatcher();
         stopStatsWriter();
 
+        int prevEngine = this.activeEngine;
         SocksServer s = this.socks;
         this.socks = null;
 
-        // CRITICAL ORDER: Stop SocksServer BEFORE TunEngine.nativeStop() so that
-        // waiting TokenBuckets and loopback sockets close immediately and gVisor's
-        // stack.Wait() inside nativeStop() does not hang.
-        if (s != null) {
-            try {
-                s.stop();
-            } catch (Throwable t) {
-                Log.w(TAG, "SocksServer.stop failed", t);
+        if (prevEngine == RatePolicy.ENGINE_V2_DIRECT) {
+            if (vpnUp) {
+                flushDirectStats(true);
+                vpnUp = false;
+                try {
+                    TunEngine.nativeStopDirect();
+                } catch (Throwable t) {
+                    Log.w(TAG, "TunEngine.nativeStopDirect failed", t);
+                }
             }
-            flushStats(s, true);
-        }
-
-        if (vpnUp) {
-            vpnUp = false;
             try {
-                TunEngine.nativeStop();
+                TunEngine.nativeSetUidResolver(null);
             } catch (Throwable t) {
-                Log.w(TAG, "TunEngine.nativeStop failed", t);
+                Log.w(TAG, "TunEngine.nativeSetUidResolver(null) failed", t);
+            }
+            closeDirectPfd();
+            this.activeEngine = RatePolicy.ENGINE_V1_SOCKS;
+        } else {
+            // CRITICAL ORDER: Stop SocksServer BEFORE TunEngine.nativeStop() so that
+            // waiting TokenBuckets and loopback sockets close immediately and gVisor's
+            // stack.Wait() inside nativeStop() does not hang.
+            if (s != null) {
+                try {
+                    s.stop();
+                } catch (Throwable t) {
+                    Log.w(TAG, "SocksServer.stop failed", t);
+                }
+                flushStats(s, true);
+            }
+
+            if (vpnUp) {
+                vpnUp = false;
+                try {
+                    TunEngine.nativeStop();
+                } catch (Throwable t) {
+                    Log.w(TAG, "TunEngine.nativeStop failed", t);
+                }
             }
         }
 
@@ -854,6 +1144,8 @@ public final class LimiterVpnService extends VpnService {
         synchronized (statsLock) {
             lastFlushedSessionBytes = 0L;
             lastFlushedDroppedUdp = 0L;
+            lastFlushedUidHits = 0L;
+            lastFlushedUidFallbacks = 0L;
         }
 
         Prefs.get(this).edit()
@@ -1178,6 +1470,53 @@ public final class LimiterVpnService extends VpnService {
         }
     }
 
+    private void flushDirectStats(boolean force) {
+        long[] raw = new long[TunEngine.STAT_COUNT];
+        try {
+            if (!TunEngine.nativeGetDirectStats(raw)) {
+                return;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "nativeGetDirectStats failed", t);
+            return;
+        }
+        synchronized (statsLock) {
+            long total = Math.max(0L, raw[TunEngine.STAT_BYTES_DOWN])
+                    + Math.max(0L, raw[TunEngine.STAT_BYTES_UP]);
+            long delta = Math.max(0L, total - lastFlushedSessionBytes);
+            long dropped = Math.max(0L, raw[TunEngine.STAT_DROPPED_UDP]);
+            long dnsBypass = Math.max(0L, raw[TunEngine.STAT_DNS_BYPASS]);
+            long uidHits = Math.max(0L, raw[TunEngine.STAT_UID_HITS]);
+            long uidFallbacks = Math.max(0L, raw[TunEngine.STAT_UID_FALLBACKS]);
+            if (!force && delta == 0L
+                    && dropped == lastFlushedDroppedUdp
+                    && uidHits == lastFlushedUidHits
+                    && uidFallbacks == lastFlushedUidFallbacks) {
+                return;
+            }
+            lastFlushedSessionBytes = total;
+            lastFlushedDroppedUdp = dropped;
+            lastFlushedUidHits = uidHits;
+            lastFlushedUidFallbacks = uidFallbacks;
+
+            String today = Prefs.todayDateString();
+            SharedPreferences sp = Prefs.get(this);
+            long todayBytes = sp.getLong(Prefs.KEY_TODAY_BYTES, 0L);
+            if (!today.equals(sp.getString(Prefs.KEY_TODAY_DATE, ""))) {
+                todayBytes = 0L;
+            }
+            sp.edit()
+                    .putLong(Prefs.KEY_SESSION_BYTES, total)
+                    .putLong(Prefs.KEY_TODAY_BYTES, todayBytes + delta)
+                    .putString(Prefs.KEY_TODAY_DATE, today)
+                    .putLong(Prefs.KEY_DROPPED_UDP, dropped)
+                    .putLong(Prefs.KEY_DNS_BYPASS, dnsBypass)
+                    .putLong(Prefs.KEY_UID_HITS, uidHits)
+                    .putLong(Prefs.KEY_UID_FALLBACKS, uidFallbacks)
+                    .apply();
+        }
+    }
+
     private void startStatsWriter(long expectedVpnGen) {
         stopStatsWriter();
         Thread t = new Thread(() -> {
@@ -1193,7 +1532,11 @@ public final class LimiterVpnService extends VpnService {
                 if (vpnGeneration.get() != expectedVpnGen || !vpnUp) {
                     return;
                 }
-                flushStats(this.socks, false);
+                if (activeEngine == RatePolicy.ENGINE_V2_DIRECT) {
+                    flushDirectStats(false);
+                } else {
+                    flushStats(this.socks, false);
+                }
             }
         }, "stats-writer");
         statsThread = t;

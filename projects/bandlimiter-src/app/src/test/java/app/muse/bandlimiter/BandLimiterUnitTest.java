@@ -15,7 +15,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -1131,6 +1133,64 @@ public final class BandLimiterUnitTest {
                 "writeUdpHeaderInPlace null buf -> -1");
     }
 
+    // -------------------------------------------------------------------------
+    // 10. v2 Direct Engine policy & per-UID fallback tests
+    // -------------------------------------------------------------------------
+
+    private static void testV2EnginePolicyAndPerUidFallback() {
+        // Default engine mode must remain v0.7.2 SOCKS path (ENGINE_V1_SOCKS = 0).
+        checkEq(RatePolicy.ENGINE_V1_SOCKS, 0, "ENGINE_V1_SOCKS == 0");
+        checkEq(RatePolicy.ENGINE_V2_DIRECT, 1, "ENGINE_V2_DIRECT == 1");
+        checkEq(RatePolicy.normalizeEngineMode(0), RatePolicy.ENGINE_V1_SOCKS, "normalize 0 -> v1");
+        checkEq(RatePolicy.normalizeEngineMode(1), RatePolicy.ENGINE_V2_DIRECT, "normalize 1 -> v2");
+        checkEq(RatePolicy.normalizeEngineMode(-1), RatePolicy.ENGINE_V1_SOCKS, "normalize -1 -> v1 fallback");
+        checkEq(RatePolicy.normalizeEngineMode(99), RatePolicy.ENGINE_V1_SOCKS, "normalize 99 -> v1 fallback");
+
+        // Effective engine requires BOTH user selection AND v2 native support.
+        checkEq(RatePolicy.resolveEffectiveEngine(RatePolicy.ENGINE_V1_SOCKS, true),
+                RatePolicy.ENGINE_V1_SOCKS, "v1 selected with v2 .so stays v1");
+        checkEq(RatePolicy.resolveEffectiveEngine(RatePolicy.ENGINE_V1_SOCKS, false),
+                RatePolicy.ENGINE_V1_SOCKS, "v1 selected with legacy .so stays v1");
+        checkEq(RatePolicy.resolveEffectiveEngine(RatePolicy.ENGINE_V2_DIRECT, true),
+                RatePolicy.ENGINE_V2_DIRECT, "v2 selected with v2 .so activates v2");
+        checkEq(RatePolicy.resolveEffectiveEngine(RatePolicy.ENGINE_V2_DIRECT, false),
+                RatePolicy.ENGINE_V1_SOCKS, "v2 selected with legacy .so safely falls back to v1");
+
+        // Foreground polling is disabled in v2 Direct mode (zero UsageStats/dumpsys dependency).
+        check(RatePolicy.needsForegroundPolling(RatePolicy.ENGINE_V1_SOCKS), "v1 requires foreground polling");
+        check(!RatePolicy.needsForegroundPolling(RatePolicy.ENGINE_V2_DIRECT), "v2 needs zero foreground polling");
+        check(RatePolicy.needsForegroundPolling(999), "unknown mode falls back to v1 polling");
+
+        // Per-UID rate resolution and INVALID_UID / unknown UID fallback rate.
+        long braveBps = RatePolicy.kbpsToBytesPerSec(500);
+        long ytBps = RatePolicy.kbpsToBytesPerSec(500);
+        long xBps = RatePolicy.kbpsToBytesPerSec(1000);
+        long fallbackBps = RatePolicy.kbpsToBytesPerSec(RatePolicy.minTargetKbps(500, 500, 1000));
+
+        Map<Integer, Long> uidRates = new HashMap<>();
+        uidRates.put(10438, braveBps);
+        uidRates.put(10500, ytBps);
+        uidRates.put(10282, xBps);
+        uidRates.put(10600, 0L); // invalid zero entry must fall back
+
+        checkEq(RatePolicy.resolveUidRateBps(10438, uidRates, fallbackBps), braveBps, "per-UID Brave 500kbps");
+        checkEq(RatePolicy.resolveUidRateBps(10500, uidRates, fallbackBps), ytBps, "per-UID YouTube 500kbps");
+        checkEq(RatePolicy.resolveUidRateBps(10282, uidRates, fallbackBps), xBps, "per-UID X 1000kbps");
+        checkEq(RatePolicy.resolveUidRateBps(-1, uidRates, fallbackBps), fallbackBps, "INVALID_UID -> fallback rate");
+        checkEq(RatePolicy.resolveUidRateBps(10999, uidRates, fallbackBps), fallbackBps, "unknown UID -> fallback rate");
+        checkEq(RatePolicy.resolveUidRateBps(10600, uidRates, fallbackBps), fallbackBps, "zero rate entry -> fallback rate");
+        checkEq(RatePolicy.resolveUidRateBps(10438, null, fallbackBps), fallbackBps, "null map -> fallback rate");
+        checkEq(RatePolicy.resolveUidRateBps(-1, uidRates, -500L), 0L, "negative fallback clamped to 0");
+
+        // Direct notification label formatting & clamping.
+        checkEq(RatePolicy.directNotificationText(500, 500, 1000),
+                "制限中(v2 per-UID): B500/Y500/X1000kbps", "directNotificationText default");
+        checkEq(RatePolicy.directNotificationText(300, 800, 1500),
+                "制限中(v2 per-UID): B300/Y800/X1500kbps", "directNotificationText custom");
+        checkEq(RatePolicy.directNotificationText(0, -1, 999999),
+                "制限中(v2 per-UID): B500/Y500/X100000kbps", "directNotificationText clamped");
+    }
+
     public static void main(String[] args) throws Exception {
         testRatePolicy();
         testForegroundParser();
@@ -1141,6 +1201,7 @@ public final class BandLimiterUnitTest {
         testSocksServerUdpLeakFreeAndQuicOpt();
         testSocksServerDnsBypassAndStop();
         testSocksServerUdpCodecBoundary();
+        testV2EnginePolicyAndPerUidFallback();
 
         System.out.println("BandLimiterUnitTest: passed=" + passed + " failed=" + failed);
         if (failed > 0) {

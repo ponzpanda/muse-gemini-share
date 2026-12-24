@@ -18,13 +18,17 @@ if [ ! -f debug.keystore ]; then
     -dname "CN=Android Debug,O=Android,C=US"
 fi
 
-ENGINE_BUILD=""
-if [ -f engine/build/libtun2socks.so ] && [ -f engine/build/libtun2socksjni.so ]; then
+ENGINE_BUILD="${ENGINE_BUILD:-}"
+if [ -n "$ENGINE_BUILD" ] && [ -f "$ENGINE_BUILD/libtun2socks.so" ] && [ -f "$ENGINE_BUILD/libtun2socksjni.so" ]; then
+  :
+elif [ -f engine-v2/build/libtun2socks.so ] && [ -f engine-v2/build/libtun2socksjni.so ]; then
+  ENGINE_BUILD="engine-v2/build"
+elif [ -f engine/build/libtun2socks.so ] && [ -f engine/build/libtun2socksjni.so ]; then
   ENGINE_BUILD="engine/build"
 elif [ -f engine-spike/build/libtun2socks.so ] && [ -f engine-spike/build/libtun2socksjni.so ]; then
   ENGINE_BUILD="engine-spike/build"
 else
-  echo "ERROR: libtun2socks.so and libtun2socksjni.so not found in engine/build/ or engine-spike/build/" >&2
+  echo "ERROR: libtun2socks.so and libtun2socksjni.so not found in engine-v2/build/, engine/build/, or engine-spike/build/" >&2
   exit 1
 fi
 

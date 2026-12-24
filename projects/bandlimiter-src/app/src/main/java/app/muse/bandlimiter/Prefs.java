@@ -21,10 +21,17 @@ public final class Prefs {
     public static final String KEY_TODAY_DATE = "today_date";
     public static final String KEY_DROPPED_UDP = "dropped_udp";
     public static final String KEY_DNS_BYPASS = "dns_bypass";
+    public static final String KEY_ENGINE_MODE = "engine_mode"; // 0=v1 socks (default), 1=v2 direct
+    public static final String KEY_ACTIVE_ENGINE = "active_engine";
+    public static final String KEY_UID_HITS = "uid_hits";
+    public static final String KEY_UID_FALLBACKS = "uid_fallbacks";
 
     public static final int MODE_AUTO = RatePolicy.MODE_AUTO;
     public static final int MODE_ALWAYS = RatePolicy.MODE_ALWAYS;
     public static final int MODE_OFF = RatePolicy.MODE_OFF;
+
+    public static final int ENGINE_V1_SOCKS = RatePolicy.ENGINE_V1_SOCKS;
+    public static final int ENGINE_V2_DIRECT = RatePolicy.ENGINE_V2_DIRECT;
 
     public static final String PKG_BRAVE = RatePolicy.PKG_BRAVE;
     public static final String PKG_YOUTUBE = RatePolicy.PKG_YOUTUBE;
@@ -93,6 +100,28 @@ public final class Prefs {
 
     public static long dnsBypass(Context c) {
         return Math.max(0L, get(c).getLong(KEY_DNS_BYPASS, 0L));
+    }
+
+    public static int engineMode(Context c) {
+        return RatePolicy.normalizeEngineMode(get(c).getInt(KEY_ENGINE_MODE, ENGINE_V1_SOCKS));
+    }
+
+    public static int activeEngine(Context c) {
+        return RatePolicy.normalizeEngineMode(get(c).getInt(KEY_ACTIVE_ENGINE, ENGINE_V1_SOCKS));
+    }
+
+    public static long uidHits(Context c) {
+        return Math.max(0L, get(c).getLong(KEY_UID_HITS, 0L));
+    }
+
+    public static long uidFallbacks(Context c) {
+        return Math.max(0L, get(c).getLong(KEY_UID_FALLBACKS, 0L));
+    }
+
+    public static String engineLabel(int engineMode) {
+        return (engineMode == ENGINE_V2_DIRECT)
+                ? "v2 Direct（per-UID）"
+                : "v0.7.2（SOCKS5・既定）";
     }
 
     public static String modeLabel(int mode) {

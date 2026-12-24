@@ -3,14 +3,20 @@ package app.muse.bandlimiter;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.util.List;
+import java.util.Map;
 
 /**
- * Pure Java rate resolution, DNS filtering, and polling policy for BandLimiter v0.7.2.
+ * Pure Java rate resolution, DNS filtering, engine selection, and polling policy for BandLimiter.
  */
 public final class RatePolicy {
     public static final int MODE_AUTO = 0;
     public static final int MODE_ALWAYS = 1;
     public static final int MODE_OFF = 2;
+
+    /** Legacy v0.7.2 path: tun2socks -> loopback SOCKS5 -> Java SocksServer (default). */
+    public static final int ENGINE_V1_SOCKS = 0;
+    /** Experimental v2 Direct path: fdbased.Open + core.CreateStack + per-UID direct dial. */
+    public static final int ENGINE_V2_DIRECT = 1;
 
     public static final String PKG_BRAVE = "com.brave.browser";
     public static final String PKG_YOUTUBE = "com.google.android.youtube";
@@ -201,5 +207,55 @@ public final class RatePolicy {
                 canPollForeground(screenInteractive, keyguardLocked),
                 usingUsageStats,
                 consecutiveFailures);
+    }
+
+    /**
+     * Normalizes persisted engine mode; any unknown value falls back to the
+     * stable v0.7.2 default (ENGINE_V1_SOCKS).
+     */
+    public static int normalizeEngineMode(int mode) {
+        return (mode == ENGINE_V2_DIRECT) ? ENGINE_V2_DIRECT : ENGINE_V1_SOCKS;
+    }
+
+    /**
+     * Determines the effective engine mode. v2 Direct is activated only when
+     * explicitly selected AND the loaded native .so exports the v2 API;
+     * otherwise falls back safely to the v0.7.2 SOCKS path.
+     */
+    public static int resolveEffectiveEngine(int requestedMode, boolean v2NativeSupported) {
+        if (normalizeEngineMode(requestedMode) == ENGINE_V2_DIRECT && v2NativeSupported) {
+            return ENGINE_V2_DIRECT;
+        }
+        return ENGINE_V1_SOCKS;
+    }
+
+    /**
+     * Foreground app polling (UsageStats / dumpsys) is required only by the
+     * legacy v0.7.2 SOCKS path. v2 Direct resolves per-UID via ConnectivityManager.
+     */
+    public static boolean needsForegroundPolling(int effectiveEngine) {
+        return normalizeEngineMode(effectiveEngine) != ENGINE_V2_DIRECT;
+    }
+
+    /**
+     * Pure-Java per-UID rate lookup with safe fallback when UID resolution fails
+     * (uid < 0 / INVALID_UID) or the UID is not registered in the map.
+     */
+    public static long resolveUidRateBps(int uid, Map<Integer, Long> uidRatesBps, long fallbackBps) {
+        long safeFallback = Math.max(0L, fallbackBps);
+        if (uid >= 0 && uidRatesBps != null) {
+            Long rate = uidRatesBps.get(uid);
+            if (rate != null && rate > 0L) {
+                return rate;
+            }
+        }
+        return safeFallback;
+    }
+
+    public static String directNotificationText(int braveKbps, int youtubeKbps, int xKbps) {
+        int b = clampKbps(braveKbps, DEFAULT_BRAVE_KBPS);
+        int y = clampKbps(youtubeKbps, DEFAULT_YOUTUBE_KBPS);
+        int x = clampKbps(xKbps, DEFAULT_X_KBPS);
+        return "制限中(v2 per-UID): B" + b + "/Y" + y + "/X" + x + "kbps";
     }
 }

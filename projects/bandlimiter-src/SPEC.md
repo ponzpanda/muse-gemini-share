@@ -66,14 +66,20 @@
 - VPN は IPv4 のみ維持する（対象アプリの IPv6 は `::/0 unreachable` で遮断側に倒れる）。主用途の OCN モバイル ONE が IPv4 専用であるため、常時 IPv6 化すると Happy Eyeballs 試行で初動遅延・ハングを招く逆効果がある。
 - 前面検出方式の既知の限界: YouTube の PiP（ピクチャインピクチャ）や分割画面で X と同時表示した場合、前面アプリ 1 系統のレートが共有される。真の解決は次期 v2 Engine の per-UID 制御で対応する。
 
-## 4. 次期ロードマップ（v2 Engine）
-既存 `libtun2socks.so` 互換の v0.7 とは別に、Muse Linux VM（Go 1.26.3 / NDK r27d）で `.so` を再ビルドできる段階で以下を適用する v2 Engine 設計を進めている：
-- `tun2socks` の `engine.Start()`（`log.Fatalf` 残余リスク）を廃し、`fdbased.Open` + `core.CreateStack` + カスタム `TransportHandler` で直接 dial（ループバック SOCKS5 と Java `SocksServer` を完全撤廃）。
-- フロー開始時に 1 回だけ JNI 経由で `ConnectivityManager.getConnectionOwnerUid()`（API 29+、追加権限不要）を呼び出し、**真の per-UID 帯域制御**（PiP・分割画面・裏再生の完全独立制御、前面ポーリング完全廃止）を実現。
+## 4. 次期ロードマップ（v2 Engine — 2026-12-24 試験ビルド実装済み・既定は v0.7.2 維持）
+既存 `libtun2socks.so` 互換の v0.7.2 経路を**既定（フォールバック）として維持**しつつ、設定画面の「転送エンジン（試験切替）」から切り替え可能な **v2 Direct Engine**（`engine-v2/` に分離実装、詳細は `engine-v2/ENGINE_V2.md`）を試験ビルドした（既定は `ENGINE_V1_SOCKS = 0` のまま）。
+
+### 4.1 v2 Direct Engine のデータプレーンと制御
+- **`engine.Start()` 撤廃**: `fdbased.Open` + `core.CreateStack` + カスタム `adapter.TransportHandler`（`engine-v2/bridge/bridge.go`）で直接上流へ dial し、`engine.Start()` の `log.Fatalf` 残余リスクおよび停止時 `stack.Wait()` ハングリスク（2 秒上限＋`context.Cancel`＋全ソケット一括クローズ）を排除。
+- **SOCKS5 / Java `SocksServer` 完全撤廃**: v2 稼働時はループバック SOCKS5 待受ポートおよび `SocksServer` を一切起動しない。`StartDirectEngine` は `F_DUPFD_CLOEXEC` で TUN FD を複製し、Java 側は `pfd.getFd()` を渡すことで `fdsan` 安全性を確保。
+- **真の per-UID 帯域制御（前面ポーリング撤廃）**: フロー開始時に 1 回だけ JNI 経由で `ConnectivityManager.getConnectionOwnerUid()`（API 29+、追加権限不要）を呼び出し、Brave（既定 500kbps）・YouTube（既定 500kbps）・X（既定 1000kbps）を独立した GCRA `TokenPacer` で制限する（PiP・分割画面・裏再生の完全独立制御）。v2 稼働時は `fg-watcher`（`UsageStats` / `dumpsys` ポーリング）を起動しない。UID 取得失敗（`INVALID_UID = -1`）または未登録 UID は安全に最小ターゲットレート（`defaultPair`）へフォールバックする。
+- **不変条件・DNS 追従の維持**: §3.5（自 UID を `addAllowedApplication` に入れない・IPv4 のみ）と §3.7（`NET_CAPABILITY_NOT_VPN` 下位回線追跡・`RatePolicy.underlyingScore`・`selectIpv4Dns`・`onLinkPropertiesChanged` による DNS 変更追従再構築）をそのまま維持。DNS（ポート 53）はトークンバケットおよび UID 解決をバイパスして下位回線の DNS へ直接解決する。
+- **安全な段階移行・自動フォールバック**: `engine-v2/` が生成する `.so` は v0.7.2 の `StartEngine`/`StopEngine`/`EngineVersion` ABI を完全維持した上で v2 API（`V2ApiVersion` 等）を追加。万一旧 `.so` のまま v2 が選択された場合でも `TunEngine.isDirectSupported()` が未対応を検知し v0.7.2 経路へ自動フォールバックする。
+- **未検証事項**: サーバー側での Go `-race` 単体/統合テスト・Java 単体テスト・Android/arm64 `.so` クロスビルド・ホスト JVM JNI スモークまで確認済み。Pixel 9 実機での APK 署名・インストール・`getConnectionOwnerUid` 応答率・PiP 同時独立レート・24 時間電池計測は未実施（Muse 側で検算・実機検証予定）。
 
 ## 5. ビルド・運用
 - 手動ビルドパイプライン（JDK 17 + Android SDK 36, `build-tools 36.0.0`, `platforms/android-36`, `minSdk 29`, `targetSdk 35`, Gradle 不使用）。
-- `build.sh` は `engine/build/` と `engine-spike/build/` の双方から `libtun2socks.so` / `libtun2socksjni.so` を自動探索する。
+- `build.sh` は `ENGINE_BUILD` 環境変数 → `engine-v2/build/` → `engine/build/` → `engine-spike/build/` の順で `libtun2socks.so` / `libtun2socksjni.so` を自動探索する。
 - 署名は Muse 側保管の専用 `debug.keystore` で行う（共有リポジトリに鍵・`.so`・完成 APK は置かない）。
 
 ### 3.6 既知の制約（2026-12-16 Gemini独立レビュー BLR-05/07 を受けて明記）

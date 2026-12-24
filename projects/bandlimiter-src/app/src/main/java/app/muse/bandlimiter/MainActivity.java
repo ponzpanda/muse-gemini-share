@@ -41,9 +41,12 @@ public final class MainActivity extends Activity {
     private Switch enableSwitch;
     private RadioGroup modeGroup;
     private final int[] modeRadioIds = new int[3];
+    private RadioGroup engineGroup;
+    private final int[] engineRadioIds = new int[2];
     private Button usageAccessBtn;
 
     private String engineVersion;
+    private boolean v2NativeSupported = false;
     private boolean pendingStart = false;
     private boolean updatingUi = false;
     private boolean notifRequested = false;
@@ -63,11 +66,13 @@ public final class MainActivity extends Activity {
             pendingStart = savedInstanceState.getBoolean(STATE_PENDING_START, false);
         }
 
-        // Cache native version once per Activity creation (avoids per-second JNI call).
+        // Cache native version and v2 capability once per Activity creation (avoids per-second JNI calls).
         try {
             engineVersion = TunEngine.nativeVersion();
+            v2NativeSupported = TunEngine.isDirectSupported();
         } catch (Throwable t) {
             engineVersion = "エンジン未ロード";
+            v2NativeSupported = false;
         }
 
         SharedPreferences sp = Prefs.get(this);
@@ -147,6 +152,51 @@ public final class MainActivity extends Activity {
             }
         });
         root.addView(modes);
+
+        TextView engineLabel = new TextView(this);
+        engineLabel.setText("転送エンジン（試験切替）");
+        engineLabel.setTextSize(16);
+        root.addView(engineLabel);
+
+        RadioGroup engines = new RadioGroup(this);
+        engineGroup = engines;
+        String v2OptionLabel = v2NativeSupported
+                ? "試験 v2 Direct（per-UID・SOCKS撤廃）"
+                : "試験 v2 Direct（per-UID・.so未対応のためv0.7.2にフォールバック）";
+        String[] engineNames = {
+                "現行 v0.7.2（SOCKS5・既定）",
+                v2OptionLabel
+        };
+        int currentEngine = Prefs.engineMode(this);
+        for (int i = 0; i < engineNames.length; i++) {
+            RadioButton rb = new RadioButton(this);
+            rb.setText(engineNames[i]);
+            int id = View.generateViewId();
+            rb.setId(id);
+            rb.setTag(i);
+            engineRadioIds[i] = id;
+            engines.addView(rb);
+            if (currentEngine == i) {
+                engines.check(id);
+            }
+        }
+        engines.setOnCheckedChangeListener((g, id) -> {
+            if (updatingUi) return;
+            RadioButton rb = g.findViewById(id);
+            if (rb == null) return;
+            int selected = (Integer) rb.getTag();
+            sp.edit().putInt(Prefs.KEY_ENGINE_MODE, selected).apply();
+            if (RatePolicy.shouldRunService(Prefs.enabled(this), Prefs.mode(this))) {
+                if (VpnService.prepare(this) == null) {
+                    startForegroundService(new Intent(this, LimiterVpnService.class)
+                            .setAction(LimiterVpnService.ACTION_SWITCH_ENGINE));
+                } else {
+                    startLimiter();
+                }
+            }
+            refreshStatus();
+        });
+        root.addView(engines);
 
         root.addView(rateRow(
                 "Brave の上限",
@@ -370,20 +420,29 @@ public final class MainActivity extends Activity {
                     modeGroup.check(targetId);
                 }
             }
+            int engineMode = Prefs.engineMode(this);
+            if (engineGroup != null && engineMode >= 0 && engineMode < engineRadioIds.length) {
+                int targetEngineId = engineRadioIds[engineMode];
+                if (engineGroup.getCheckedRadioButtonId() != targetEngineId) {
+                    engineGroup.check(targetEngineId);
+                }
+            }
         } finally {
             updatingUi = false;
         }
 
+        int effectiveEngine = RatePolicy.resolveEffectiveEngine(Prefs.engineMode(this), v2NativeSupported);
         if (usageAccessBtn != null) {
-            boolean hasUsage = LimiterVpnService.hasUsageStatsPermission(this);
-            usageAccessBtn.setVisibility(hasUsage ? View.GONE : View.VISIBLE);
+            boolean needUsage = RatePolicy.needsForegroundPolling(effectiveEngine)
+                    && !LimiterVpnService.hasUsageStatsPermission(this);
+            usageAccessBtn.setVisibility(needUsage ? View.VISIBLE : View.GONE);
         }
 
         String st = sp.getString(Prefs.KEY_STATUS, "停止中");
         int cur = sp.getInt(Prefs.KEY_CUR_KBPS, 0);
         String curPkg = Prefs.curPkg(this);
         String appSuffix = "";
-        if (cur > 0) {
+        if (cur > 0 && Prefs.activeEngine(this) != Prefs.ENGINE_V2_DIRECT) {
             String appLabel = RatePolicy.displayName(curPkg.isEmpty() ? null : curPkg);
             appSuffix = "（現在 " + cur + "kbps / " + appLabel + "）";
         }
@@ -393,11 +452,21 @@ public final class MainActivity extends Activity {
         long today = Prefs.todayBytes(this);
         String fgSource = Prefs.fgSource(this);
         long droppedUdp = Prefs.droppedUdp(this);
+        long dnsBypass = Prefs.dnsBypass(this);
+        int activeEng = Prefs.activeEngine(this);
 
         StringBuilder sb = new StringBuilder();
         sb.append("このセッションの転送量: ").append(fmt(session)).append('\n');
         sb.append("今日の転送量: ").append(fmt(today)).append('\n');
+        sb.append("稼働エンジン設定: ").append(Prefs.engineLabel(effectiveEngine)).append('\n');
         sb.append("前面検出方式: ").append(fgSource).append('\n');
+        if (activeEng == Prefs.ENGINE_V2_DIRECT) {
+            sb.append("UID解決: ヒット ").append(Prefs.uidHits(this))
+                    .append(" / フォールバック ").append(Prefs.uidFallbacks(this)).append('\n');
+        }
+        if (dnsBypass > 0L) {
+            sb.append("DNSバイパス: ").append(dnsBypass).append(" パケット\n");
+        }
         if (droppedUdp > 0L) {
             sb.append("UDP早期ドロップ: ").append(droppedUdp).append(" パケット\n");
         }
