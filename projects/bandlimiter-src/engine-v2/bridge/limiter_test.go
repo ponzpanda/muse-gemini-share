@@ -434,3 +434,258 @@ func TestDirectStatsResetAndSnapshot(t *testing.T) {
 		t.Fatalf("expected zeroed snapshot after ResetStats, got %+v", snap2)
 	}
 }
+
+func TestTokenPacerCustomBurstAndTelemetry(t *testing.T) {
+	clk := newFakeClock()
+	const rateBps = 62500 // 500 kbps (unchanged average rate)
+	p := NewTokenPacer(rateBps, clk)
+	ctx := context.Background()
+
+	// Configure YouTube default burst (384 KiB = 393,216 B) while keeping 500 kbps average.
+	const ytBurst = 384 * 1024
+	p.SetBurstBytes(ytBurst)
+	if got := p.BurstBytes(); got != ytBurst {
+		t.Fatalf("BurstBytes() = %d, want %d", got, ytBurst)
+	}
+
+	// Small UI/search burst (250 KiB < 384 KiB) must pass with zero sleep and zero depletions.
+	const searchBurst = 250 * 1024
+	for rem := searchBurst; rem > 0; {
+		n := TcpPacingChunkBytes
+		if n > rem {
+			n = rem
+		}
+		if err := p.Acquire(ctx, n); err != nil {
+			t.Fatalf("search burst acquire failed: %v", err)
+		}
+		rem -= n
+	}
+	if clk.TotalSlept() != 0 {
+		t.Fatalf("search burst slept %v, want 0", clk.TotalSlept())
+	}
+	if got := p.BurstDepletions(); got != 0 {
+		t.Fatalf("BurstDepletions = %d, want 0 while inside burst", got)
+	}
+	if got := p.BurstConsumedBytes(); got < searchBurst-16 || got > searchBurst {
+		t.Fatalf("BurstConsumedBytes = %d, want ~%d", got, searchBurst)
+	}
+
+	// Consume remaining burst + extra to trigger depletion transition exactly once.
+	const extra = 200 * 1024
+	for rem := extra; rem > 0; {
+		n := TcpPacingChunkBytes
+		if n > rem {
+			n = rem
+		}
+		if err := p.Acquire(ctx, n); err != nil {
+			t.Fatalf("depletion acquire failed: %v", err)
+		}
+		rem -= n
+	}
+	if got := p.BurstDepletions(); got != 1 {
+		t.Fatalf("BurstDepletions = %d, want 1 after continuous drain", got)
+	}
+
+	// Steady-state average rate after depletion must stay strictly at 500 kbps.
+	start := clk.Now()
+	const steadyChunks = 100
+	for i := 0; i < steadyChunks; i++ {
+		if err := p.Acquire(ctx, TcpPacingChunkBytes); err != nil {
+			t.Fatalf("steady acquire %d failed: %v", i, err)
+		}
+	}
+	elapsed := clk.Now().Sub(start)
+	actualBps := float64(steadyChunks*TcpPacingChunkBytes) / elapsed.Seconds()
+	if relErr := math.Abs(actualBps-float64(rateBps)) / float64(rateBps); relErr > 0.01 {
+		t.Fatalf("steady rate after custom burst = %.1f B/s, want %d B/s", actualBps, rateBps)
+	}
+	if got := p.BurstDepletions(); got != 1 {
+		t.Fatalf("continuous steady pacing must keep BurstDepletions=1, got %d", got)
+	}
+
+	// After idle recovery (2s -> 125KB credit), a small burst passes without sleep and
+	// draining again increments BurstDepletions to 2.
+	clk.Advance(2 * time.Second)
+	if err := p.Acquire(ctx, TcpPacingChunkBytes); err != nil {
+		t.Fatalf("post-idle burst acquire failed: %v", err)
+	}
+	for rem := 150 * 1024; rem > 0; {
+		n := TcpPacingChunkBytes
+		if n > rem {
+			n = rem
+		}
+		if err := p.Acquire(ctx, n); err != nil {
+			t.Fatalf("second depletion acquire failed: %v", err)
+		}
+		rem -= n
+	}
+	if got := p.BurstDepletions(); got != 2 {
+		t.Fatalf("BurstDepletions after idle recovery + second drain = %d, want 2", got)
+	}
+
+	// Dynamic SetRate preserves explicit custom burst; <=0 reverts to automatic 0.5s burst.
+	p.SetRate(37500)
+	if got := p.BurstBytes(); got != ytBurst {
+		t.Fatalf("SetRate overwrote custom burst: got %d, want %d", got, ytBurst)
+	}
+	p.SetBurstBytes(1024) // below floor -> MinBurstBytes
+	if got := p.BurstBytes(); got != MinBurstBytes {
+		t.Fatalf("low custom burst = %d, want %d", got, MinBurstBytes)
+	}
+	p.SetBurstBytes(MaxBurstBytes * 2) // above ceiling -> MaxBurstBytes
+	if got := p.BurstBytes(); got != MaxBurstBytes {
+		t.Fatalf("high custom burst = %d, want %d", got, MaxBurstBytes)
+	}
+	p.SetBurstBytes(0) // revert to auto 0.5s
+	if got := p.BurstBytes(); got != 18750 {
+		t.Fatalf("auto burst after reset = %d, want 18750", got)
+	}
+}
+
+func TestTokenPacerAcquireWithWaitCapAndUdpCoexistence(t *testing.T) {
+	if TcpPacingChunkBytes != 1460 {
+		t.Fatalf("TcpPacingChunkBytes = %d, want 1460 (1 MSS smoothing)", TcpPacingChunkBytes)
+	}
+
+	// 1. Single chunk larger than maxQueueWait at ultra-low rate must NEVER deadlock.
+	clk := newFakeClock()
+	low := NewTokenPacer(2000, clk) // 2000 B/s: 1460B takes 730ms > 250ms TcpMaxQueueWait
+	if err := low.Acquire(context.Background(), int(low.BurstBytes())); err != nil {
+		t.Fatalf("low burst drain failed: %v", err)
+	}
+	if err := low.AcquireWithWaitCap(context.Background(), 1460, TcpMaxQueueWait); err != nil {
+		t.Fatalf("low-rate AcquireWithWaitCap failed: %v", err)
+	}
+
+	// 2. Real-time concurrent test: 8 saturated TCP goroutines using 1460B + 35ms wait cap
+	// at 125KB/s (11.68ms/chunk; 8 simultaneous chunks = 93.4ms > 35ms) must trigger WaitCapHits
+	// and keep queue lookahead bounded so concurrent 1200B UDP packets (400ms maxWait) are not
+	// starved/dropped, while preserving exact average bitrate and zero starvation.
+	const rateBps = 125_000 // 1 Mbps (real-time ~0.65s)
+	p := NewTokenPacer(rateBps, nil)
+	p.SetBurstBytes(MinBurstBytes)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Drain initial burst.
+	if err := p.Acquire(ctx, int(MinBurstBytes)); err != nil {
+		t.Fatalf("drain burst failed: %v", err)
+	}
+
+	var tcpBytes atomic.Int64
+	var udpAccepted atomic.Int64
+	var udpDropped atomic.Int64
+	var wg sync.WaitGroup
+
+	start := time.Now()
+	const tcpWorkers = 8
+	const tcpChunksPerWorker = 5
+	for i := 0; i < tcpWorkers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < tcpChunksPerWorker; j++ {
+				if err := p.AcquireWithWaitCap(ctx, TcpPacingChunkBytes, 35*time.Millisecond); err != nil {
+					return
+				}
+				tcpBytes.Add(TcpPacingChunkBytes)
+			}
+		}()
+	}
+
+	// Concurrent UDP reader simulating QUIC video stream with 400ms maxWait.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for j := 0; j < 15; j++ {
+			ok, err := p.TryAcquireWithMaxWait(ctx, 1200, UdpDownMaxWait)
+			if err != nil {
+				return
+			}
+			if ok {
+				udpAccepted.Add(1)
+			} else {
+				udpDropped.Add(1)
+			}
+		}
+	}()
+
+	wg.Wait()
+	elapsed := time.Since(start)
+
+	wantTcp := int64(tcpWorkers * tcpChunksPerWorker * TcpPacingChunkBytes)
+	if tcpBytes.Load() != wantTcp {
+		t.Fatalf("TCP workers starved: got %d, want %d", tcpBytes.Load(), wantTcp)
+	}
+	if udpDropped.Load() != 0 || udpAccepted.Load() != 15 {
+		t.Fatalf("UDP packets dropped despite bounded TCP queue: accepted=%d dropped=%d",
+			udpAccepted.Load(), udpDropped.Load())
+	}
+	if p.WaitCapHits() == 0 {
+		t.Fatalf("expected WaitCapHits > 0 under 8-way TCP contention with 35ms cap")
+	}
+
+	totalBytes := wantTcp + udpAccepted.Load()*1200
+	actualBps := float64(totalBytes) / elapsed.Seconds()
+	if actualBps > float64(rateBps)*1.15 || actualBps < float64(rateBps)*0.80 {
+		t.Fatalf("average throughput out of bounds: got %.1f B/s, want ~%d B/s", actualBps, rateBps)
+	}
+}
+
+func TestUidRateTableBurstAndPerUidStats(t *testing.T) {
+	clk := newFakeClock()
+	table := NewUidRateTable(62500, 62500, clk)
+	const (
+		uidBrave int32 = 10438
+		uidYt    int32 = 10500
+	)
+	table.SetUidRate(uidBrave, 62500, 62500)
+	table.SetUidBurst(uidBrave, 256*1024, 64*1024)
+	table.SetUidRate(uidYt, 62500, 62500)
+	table.SetUidBurst(uidYt, 384*1024, 64*1024)
+	table.SetDefaultBurst(128*1024, 64*1024)
+
+	ytPair, ok := table.ResolvePair(uidYt)
+	if !ok || ytPair.Down.BurstBytes() != 384*1024 || ytPair.Up.BurstBytes() != 64*1024 {
+		t.Fatalf("YouTube burst mismatch: ok=%v down=%d up=%d", ok, ytPair.Down.BurstBytes(), ytPair.Up.BurstBytes())
+	}
+	defPair, ok := table.ResolvePair(InvalidUid)
+	if ok || defPair.Down.BurstBytes() != 128*1024 {
+		t.Fatalf("Default burst mismatch: ok=%v down=%d", ok, defPair.Down.BurstBytes())
+	}
+
+	// Simulate flows & transfers across two distinct seconds for YouTube.
+	table.RecordFlow(ytPair)
+	_ = ytPair.Down.Acquire(context.Background(), 100*1024)
+	table.RecordTransfer(ytPair, true, 100*1024)
+	table.RecordTransfer(ytPair, false, 4*1024) // same second -> activeSeconds stays 1
+	clk.Advance(2 * time.Second)
+	table.RecordTransfer(ytPair, true, 50*1024) // new second -> activeSeconds becomes 2
+	table.RecordDroppedUdp(ytPair)
+
+	ytStats := table.SnapshotUidStats(uidYt)
+	if ytStats.BytesDown != 150*1024 || ytStats.BytesUp != 4*1024 || ytStats.Flows != 1 ||
+		ytStats.ActiveSeconds != 2 || ytStats.DroppedUdpPackets != 1 || ytStats.BurstConsumedBytes < 100*1024 {
+		t.Fatalf("unexpected YouTube per-UID stats: %+v", ytStats)
+	}
+
+	global := table.SnapshotStats()
+	if global.FlowsTotal != 1 || global.ActiveSeconds != 2 || global.DroppedUdpPackets != 1 ||
+		global.BurstConsumedBytes != ytStats.BurstConsumedBytes {
+		t.Fatalf("global stats mismatch: %+v", global)
+	}
+
+	// Unregistered UID returns zeroed stats safely.
+	if empty := table.SnapshotUidStats(99999); empty != (UidStatsSnapshot{}) {
+		t.Fatalf("expected zero stats for unknown uid, got %+v", empty)
+	}
+
+	// ResetStats clears counters while preserving configured rates and custom bursts.
+	table.ResetStats()
+	if ytAfter := table.SnapshotUidStats(uidYt); ytAfter != (UidStatsSnapshot{}) {
+		t.Fatalf("expected zeroed per-UID stats after ResetStats, got %+v", ytAfter)
+	}
+	if ytPair.Down.BurstBytes() != 384*1024 || ytPair.Down.RateBps() != 62500 {
+		t.Fatalf("ResetStats altered rate/burst: rate=%d burst=%d", ytPair.Down.RateBps(), ytPair.Down.BurstBytes())
+	}
+}

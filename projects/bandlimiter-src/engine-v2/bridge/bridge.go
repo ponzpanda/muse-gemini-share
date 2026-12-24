@@ -51,7 +51,7 @@ import (
 
 const (
 	engineVersionString = "tun2socks v2.7.0 + bandlimiter-v2 (xjasonlyu, commit 8dda19e)"
-	v2ApiVersionNumber  = 2
+	v2ApiVersionNumber  = 3
 	stopWaitTimeout     = 2 * time.Second
 )
 
@@ -322,6 +322,16 @@ func SetDefaultRate(downBps C.longlong, upBps C.longlong) {
 	globalRates.SetDefaultRate(int64(downBps), int64(upBps))
 }
 
+//export SetUidBurst
+func SetUidBurst(uid C.int, downBurstBytes C.longlong, upBurstBytes C.longlong) {
+	globalRates.SetUidBurst(int32(uid), int64(downBurstBytes), int64(upBurstBytes))
+}
+
+//export SetDefaultBurst
+func SetDefaultBurst(downBurstBytes C.longlong, upBurstBytes C.longlong) {
+	globalRates.SetDefaultBurst(int64(downBurstBytes), int64(upBurstBytes))
+}
+
 //export GetDirectStats
 func GetDirectStats(out6 *C.longlong) {
 	if out6 == nil {
@@ -335,6 +345,44 @@ func GetDirectStats(out6 *C.longlong) {
 	dst[3] = C.longlong(snap.DnsBypassPackets)
 	dst[4] = C.longlong(snap.UidHits)
 	dst[5] = C.longlong(snap.UidFallbacks)
+}
+
+//export GetDirectStatsV2
+func GetDirectStatsV2(out12 *C.longlong) {
+	if out12 == nil {
+		return
+	}
+	snap := globalRates.SnapshotStats()
+	dst := unsafe.Slice(out12, 12)
+	dst[0] = C.longlong(snap.BytesDown)
+	dst[1] = C.longlong(snap.BytesUp)
+	dst[2] = C.longlong(snap.DroppedUdpPackets)
+	dst[3] = C.longlong(snap.DnsBypassPackets)
+	dst[4] = C.longlong(snap.UidHits)
+	dst[5] = C.longlong(snap.UidFallbacks)
+	dst[6] = C.longlong(snap.FlowsTotal)
+	dst[7] = C.longlong(snap.BurstConsumedBytes)
+	dst[8] = C.longlong(snap.BurstDepletions)
+	dst[9] = C.longlong(snap.WaitCapHits)
+	dst[10] = C.longlong(snap.ActiveSeconds)
+	dst[11] = 0
+}
+
+//export GetUidStats
+func GetUidStats(uid C.int, out8 *C.longlong) {
+	if out8 == nil {
+		return
+	}
+	snap := globalRates.SnapshotUidStats(int32(uid))
+	dst := unsafe.Slice(out8, 8)
+	dst[0] = C.longlong(snap.BytesDown)
+	dst[1] = C.longlong(snap.BytesUp)
+	dst[2] = C.longlong(snap.Flows)
+	dst[3] = C.longlong(snap.BurstConsumedBytes)
+	dst[4] = C.longlong(snap.BurstDepletions)
+	dst[5] = C.longlong(snap.WaitCapHits)
+	dst[6] = C.longlong(snap.ActiveSeconds)
+	dst[7] = C.longlong(snap.DroppedUdpPackets)
 }
 
 // ---------- Direct TransportHandler Implementation ----------
@@ -522,6 +570,7 @@ func (h *directHandler) serveTCP(origin adapter.TCPConn) {
 	if !isDns {
 		uid := h.resolveUid(ProtoTCP, srcAddr, srcPort, dstAddr, dstPort)
 		pair, _ = h.rates.ResolvePair(uid)
+		h.rates.RecordFlow(pair)
 	}
 
 	// BandLimiter's own UID is excluded from VPN allowedApplications (SPEC §3.5),
@@ -562,7 +611,7 @@ func (h *directHandler) serveTCP(origin adapter.TCPConn) {
 	pumpWG.Add(1)
 	go func() {
 		defer pumpWG.Done()
-		cleanEOF := h.pumpTCP(sessCtx, origin, upstream, upPacer, false, isDns, &upPeerEOF, &downPeerEOF)
+		cleanEOF := h.pumpTCP(sessCtx, origin, upstream, upPacer, pair, false, isDns, &upPeerEOF, &downPeerEOF)
 		if cleanEOF {
 			downPeerEOF.Store(true)
 			closeWrite(upstream)
@@ -574,7 +623,7 @@ func (h *directHandler) serveTCP(origin adapter.TCPConn) {
 		}
 	}()
 
-	cleanEOF := h.pumpTCP(sessCtx, upstream, origin, downPacer, true, isDns, &downPeerEOF, &upPeerEOF)
+	cleanEOF := h.pumpTCP(sessCtx, upstream, origin, downPacer, pair, true, isDns, &downPeerEOF, &upPeerEOF)
 	if cleanEOF {
 		upPeerEOF.Store(true)
 		closeWrite(origin)
@@ -591,6 +640,7 @@ func (h *directHandler) pumpTCP(
 	ctx context.Context,
 	src, dst net.Conn,
 	pacer *TokenPacer,
+	pair *UidPacerPair,
 	isDown bool,
 	isDns bool,
 	myPeerEOF *atomic.Bool,
@@ -612,7 +662,7 @@ func (h *directHandler) pumpTCP(
 		n, err := src.Read(buf)
 		if n > 0 {
 			if !isDns && pacer != nil {
-				if acqErr := pacer.Acquire(ctx, n); acqErr != nil {
+				if acqErr := pacer.AcquireWithWaitCap(ctx, n, TcpMaxQueueWait); acqErr != nil {
 					return false
 				}
 			}
@@ -625,11 +675,7 @@ func (h *directHandler) pumpTCP(
 			if !otherPeerEOF.Load() {
 				_ = dst.SetReadDeadline(time.Now().Add(TcpIdleTimeout))
 			}
-			if isDown {
-				h.rates.BytesDown.Add(int64(n))
-			} else {
-				h.rates.BytesUp.Add(int64(n))
-			}
+			h.rates.RecordTransfer(pair, isDown, int64(n))
 		}
 		if err != nil {
 			return err == io.EOF
@@ -675,6 +721,7 @@ func (h *directHandler) serveUDP(uc adapter.UDPConn) {
 	if !isDns {
 		uid := h.resolveUid(ProtoUDP, srcAddr, srcPort, dstAddr, dstPort)
 		pair, _ = h.rates.ResolvePair(uid)
+		h.rates.RecordFlow(pair)
 	}
 
 	udpNet := "udp4"
@@ -729,14 +776,14 @@ func (h *directHandler) serveUDP(uc adapter.UDPConn) {
 			if isDns {
 				h.rates.DnsBypassPackets.Add(1)
 			} else if pair != nil && !(n <= UdpSmallAckBypassMaxBytes) {
-				if acqErr := pair.Up.Acquire(sessCtx, n); acqErr != nil {
+				if acqErr := pair.Up.AcquireWithWaitCap(sessCtx, n, TcpMaxQueueWait); acqErr != nil {
 					return
 				}
 			}
 			if _, werr := upstream.WriteToUDPAddrPort(buf[:n], dstAP); werr != nil {
 				return
 			}
-			h.rates.BytesUp.Add(int64(n))
+			h.rates.RecordTransfer(pair, false, int64(n))
 			_ = upstream.SetReadDeadline(time.Now().Add(idleTimeout))
 		}
 	}()
@@ -776,14 +823,14 @@ func (h *directHandler) serveUDP(uc adapter.UDPConn) {
 					return
 				}
 				if !ok {
-					h.rates.DroppedUdpPackets.Add(1)
+					h.rates.RecordDroppedUdp(pair)
 					continue
 				}
 			}
 			if _, werr := uc.WriteTo(buf[:n], nil); werr != nil {
 				return
 			}
-			h.rates.BytesDown.Add(int64(n))
+			h.rates.RecordTransfer(pair, true, int64(n))
 			_ = uc.SetReadDeadline(time.Now().Add(idleTimeout))
 		}
 	}()

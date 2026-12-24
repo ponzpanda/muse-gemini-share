@@ -31,7 +31,11 @@ extern int StartDirectEngine(int tunFd, int mtu, long long defaultDownBps, long 
 extern void StopDirectEngine(void);
 extern void SetUidRate(int uid, long long downBps, long long upBps);
 extern void SetDefaultRate(long long downBps, long long upBps);
+extern void SetUidBurst(int uid, long long downBurstBytes, long long upBurstBytes);
+extern void SetDefaultBurst(long long downBurstBytes, long long upBurstBytes);
 extern void GetDirectStats(long long *out6);
+extern void GetDirectStatsV2(long long *out12);
+extern void GetUidStats(int uid, long long *out8);
 
 static JavaVM *g_jvm = NULL;
 static pthread_mutex_t g_jni_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -340,6 +344,25 @@ Java_app_bandlimiter_TunEngine_nativeSetDefaultRate(JNIEnv *env, jclass clazz,
     SetDefaultRate((long long)downBps, (long long)upBps);
 }
 
+JNIEXPORT void JNICALL
+Java_app_bandlimiter_TunEngine_nativeSetUidBurst(JNIEnv *env, jclass clazz,
+                                                 jint uid,
+                                                 jlong downBurstBytes,
+                                                 jlong upBurstBytes) {
+    (void)env;
+    (void)clazz;
+    SetUidBurst((int)uid, (long long)downBurstBytes, (long long)upBurstBytes);
+}
+
+JNIEXPORT void JNICALL
+Java_app_bandlimiter_TunEngine_nativeSetDefaultBurst(JNIEnv *env, jclass clazz,
+                                                     jlong downBurstBytes,
+                                                     jlong upBurstBytes) {
+    (void)env;
+    (void)clazz;
+    SetDefaultBurst((long long)downBurstBytes, (long long)upBurstBytes);
+}
+
 JNIEXPORT jboolean JNICALL
 Java_app_bandlimiter_TunEngine_nativeGetDirectStats(JNIEnv *env, jclass clazz,
                                                     jlongArray outStats) {
@@ -359,6 +382,65 @@ Java_app_bandlimiter_TunEngine_nativeGetDirectStats(JNIEnv *env, jclass clazz,
         tmp[i] = (jlong)raw[i];
     }
     (*env)->SetLongArrayRegion(env, outStats, 0, 6, tmp);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        return JNI_FALSE;
+    }
+    return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_app_bandlimiter_TunEngine_nativeGetDirectStatsV2(JNIEnv *env, jclass clazz,
+                                                      jlongArray outStats) {
+    (void)clazz;
+    if (outStats == NULL) {
+        return JNI_FALSE;
+    }
+    jsize len = (*env)->GetArrayLength(env, outStats);
+    if (len < 12) {
+        return JNI_FALSE;
+    }
+    long long raw[12];
+    for (int i = 0; i < 12; i++) {
+        raw[i] = 0;
+    }
+    GetDirectStatsV2(raw);
+
+    jlong tmp[12];
+    for (int i = 0; i < 12; i++) {
+        tmp[i] = (jlong)raw[i];
+    }
+    (*env)->SetLongArrayRegion(env, outStats, 0, 12, tmp);
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        return JNI_FALSE;
+    }
+    return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_app_bandlimiter_TunEngine_nativeGetUidStats(JNIEnv *env, jclass clazz,
+                                                 jint uid,
+                                                 jlongArray outStats) {
+    (void)clazz;
+    if (outStats == NULL) {
+        return JNI_FALSE;
+    }
+    jsize len = (*env)->GetArrayLength(env, outStats);
+    if (len < 8) {
+        return JNI_FALSE;
+    }
+    long long raw[8];
+    for (int i = 0; i < 8; i++) {
+        raw[i] = 0;
+    }
+    GetUidStats((int)uid, raw);
+
+    jlong tmp[8];
+    for (int i = 0; i < 8; i++) {
+        tmp[i] = (jlong)raw[i];
+    }
+    (*env)->SetLongArrayRegion(env, outStats, 0, 8, tmp);
     if ((*env)->ExceptionCheck(env)) {
         (*env)->ExceptionClear(env);
         return JNI_FALSE;

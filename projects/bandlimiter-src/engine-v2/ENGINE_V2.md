@@ -35,9 +35,9 @@
 
 | ファイル | 役割 |
 |---|---|
-| `bridge/limiter.go` | 純粋 Go GCRA 予約型 FIFO `TokenPacer`、`UidRateTable`（per-UID＋フォールバック＋in-place レート更新）、DNS/小 UDP ACK (`<=128B`) バイパス判定、atomic 統計 6 項目 |
+| `bridge/limiter.go` | 純粋 Go GCRA 予約型 FIFO `TokenPacer`（カスタムバースト・250ms 予約キュー上限・1460B TCP 平滑化・バースト消費/枯渇/待ち上限統計）、`UidRateTable`（per-UID＋フォールバック＋in-place レート/バースト更新＋per-UID 統計）、DNS/小 UDP ACK (`<=128B`) バイパス判定 |
 | `bridge/uid_callback.h` / `.c` | `F_DUPFD_CLOEXEC` / FD 検証および mutex 保護された UID 解決関数ポインタ保持・呼出 |
-| `bridge/bridge.go` | Legacy + v2 c-shared エクスポート本体、カスタム `directHandler`（TCP 4KB ペーシング・UDP `SO_RCVBUF=24576`・400ms 早期ドロップ・Symmetric-NAT フィルタ・DNS 10s/通常 60s アイドルタイムアウト） |
+| `bridge/bridge.go` | Legacy + v2/v3 c-shared エクスポート本体、カスタム `directHandler`（TCP 1460B 平滑化ペーシング＋250ms キュー上限・UDP `SO_RCVBUF=24576`・400ms 早期ドロップ・Symmetric-NAT フィルタ・DNS 10s/通常 60s アイドルタイムアウト・per-UID フロー/アクティブ秒/バースト統計） |
 | `bridge/jni_shim.c` | `app.bandlimiter.TunEngine` 向け JNI シム（`//go:build ignore`、`JNI_OnLoad`、`pthread_key_create` による Go OS スレッド自動デタッチ、`NewLocalRef` スナップショット、`-Wall -Wextra -Werror` 警告ゼロ） |
 | `bridge/limiter_test.go` | 純粋 Go 単体テスト（バースト、定常精度、動的レート変更、400ms 早期ドロップ非汚染、キャンセル、並行公平性、per-UID 独立性＆フォールバック＆並行アクセス） |
 | `bridge/direct_test.go` | `fdbased.Open` + `core.CreateStack` 起動/停止・FD 非クローズ・再起動テスト、`directHandler` ローカル TCP/UDP 直接 dial ＆ per-UID/フォールバック/DNS バイパス統合テスト |
@@ -64,7 +64,7 @@ ENGINE_BUILD=/path/to/output ./build.sh
 - Android/arm64 ビルド成果物（共有リポジトリには非同梱）:
   - `libtun2socks.so`: `12,010,856` bytes, SHA-256 `de38e3e27c0c1bd9c41f60af3086e4f0ecf4754f82dafbeffd1ec4e749a39c55`
     - NEEDED: `liblog.so`, `libdl.so`, `libc.so`
-    - エクスポート: `StartEngine`, `StopEngine`, `EngineVersion`, `FreeCString`, `V2ApiVersion`, `RegisterUidResolver`, `StartDirectEngine`, `StopDirectEngine`, `SetUidRate`, `SetDefaultRate`, `GetDirectStats`
+    - エクスポート: `StartEngine`, `StopEngine`, `EngineVersion`, `FreeCString`, `V2ApiVersion` (API v3), `RegisterUidResolver`, `StartDirectEngine`, `StopDirectEngine`, `SetUidRate`, `SetDefaultRate`, `SetUidBurst`, `SetDefaultBurst`, `GetDirectStats`, `GetDirectStatsV2`, `GetUidStats`
   - `libtun2socksjni.so`: `13,688` bytes, SHA-256 `fb965a00d733b6f09a177eb31143b3c30b1d1cd88e15433cd29b00bd87205f7b`
     - NEEDED: `libtun2socks.so`, `libdl.so`, `libc.so`
     - エクスポート: `JNI_OnLoad` + `Java_app_bandlimiter_TunEngine_*` 全 10 関数

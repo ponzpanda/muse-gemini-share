@@ -12,6 +12,9 @@ public final class Prefs {
     public static final String KEY_BRAVE_KBPS = "brave_kbps";
     public static final String KEY_YOUTUBE_KBPS = "youtube_kbps";
     public static final String KEY_X_KBPS = "x_kbps";
+    public static final String KEY_BRAVE_BURST_KB = "brave_burst_kb";
+    public static final String KEY_YOUTUBE_BURST_KB = "youtube_burst_kb";
+    public static final String KEY_X_BURST_KB = "x_burst_kb";
     public static final String KEY_STATUS = "status";
     public static final String KEY_CUR_KBPS = "cur_kbps";
     public static final String KEY_CUR_PKG = "cur_pkg";
@@ -25,6 +28,14 @@ public final class Prefs {
     public static final String KEY_ACTIVE_ENGINE = "active_engine";
     public static final String KEY_UID_HITS = "uid_hits";
     public static final String KEY_UID_FALLBACKS = "uid_fallbacks";
+
+    // Session & daily numeric telemetry (privacy-safe: no IPs, domains, URLs, or PII)
+    public static final String KEY_SESSION_FLOWS = "session_flows";
+    public static final String KEY_SESSION_ACTIVE_SEC = "session_active_sec";
+    public static final String KEY_SESSION_BURST_CONSUMED = "session_burst_consumed";
+    public static final String KEY_SESSION_BURST_DEPLETIONS = "session_burst_depletions";
+    public static final String KEY_SESSION_WAIT_CAP_HITS = "session_wait_cap_hits";
+    public static final String KEY_DAILY_STATS_JSON = "daily_stats_json";
 
     public static final int MODE_AUTO = RatePolicy.MODE_AUTO;
     public static final int MODE_ALWAYS = RatePolicy.MODE_ALWAYS;
@@ -73,6 +84,24 @@ public final class Prefs {
                 RatePolicy.DEFAULT_X_KBPS);
     }
 
+    public static int braveBurstKb(Context c) {
+        return RatePolicy.clampBurstKb(
+                get(c).getInt(KEY_BRAVE_BURST_KB, RatePolicy.DEFAULT_BRAVE_BURST_KB),
+                RatePolicy.DEFAULT_BRAVE_BURST_KB);
+    }
+
+    public static int youtubeBurstKb(Context c) {
+        return RatePolicy.clampBurstKb(
+                get(c).getInt(KEY_YOUTUBE_BURST_KB, RatePolicy.DEFAULT_YOUTUBE_BURST_KB),
+                RatePolicy.DEFAULT_YOUTUBE_BURST_KB);
+    }
+
+    public static int xBurstKb(Context c) {
+        return RatePolicy.clampBurstKb(
+                get(c).getInt(KEY_X_BURST_KB, RatePolicy.DEFAULT_X_BURST_KB),
+                RatePolicy.DEFAULT_X_BURST_KB);
+    }
+
     public static String todayDateString() {
         return LocalDate.now().toString();
     }
@@ -116,6 +145,30 @@ public final class Prefs {
 
     public static long uidFallbacks(Context c) {
         return Math.max(0L, get(c).getLong(KEY_UID_FALLBACKS, 0L));
+    }
+
+    public static long sessionFlows(Context c) {
+        return Math.max(0L, get(c).getLong(KEY_SESSION_FLOWS, 0L));
+    }
+
+    public static long sessionActiveSec(Context c) {
+        return Math.max(0L, get(c).getLong(KEY_SESSION_ACTIVE_SEC, 0L));
+    }
+
+    public static long sessionBurstConsumed(Context c) {
+        return Math.max(0L, get(c).getLong(KEY_SESSION_BURST_CONSUMED, 0L));
+    }
+
+    public static long sessionBurstDepletions(Context c) {
+        return Math.max(0L, get(c).getLong(KEY_SESSION_BURST_DEPLETIONS, 0L));
+    }
+
+    public static long sessionWaitCapHits(Context c) {
+        return Math.max(0L, get(c).getLong(KEY_SESSION_WAIT_CAP_HITS, 0L));
+    }
+
+    public static DailyStats.History dailyStatsHistory(Context c) {
+        return DailyStats.History.fromJson(get(c).getString(KEY_DAILY_STATS_JSON, ""));
     }
 
     public static String engineLabel(int engineMode) {

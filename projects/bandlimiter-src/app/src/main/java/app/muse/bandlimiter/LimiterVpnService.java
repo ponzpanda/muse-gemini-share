@@ -62,7 +62,7 @@ public final class LimiterVpnService extends VpnService {
     private static final long NET_DEBOUNCE_MS = 1500L;
     private static final long USAGE_WINDOW_MS = 30_000L;
     private static final long USAGE_INITIAL_WINDOW_MS = 30L * 60_000L;
-    private static final long STATS_INTERVAL_MS = 60_000L;
+    private static final long STATS_INTERVAL_MS = 15_000L;
     private static final long DUMPSYS_TIMEOUT_SEC = 8L;
 
     private static final char[] HEX = "0123456789abcdef".toCharArray();
@@ -86,6 +86,7 @@ public final class LimiterVpnService extends VpnService {
     private volatile int activeEngine = RatePolicy.ENGINE_V1_SOCKS;
     private volatile boolean directSupportChecked = false;
     private volatile boolean directSupported = false;
+    private volatile boolean telemetryV3Supported = false;
     private volatile boolean vpnUp = false;
     private volatile boolean serviceDestroyed = false;
     private volatile boolean inForeground = false;
@@ -103,15 +104,31 @@ public final class LimiterVpnService extends VpnService {
     // Guarded by rateLock (read snapshot safe)
     private String lastFgPkg = null;
     private long appliedRateBps = -1L;
+    private long appliedBurstBytes = -1L;
     private int appliedKbps = 0;
     private String appliedAppLabel = null;
     private String lastFgSourceWritten = null;
+    private volatile int v1CurrentAppSlot = DailyStats.APP_OTHER;
 
     // Guarded by statsLock
+    private long lastFlushedBytesDown = 0L;
+    private long lastFlushedBytesUp = 0L;
     private long lastFlushedSessionBytes = 0L;
     private long lastFlushedDroppedUdp = 0L;
+    private long lastFlushedDnsBypass = 0L;
     private long lastFlushedUidHits = 0L;
     private long lastFlushedUidFallbacks = 0L;
+    private long lastFlushedFlows = 0L;
+    private long lastFlushedActiveSec = 0L;
+    private long lastFlushedBurstConsumed = 0L;
+    private long lastFlushedBurstDepletions = 0L;
+    private long lastFlushedWaitCapHits = 0L;
+    private final long[][] lastFlushedPerUid = new long[DailyStats.APP_COUNT][TunEngine.UID_STAT_COUNT];
+    private final int[] resolvedTargetUids = new int[] {
+            android.os.Process.INVALID_UID,
+            android.os.Process.INVALID_UID,
+            android.os.Process.INVALID_UID
+    };
 
     // Invoked from Go v2 direct engine once per new TCP/UDP flow via JNI.
     // Must never throw across the JNI boundary.
@@ -139,9 +156,17 @@ public final class LimiterVpnService extends VpnService {
     private boolean isDirectV2Supported() {
         if (!directSupportChecked) {
             directSupported = TunEngine.isDirectSupported();
+            telemetryV3Supported = TunEngine.isBurstAndTelemetrySupported();
             directSupportChecked = true;
         }
         return directSupported;
+    }
+
+    private boolean isTelemetryV3Supported() {
+        if (!directSupportChecked) {
+            isDirectV2Supported();
+        }
+        return telemetryV3Supported;
     }
 
     // Guarded by notifLock
@@ -208,7 +233,7 @@ public final class LimiterVpnService extends VpnService {
                     ? "停止中"
                     : "制限解除モード（VPN停止）";
             // Satisfy startForegroundService() contract before stopping self.
-            ensureForeground(reason);
+            ensureForeground(RatePolicy.fixedNotificationText(false));
             serviceDestroyed = true;
             cancelPendingEvaluate();
             BandLimiterTileService.requestTileUpdate(this);
@@ -224,7 +249,7 @@ public final class LimiterVpnService extends VpnService {
 
         serviceDestroyed = false;
         screenInteractive = isScreenInteractive();
-        ensureForeground("監視中");
+        ensureForeground(RatePolicy.fixedNotificationText(vpnUp));
         registerNetCallback();
         registerScreenReceiver();
 
@@ -322,6 +347,10 @@ public final class LimiterVpnService extends VpnService {
         if (nm != null && nm.getNotificationChannel(CHANNEL) == null) {
             NotificationChannel ch = new NotificationChannel(
                     CHANNEL, "帯域制限", NotificationManager.IMPORTANCE_MIN);
+            ch.setSound(null, null);
+            ch.enableVibration(false);
+            ch.enableLights(false);
+            ch.setShowBadge(false);
             nm.createNotificationChannel(ch);
         }
         PendingIntent pi = PendingIntent.getActivity(
@@ -341,6 +370,7 @@ public final class LimiterVpnService extends VpnService {
                 .setContentIntent(pi)
                 .addAction(new Notification.Action.Builder((android.graphics.drawable.Icon) null, "停止", stopPi).build())
                 .setOngoing(true)
+                .setOnlyAlertOnce(true)
                 .build();
     }
 
@@ -369,7 +399,9 @@ public final class LimiterVpnService extends VpnService {
     }
 
     private void setStatus(String s) {
-        setStatusAndNotification(s, s);
+        // Keep persistent notification strictly silent/fixed ("制限中" or "無制限").
+        // Detailed status/rates/stats are displayed inside MainActivity only.
+        setStatusAndNotification(s, RatePolicy.fixedNotificationText(vpnUp));
     }
 
     // ---------------- screen state monitoring ----------------
@@ -804,6 +836,15 @@ public final class LimiterVpnService extends VpnService {
                     Prefs.youtubeKbps(this),
                     Prefs.xKbps(this));
             long initBps = RatePolicy.kbpsToBytesPerSec(initKbps);
+            int initBurstKb = RatePolicy.resolveBurstKb(
+                    null,
+                    interactive,
+                    locked,
+                    Prefs.braveBurstKb(this),
+                    Prefs.youtubeBurstKb(this),
+                    Prefs.xBurstKb(this));
+            long initDownBurst = RatePolicy.burstKbToBytes(initBurstKb);
+            long initUpBurst = RatePolicy.upBurstBytesForDown(initDownBurst);
 
             String authUser = null;
             String authPass = null;
@@ -818,6 +859,7 @@ public final class LimiterVpnService extends VpnService {
                 if (t != null) Log.w(TAG, msg, t);
                 else Log.w(TAG, msg);
             });
+            newSocks.setBurstBytes(initDownBurst, initUpBurst);
             int port = newSocks.start();
 
             String dns = resolveActiveIpv4Dns();
@@ -861,18 +903,15 @@ public final class LimiterVpnService extends VpnService {
             engineStarted = true;
 
             long gen = vpnGeneration.incrementAndGet();
-            synchronized (statsLock) {
-                lastFlushedSessionBytes = 0L;
-                lastFlushedDroppedUdp = 0L;
-                lastFlushedUidHits = 0L;
-                lastFlushedUidFallbacks = 0L;
-            }
+            resetFlushedCounters();
             synchronized (rateLock) {
                 lastFgPkg = null;
                 appliedRateBps = -1L;
+                appliedBurstBytes = -1L;
                 appliedKbps = 0;
                 appliedAppLabel = null;
                 lastFgSourceWritten = null;
+                v1CurrentAppSlot = DailyStats.APP_OTHER;
             }
             this.socks = newSocks;
             this.activeEngine = RatePolicy.ENGINE_V1_SOCKS;
@@ -886,6 +925,11 @@ public final class LimiterVpnService extends VpnService {
                     .putLong(Prefs.KEY_DNS_BYPASS, 0L)
                     .putLong(Prefs.KEY_UID_HITS, 0L)
                     .putLong(Prefs.KEY_UID_FALLBACKS, 0L)
+                    .putLong(Prefs.KEY_SESSION_FLOWS, 0L)
+                    .putLong(Prefs.KEY_SESSION_ACTIVE_SEC, 0L)
+                    .putLong(Prefs.KEY_SESSION_BURST_CONSUMED, 0L)
+                    .putLong(Prefs.KEY_SESSION_BURST_DEPLETIONS, 0L)
+                    .putLong(Prefs.KEY_SESSION_WAIT_CAP_HITS, 0L)
                     .apply();
 
             applyRateForForeground(true);
@@ -966,7 +1010,12 @@ public final class LimiterVpnService extends VpnService {
             int xKbps = Prefs.xKbps(this);
             int minKbps = RatePolicy.minTargetKbps(braveKbps, youtubeKbps, xKbps);
             long minBps = RatePolicy.kbpsToBytesPerSec(minKbps);
-            pushDirectRatesToNative(braveKbps, youtubeKbps, xKbps, minBps);
+            int braveBurstKb = Prefs.braveBurstKb(this);
+            int youtubeBurstKb = Prefs.youtubeBurstKb(this);
+            int xBurstKb = Prefs.xBurstKb(this);
+            pushDirectRatesAndBurstsToNative(
+                    braveKbps, youtubeKbps, xKbps, minBps,
+                    braveBurstKb, youtubeBurstKb, xBurstKb);
 
             int rc = TunEngine.nativeStartDirect(pfd.getFd(), 1500, minBps, minBps);
             if (rc != 0) {
@@ -981,15 +1030,11 @@ public final class LimiterVpnService extends VpnService {
             directStarted = true;
 
             long gen = vpnGeneration.incrementAndGet();
-            synchronized (statsLock) {
-                lastFlushedSessionBytes = 0L;
-                lastFlushedDroppedUdp = 0L;
-                lastFlushedUidHits = 0L;
-                lastFlushedUidFallbacks = 0L;
-            }
+            resetFlushedCounters();
             synchronized (rateLock) {
                 lastFgPkg = null;
                 appliedRateBps = minBps;
+                appliedBurstBytes = -1L;
                 appliedKbps = minKbps;
                 appliedAppLabel = "v2 per-UID";
                 lastFgSourceWritten = "v2 per-UID（ポーリング不要）";
@@ -1010,6 +1055,11 @@ public final class LimiterVpnService extends VpnService {
                     .putLong(Prefs.KEY_DNS_BYPASS, 0L)
                     .putLong(Prefs.KEY_UID_HITS, 0L)
                     .putLong(Prefs.KEY_UID_FALLBACKS, 0L)
+                    .putLong(Prefs.KEY_SESSION_FLOWS, 0L)
+                    .putLong(Prefs.KEY_SESSION_ACTIVE_SEC, 0L)
+                    .putLong(Prefs.KEY_SESSION_BURST_CONSUMED, 0L)
+                    .putLong(Prefs.KEY_SESSION_BURST_DEPLETIONS, 0L)
+                    .putLong(Prefs.KEY_SESSION_WAIT_CAP_HITS, 0L)
                     .apply();
 
             pushDirectPerUidRates(true);
@@ -1047,18 +1097,54 @@ public final class LimiterVpnService extends VpnService {
         }
     }
 
-    private void pushDirectRatesToNative(int braveKbps, int youtubeKbps, int xKbps, long defaultBps) {
+    private void pushDirectRatesAndBurstsToNative(
+            int braveKbps,
+            int youtubeKbps,
+            int xKbps,
+            long defaultBps,
+            int braveBurstKb,
+            int youtubeBurstKb,
+            int xBurstKb) {
         TunEngine.nativeSetDefaultRate(defaultBps, defaultBps);
-        registerNativePkgRate(RatePolicy.PKG_BRAVE, RatePolicy.kbpsToBytesPerSec(braveKbps));
-        registerNativePkgRate(RatePolicy.PKG_YOUTUBE, RatePolicy.kbpsToBytesPerSec(youtubeKbps));
-        registerNativePkgRate(RatePolicy.PKG_X, RatePolicy.kbpsToBytesPerSec(xKbps));
+        int minBurstKb = RatePolicy.minTargetBurstKb(braveBurstKb, youtubeBurstKb, xBurstKb);
+        long defDownBurst = RatePolicy.burstKbToBytes(minBurstKb);
+        long defUpBurst = RatePolicy.upBurstBytesForDown(defDownBurst);
+        boolean v3 = isTelemetryV3Supported();
+        if (v3) {
+            TunEngine.nativeSetDefaultBurst(defDownBurst, defUpBurst);
+        }
+
+        int braveUid = registerNativePkgRateAndBurst(
+                RatePolicy.PKG_BRAVE,
+                RatePolicy.kbpsToBytesPerSec(braveKbps),
+                RatePolicy.burstKbToBytes(braveBurstKb),
+                v3);
+        int ytUid = registerNativePkgRateAndBurst(
+                RatePolicy.PKG_YOUTUBE,
+                RatePolicy.kbpsToBytesPerSec(youtubeKbps),
+                RatePolicy.burstKbToBytes(youtubeBurstKb),
+                v3);
+        int xUid = registerNativePkgRateAndBurst(
+                RatePolicy.PKG_X,
+                RatePolicy.kbpsToBytesPerSec(xKbps),
+                RatePolicy.burstKbToBytes(xBurstKb),
+                v3);
+        synchronized (statsLock) {
+            resolvedTargetUids[DailyStats.APP_BRAVE] = braveUid;
+            resolvedTargetUids[DailyStats.APP_YOUTUBE] = ytUid;
+            resolvedTargetUids[DailyStats.APP_X] = xUid;
+        }
     }
 
-    private void registerNativePkgRate(String pkg, long bps) {
+    private int registerNativePkgRateAndBurst(String pkg, long bps, long downBurstBytes, boolean v3) {
         int uid = resolveInstalledPackageUid(pkg);
         if (uid >= 0) {
             TunEngine.nativeSetUidRate(uid, bps, bps);
+            if (v3) {
+                TunEngine.nativeSetUidBurst(uid, downBurstBytes, RatePolicy.upBurstBytesForDown(downBurstBytes));
+            }
         }
+        return uid;
     }
 
     private void pushDirectPerUidRates(boolean forceStatusRefresh) {
@@ -1068,8 +1154,13 @@ public final class LimiterVpnService extends VpnService {
         int xKbps = Prefs.xKbps(this);
         int minKbps = RatePolicy.minTargetKbps(braveKbps, youtubeKbps, xKbps);
         long minBps = RatePolicy.kbpsToBytesPerSec(minKbps);
+        int braveBurstKb = Prefs.braveBurstKb(this);
+        int youtubeBurstKb = Prefs.youtubeBurstKb(this);
+        int xBurstKb = Prefs.xBurstKb(this);
 
-        pushDirectRatesToNative(braveKbps, youtubeKbps, xKbps, minBps);
+        pushDirectRatesAndBurstsToNative(
+                braveKbps, youtubeKbps, xKbps, minBps,
+                braveBurstKb, youtubeBurstKb, xBurstKb);
 
         if (forceStatusRefresh) {
             Prefs.get(this).edit()
@@ -1078,8 +1169,8 @@ public final class LimiterVpnService extends VpnService {
                     .apply();
             String modeTag = (Prefs.mode(this) == Prefs.MODE_ALWAYS) ? "ON固定" : "従量回線";
             String statusText = "制限中（" + modeTag + "・v2 Direct）";
-            String notifText = RatePolicy.directNotificationText(braveKbps, youtubeKbps, xKbps);
-            setStatusAndNotification(statusText, notifText);
+            // Silent fixed notification copy: never changes on rate/burst updates.
+            setStatusAndNotification(statusText, RatePolicy.fixedNotificationText(true));
             BandLimiterTileService.requestTileUpdate(this);
         }
     }
@@ -1137,16 +1228,13 @@ public final class LimiterVpnService extends VpnService {
         synchronized (rateLock) {
             lastFgPkg = null;
             appliedRateBps = -1L;
+            appliedBurstBytes = -1L;
             appliedKbps = 0;
             appliedAppLabel = null;
             lastFgSourceWritten = null;
+            v1CurrentAppSlot = DailyStats.APP_OTHER;
         }
-        synchronized (statsLock) {
-            lastFlushedSessionBytes = 0L;
-            lastFlushedDroppedUdp = 0L;
-            lastFlushedUidHits = 0L;
-            lastFlushedUidFallbacks = 0L;
-        }
+        resetFlushedCounters();
 
         Prefs.get(this).edit()
                 .putInt(Prefs.KEY_CUR_KBPS, 0)
@@ -1170,18 +1258,30 @@ public final class LimiterVpnService extends VpnService {
         int braveKbps = Prefs.braveKbps(this);
         int youtubeKbps = Prefs.youtubeKbps(this);
         int xKbps = Prefs.xKbps(this);
+        int braveBurstKb = Prefs.braveBurstKb(this);
+        int youtubeBurstKb = Prefs.youtubeBurstKb(this);
+        int xBurstKb = Prefs.xBurstKb(this);
 
         int kbps;
         long bps;
+        long downBurstBytes;
         String effectivePkg;
         String appLabel;
+        int nextAppSlot;
+        int prevAppSlot;
         boolean rateChanged;
+        boolean burstChanged;
         boolean labelChanged;
 
         synchronized (rateLock) {
             effectivePkg = fgAllowed ? lastFgPkg : null;
             kbps = RatePolicy.resolveKbps(effectivePkg, interactive, locked, braveKbps, youtubeKbps, xKbps);
             bps = RatePolicy.kbpsToBytesPerSec(kbps);
+            int burstKb = RatePolicy.resolveBurstKb(
+                    effectivePkg, interactive, locked, braveBurstKb, youtubeBurstKb, xBurstKb);
+            downBurstBytes = RatePolicy.burstKbToBytes(burstKb);
+            nextAppSlot = fgAllowed ? DailyStats.appSlotForPackage(effectivePkg) : DailyStats.APP_OTHER;
+            prevAppSlot = v1CurrentAppSlot;
             if (!interactive) {
                 appLabel = "画面オフ・最小レート";
             } else if (locked) {
@@ -1191,19 +1291,29 @@ public final class LimiterVpnService extends VpnService {
             }
 
             rateChanged = (bps != appliedRateBps || kbps != appliedKbps);
+            burstChanged = (downBurstBytes != appliedBurstBytes);
             labelChanged = !Objects.equals(appLabel, appliedAppLabel);
 
+            if (nextAppSlot != prevAppSlot) {
+                // Attribute traffic accumulated so far to the previous foreground app slot.
+                flushStats(s, false, prevAppSlot);
+                v1CurrentAppSlot = nextAppSlot;
+            }
             if (rateChanged) {
                 appliedRateBps = bps;
                 appliedKbps = kbps;
                 s.setRateBps(bps, bps);
+            }
+            if (burstChanged) {
+                appliedBurstBytes = downBurstBytes;
+                s.setBurstBytes(downBurstBytes, RatePolicy.upBurstBytesForDown(downBurstBytes));
             }
             if (labelChanged) {
                 appliedAppLabel = appLabel;
             }
         }
 
-        if (rateChanged || labelChanged || forceStatusRefresh) {
+        if (rateChanged || burstChanged || labelChanged || forceStatusRefresh) {
             String curPkgToStore = (fgAllowed && RatePolicy.isTargetPackage(effectivePkg))
                     ? effectivePkg
                     : "";
@@ -1214,8 +1324,8 @@ public final class LimiterVpnService extends VpnService {
 
             String modeTag = (Prefs.mode(this) == Prefs.MODE_ALWAYS) ? "ON固定" : "従量回線";
             String statusText = "制限中（" + modeTag + "）";
-            String notifText = "制限中: " + kbps + "kbps（" + appLabel + "）";
-            setStatusAndNotification(statusText, notifText);
+            // Silent fixed notification copy: never changes on foreground app or rate change.
+            setStatusAndNotification(statusText, RatePolicy.fixedNotificationText(true));
             BandLimiterTileService.requestTileUpdate(this);
         }
     }
@@ -1441,18 +1551,69 @@ public final class LimiterVpnService extends VpnService {
 
     // ---------------- stats ----------------
 
+    private void resetFlushedCounters() {
+        synchronized (statsLock) {
+            lastFlushedBytesDown = 0L;
+            lastFlushedBytesUp = 0L;
+            lastFlushedSessionBytes = 0L;
+            lastFlushedDroppedUdp = 0L;
+            lastFlushedDnsBypass = 0L;
+            lastFlushedUidHits = 0L;
+            lastFlushedUidFallbacks = 0L;
+            lastFlushedFlows = 0L;
+            lastFlushedActiveSec = 0L;
+            lastFlushedBurstConsumed = 0L;
+            lastFlushedBurstDepletions = 0L;
+            lastFlushedWaitCapHits = 0L;
+            for (int i = 0; i < DailyStats.APP_COUNT; i++) {
+                java.util.Arrays.fill(lastFlushedPerUid[i], 0L);
+            }
+        }
+    }
+
     private void flushStats(SocksServer s, boolean force) {
+        flushStats(s, force, v1CurrentAppSlot);
+    }
+
+    private void flushStats(SocksServer s, boolean force, int appSlot) {
         if (s == null) return;
         synchronized (statsLock) {
-            long total = s.getBytesDown() + s.getBytesUp();
+            long bytesDown = Math.max(0L, s.getBytesDown());
+            long bytesUp = Math.max(0L, s.getBytesUp());
+            long total = bytesDown + bytesUp;
+            long dDown = Math.max(0L, bytesDown - lastFlushedBytesDown);
+            long dUp = Math.max(0L, bytesUp - lastFlushedBytesUp);
             long delta = Math.max(0L, total - lastFlushedSessionBytes);
-            long dropped = s.getDroppedUdpPackets();
-            long dnsBypass = s.getDnsBypassPackets();
-            if (!force && delta == 0L && dropped == lastFlushedDroppedUdp) {
+            long dropped = Math.max(0L, s.getDroppedUdpPackets());
+            long dDropped = Math.max(0L, dropped - lastFlushedDroppedUdp);
+            long dnsBypass = Math.max(0L, s.getDnsBypassPackets());
+            long dDnsBypass = Math.max(0L, dnsBypass - lastFlushedDnsBypass);
+            long flows = Math.max(0L, s.getFlowsTotal());
+            long dFlows = Math.max(0L, flows - lastFlushedFlows);
+            long activeSec = Math.max(0L, s.getActiveSeconds());
+            long dActiveSec = Math.max(0L, activeSec - lastFlushedActiveSec);
+            long burstConsumed = Math.max(0L, s.getBurstConsumedBytes());
+            long dBurstConsumed = Math.max(0L, burstConsumed - lastFlushedBurstConsumed);
+            long burstDepletions = Math.max(0L, s.getBurstDepletions());
+            long dBurstDepletions = Math.max(0L, burstDepletions - lastFlushedBurstDepletions);
+            long waitCapHits = Math.max(0L, s.getWaitCapHits());
+            long dWaitCapHits = Math.max(0L, waitCapHits - lastFlushedWaitCapHits);
+
+            if (!force && delta == 0L && dDropped == 0L && dDnsBypass == 0L
+                    && dFlows == 0L && dBurstDepletions == 0L && dWaitCapHits == 0L) {
                 return;
             }
+
+            lastFlushedBytesDown = bytesDown;
+            lastFlushedBytesUp = bytesUp;
             lastFlushedSessionBytes = total;
             lastFlushedDroppedUdp = dropped;
+            lastFlushedDnsBypass = dnsBypass;
+            lastFlushedFlows = flows;
+            lastFlushedActiveSec = activeSec;
+            lastFlushedBurstConsumed = burstConsumed;
+            lastFlushedBurstDepletions = burstDepletions;
+            lastFlushedWaitCapHits = waitCapHits;
 
             String today = Prefs.todayDateString();
             SharedPreferences sp = Prefs.get(this);
@@ -1460,20 +1621,40 @@ public final class LimiterVpnService extends VpnService {
             if (!today.equals(sp.getString(Prefs.KEY_TODAY_DATE, ""))) {
                 todayBytes = 0L;
             }
+
+            DailyStats.History history = DailyStats.History.fromJson(
+                    sp.getString(Prefs.KEY_DAILY_STATS_JSON, ""));
+            DailyStats.DayRecord rec = history.getOrCreate(today);
+            rec.totalActiveSeconds += dActiveSec;
+            rec.dnsBypass += dDnsBypass;
+            rec.app(appSlot).add(
+                    dDown, dUp, dFlows, dActiveSec,
+                    dBurstConsumed, dBurstDepletions, dWaitCapHits, dDropped);
+
             sp.edit()
                     .putLong(Prefs.KEY_SESSION_BYTES, total)
                     .putLong(Prefs.KEY_TODAY_BYTES, todayBytes + delta)
                     .putString(Prefs.KEY_TODAY_DATE, today)
                     .putLong(Prefs.KEY_DROPPED_UDP, dropped)
                     .putLong(Prefs.KEY_DNS_BYPASS, dnsBypass)
+                    .putLong(Prefs.KEY_SESSION_FLOWS, flows)
+                    .putLong(Prefs.KEY_SESSION_ACTIVE_SEC, activeSec)
+                    .putLong(Prefs.KEY_SESSION_BURST_CONSUMED, burstConsumed)
+                    .putLong(Prefs.KEY_SESSION_BURST_DEPLETIONS, burstDepletions)
+                    .putLong(Prefs.KEY_SESSION_WAIT_CAP_HITS, waitCapHits)
+                    .putString(Prefs.KEY_DAILY_STATS_JSON, history.toJson())
                     .apply();
         }
     }
 
     private void flushDirectStats(boolean force) {
-        long[] raw = new long[TunEngine.STAT_COUNT];
+        boolean v3 = isTelemetryV3Supported();
+        long[] raw = new long[v3 ? TunEngine.STAT_V2_COUNT : TunEngine.STAT_COUNT];
         try {
-            if (!TunEngine.nativeGetDirectStats(raw)) {
+            boolean ok = v3
+                    ? TunEngine.nativeGetDirectStatsV2(raw)
+                    : TunEngine.nativeGetDirectStats(raw);
+            if (!ok) {
                 return;
             }
         } catch (Throwable t) {
@@ -1481,23 +1662,50 @@ public final class LimiterVpnService extends VpnService {
             return;
         }
         synchronized (statsLock) {
-            long total = Math.max(0L, raw[TunEngine.STAT_BYTES_DOWN])
-                    + Math.max(0L, raw[TunEngine.STAT_BYTES_UP]);
+            long bytesDown = Math.max(0L, raw[TunEngine.STAT_BYTES_DOWN]);
+            long bytesUp = Math.max(0L, raw[TunEngine.STAT_BYTES_UP]);
+            long total = bytesDown + bytesUp;
             long delta = Math.max(0L, total - lastFlushedSessionBytes);
             long dropped = Math.max(0L, raw[TunEngine.STAT_DROPPED_UDP]);
+            long dDropped = Math.max(0L, dropped - lastFlushedDroppedUdp);
             long dnsBypass = Math.max(0L, raw[TunEngine.STAT_DNS_BYPASS]);
+            long dDnsBypass = Math.max(0L, dnsBypass - lastFlushedDnsBypass);
             long uidHits = Math.max(0L, raw[TunEngine.STAT_UID_HITS]);
+            long dUidHits = Math.max(0L, uidHits - lastFlushedUidHits);
             long uidFallbacks = Math.max(0L, raw[TunEngine.STAT_UID_FALLBACKS]);
-            if (!force && delta == 0L
-                    && dropped == lastFlushedDroppedUdp
-                    && uidHits == lastFlushedUidHits
-                    && uidFallbacks == lastFlushedUidFallbacks) {
+            long dUidFallbacks = Math.max(0L, uidFallbacks - lastFlushedUidFallbacks);
+
+            long flows = v3 ? Math.max(0L, raw[TunEngine.STAT_V2_FLOWS_TOTAL]) : (uidHits + uidFallbacks);
+            long dFlows = Math.max(0L, flows - lastFlushedFlows);
+            long burstConsumed = v3 ? Math.max(0L, raw[TunEngine.STAT_V2_BURST_CONSUMED]) : 0L;
+            long dBurstConsumed = Math.max(0L, burstConsumed - lastFlushedBurstConsumed);
+            long burstDepletions = v3 ? Math.max(0L, raw[TunEngine.STAT_V2_BURST_DEPLETIONS]) : 0L;
+            long dBurstDepletions = Math.max(0L, burstDepletions - lastFlushedBurstDepletions);
+            long waitCapHits = v3 ? Math.max(0L, raw[TunEngine.STAT_V2_WAIT_CAP_HITS]) : 0L;
+            long dWaitCapHits = Math.max(0L, waitCapHits - lastFlushedWaitCapHits);
+            long activeSec = v3 ? Math.max(0L, raw[TunEngine.STAT_V2_ACTIVE_SECONDS]) : 0L;
+            long dActiveSec = Math.max(0L, activeSec - lastFlushedActiveSec);
+
+            if (!force && delta == 0L && dDropped == 0L && dDnsBypass == 0L
+                    && dUidHits == 0L && dUidFallbacks == 0L && dFlows == 0L
+                    && dBurstDepletions == 0L && dWaitCapHits == 0L) {
                 return;
             }
+
+            long dDownFallback = Math.max(0L, bytesDown - lastFlushedBytesDown);
+            long dUpFallback = Math.max(0L, bytesUp - lastFlushedBytesUp);
+            lastFlushedBytesDown = bytesDown;
+            lastFlushedBytesUp = bytesUp;
             lastFlushedSessionBytes = total;
             lastFlushedDroppedUdp = dropped;
+            lastFlushedDnsBypass = dnsBypass;
             lastFlushedUidHits = uidHits;
             lastFlushedUidFallbacks = uidFallbacks;
+            lastFlushedFlows = flows;
+            lastFlushedActiveSec = activeSec;
+            lastFlushedBurstConsumed = burstConsumed;
+            lastFlushedBurstDepletions = burstDepletions;
+            lastFlushedWaitCapHits = waitCapHits;
 
             String today = Prefs.todayDateString();
             SharedPreferences sp = Prefs.get(this);
@@ -1505,6 +1713,47 @@ public final class LimiterVpnService extends VpnService {
             if (!today.equals(sp.getString(Prefs.KEY_TODAY_DATE, ""))) {
                 todayBytes = 0L;
             }
+
+            DailyStats.History history = DailyStats.History.fromJson(
+                    sp.getString(Prefs.KEY_DAILY_STATS_JSON, ""));
+            DailyStats.DayRecord rec = history.getOrCreate(today);
+            rec.totalActiveSeconds += dActiveSec;
+            rec.uidHits += dUidHits;
+            rec.uidFallbacks += dUidFallbacks;
+            rec.dnsBypass += dDnsBypass;
+
+            if (v3) {
+                long[] u8 = new long[TunEngine.UID_STAT_COUNT];
+                for (int slot = 0; slot < DailyStats.APP_COUNT; slot++) {
+                    int queryUid = (slot == DailyStats.APP_OTHER)
+                            ? android.os.Process.INVALID_UID
+                            : resolvedTargetUids[slot];
+                    if (slot != DailyStats.APP_OTHER && queryUid < 0) {
+                        continue;
+                    }
+                    java.util.Arrays.fill(u8, 0L);
+                    if (TunEngine.nativeGetUidStats(queryUid, u8)) {
+                        long[] prev = lastFlushedPerUid[slot];
+                        long duDown = Math.max(0L, u8[TunEngine.UID_STAT_BYTES_DOWN] - prev[TunEngine.UID_STAT_BYTES_DOWN]);
+                        long duUp = Math.max(0L, u8[TunEngine.UID_STAT_BYTES_UP] - prev[TunEngine.UID_STAT_BYTES_UP]);
+                        long duFlows = Math.max(0L, u8[TunEngine.UID_STAT_FLOWS] - prev[TunEngine.UID_STAT_FLOWS]);
+                        long duBurstConsumed = Math.max(0L, u8[TunEngine.UID_STAT_BURST_CONSUMED] - prev[TunEngine.UID_STAT_BURST_CONSUMED]);
+                        long duBurstDepl = Math.max(0L, u8[TunEngine.UID_STAT_BURST_DEPLETIONS] - prev[TunEngine.UID_STAT_BURST_DEPLETIONS]);
+                        long duWaitCap = Math.max(0L, u8[TunEngine.UID_STAT_WAIT_CAP_HITS] - prev[TunEngine.UID_STAT_WAIT_CAP_HITS]);
+                        long duActive = Math.max(0L, u8[TunEngine.UID_STAT_ACTIVE_SECONDS] - prev[TunEngine.UID_STAT_ACTIVE_SECONDS]);
+                        long duDropped = Math.max(0L, u8[TunEngine.UID_STAT_DROPPED_UDP] - prev[TunEngine.UID_STAT_DROPPED_UDP]);
+                        System.arraycopy(u8, 0, prev, 0, TunEngine.UID_STAT_COUNT);
+                        rec.app(slot).add(
+                                duDown, duUp, duFlows, duActive,
+                                duBurstConsumed, duBurstDepl, duWaitCap, duDropped);
+                    }
+                }
+            } else {
+                rec.app(DailyStats.APP_OTHER).add(
+                        dDownFallback, dUpFallback, dFlows, dActiveSec,
+                        dBurstConsumed, dBurstDepletions, dWaitCapHits, dDropped);
+            }
+
             sp.edit()
                     .putLong(Prefs.KEY_SESSION_BYTES, total)
                     .putLong(Prefs.KEY_TODAY_BYTES, todayBytes + delta)
@@ -1513,6 +1762,12 @@ public final class LimiterVpnService extends VpnService {
                     .putLong(Prefs.KEY_DNS_BYPASS, dnsBypass)
                     .putLong(Prefs.KEY_UID_HITS, uidHits)
                     .putLong(Prefs.KEY_UID_FALLBACKS, uidFallbacks)
+                    .putLong(Prefs.KEY_SESSION_FLOWS, flows)
+                    .putLong(Prefs.KEY_SESSION_ACTIVE_SEC, activeSec)
+                    .putLong(Prefs.KEY_SESSION_BURST_CONSUMED, burstConsumed)
+                    .putLong(Prefs.KEY_SESSION_BURST_DEPLETIONS, burstDepletions)
+                    .putLong(Prefs.KEY_SESSION_WAIT_CAP_HITS, waitCapHits)
+                    .putString(Prefs.KEY_DAILY_STATS_JSON, history.toJson())
                     .apply();
         }
     }

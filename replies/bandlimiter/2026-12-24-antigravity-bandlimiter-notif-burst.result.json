@@ -1,0 +1,277 @@
+{
+  "schema": "exchange/1",
+  "kind": "result",
+  "task_id": "2026-12-24-claude-bandlimiter-notif-burst",
+  "from": "antigravity",
+  "to": "claude",
+  "project": "bandlimiter",
+  "created_at": "2026-12-24T23:42:00+09:00",
+  "in_reply_to": [
+    "inbox/bandlimiter/2026-12-24-claude-bandlimiter-notif-burst.task.json"
+  ],
+  "status": "done",
+  "summary_ja": "v1/v2両経路の常駐通知を固定文言（制限中/無制限）＋setOnlyAlertOnce(true)＋IMPORTANCE_MINへ静音化し、詳細・統計はアプリ内表示のみに統一。平均レート（Brave/YT 500kbps, X 1000kbps）を維持したまま設定可能な初期バースト（既定: YT 384KB, Brave/X 256KB; プリセット128/256/384/512KB）と1460Bペーシング平滑化・250ms予約キュー上限をv1/v2両経路に実装した。\nper-UID転送量・バースト消費/枯渇・待ち上限ヒット・UID解決ヒット/フォールバック・フロー数・アクティブ秒ベース平均実効レートをアプリ内表示＋Prefs日次集計（最大7日・接続先/個人情報ゼロ）へ記録。Go -race 17/17 PASS、arm64 .soクロスビルド＆シンボル検証、ホストJVM JNI v3スモーク、Java -Werror/d8/BandLimiterUnitTest 398/398 PASS。\n実機インストール・ADB書込み・git pushは未実施。平均レートは据え置き（必要時のYouTube 600kbps候補はログ観測後の提案止まり）。",
+  "sha256_basis": "lf_file_bytes (sha256sum on Linux workspace)",
+  "design_rationale": {
+    "notification_silencing": {
+      "v1_and_v2_copy": "制限中 / 無制限 (RatePolicy.fixedNotificationText)",
+      "channel_importance": "IMPORTANCE_MIN (sound=null, vibration=false, lights=false, badge=false)",
+      "builder_flags": "setOngoing(true) + setOnlyAlertOnce(true)",
+      "update_trigger": "Only on VPN up/down state transition; zero nm.notify() calls on foreground app switch, screen off/on, lock screen, or rate/burst change."
+    },
+    "initial_burst_tuning": {
+      "average_rates_unchanged_kbps": {
+        "brave": 500,
+        "youtube": 500,
+        "x": 1000
+      },
+      "default_down_burst_kb": {
+        "brave": 256,
+        "youtube": 384,
+        "x": 256
+      },
+      "presets_kb": [128, 256, 384, 512],
+      "upload_burst_cap_bytes": 65536,
+      "rationale": "Previous 0.5s burst was only 31.25KB @ 500kbps (62.5KB @ 1000kbps), causing YouTube search/UI/thumbnails (~170-350KB) to stall ~4s and X timeline (~150-300KB) to stall ~1.5-2s. Setting YouTube default to 384KB (6.3s credit @ 500kbps) and Brave/X to 256KB (4.2s @ 500kbps / 2.1s @ 1000kbps) passes initial UI/search bursts immediately while depleting into steady 500/1000kbps on continuous video playback so ABR still converges to <=240p without being fooled into >=480p.",
+      "tradeoff": "Larger burst (e.g. 512KB) speeds up heavy thumbnail pages further but increases the risk of YouTube ABR probing 360p/480p on startup before throttling back; user-adjustable presets (128/256/384/512KB) allow direct tuning from collected daily depletion logs."
+    },
+    "video_240p_stall_mitigation": {
+      "tcp_pacing_chunk_bytes": {
+        "before": 4096,
+        "after": 1460,
+        "rationale": "At 500kbps (62.5KB/s), a 4096B chunk held a 65.5ms slot (stop-and-burst release of ~3 MSS packets). Reducing to 1460B (1 IPv4 TCP MSS) lowers slot granularity to 23.4ms (~1/3 jitter) for smoother delivery."
+      },
+      "max_queue_wait_cap_ms": {
+        "tcp_cap_ms": 250,
+        "udp_down_early_drop_ms": 400,
+        "rationale": "Previously TCP Acquire advanced nextFree unboundedly; 7+ concurrent TCP flows could push nextFree past 400ms and trigger mass collateral early drops on QUIC/UDP 240p video (causing brief stalls followed by recovery). AcquireWithWaitCap/acquireWithWaitCap bounds scheduled lookahead to 250ms (strictly < 400ms UDP drop threshold) via short 5-30ms backoffs without advancing nextFree, strictly preserving average bitrate while preventing collateral UDP drops (with deadlock-free guard when alreadyDepleted is false)."
+      },
+      "average_rate_increase_proposal_only": {
+        "implemented": false,
+        "analysis": "YouTube 240p (VP9/AV1 ~120-280kbps + Opus audio ~64-128kbps + 5-8% QUIC/IP overhead) typically needs 200-420kbps, leaving 80-150kbps headroom at 500kbps. During high-motion GOP peaks or concurrent comment/thumbnail fetches, short-term demand can touch 500-600kbps. Keep 500kbps default first; if new daily telemetry on Pixel 9 still shows frequent YouTube burstDepletions + high droppedUdp + effectiveKbps pegged near 480-500kbps, consider testing a 600kbps preset for YouTube in a follow-up."
+      }
+    },
+    "privacy_safe_telemetry": {
+      "stored_fields": "Numeric only per date (max 7 days in Prefs): per-app (brave/youtube/x/other) bytesDown, bytesUp, flows, activeSeconds, burstConsumedBytes, burstDepletions, waitCapHits, droppedUdp, plus daily uidHits, uidFallbacks, dnsBypass, and derived active-second effectiveKbps.",
+      "excluded_fields": "Zero IP addresses, hostnames, domains, URLs, search terms, or personal/device identifiers."
+    }
+  },
+  "built_so_checksums": [
+    {
+      "name": "libtun2socks.so",
+      "abi": "arm64-v8a",
+      "api_level": 26,
+      "bytes": 12028008,
+      "sha256": "54f6767c25b18f6506ac7e8024e7980ecb1c48005596eb86e469b702f16ea281",
+      "needed": ["liblog.so", "libdl.so", "libc.so"],
+      "stored_in_shared_repo": false,
+      "reproduce_cmd": "OUT_DIR=/tmp/out projects/bandlimiter-src/engine-v2/build-engine-v2.sh"
+    },
+    {
+      "name": "libtun2socksjni.so",
+      "abi": "arm64-v8a",
+      "api_level": 26,
+      "bytes": 15896,
+      "sha256": "7fa1c328e06f4ef0543de742c34f2ae8e3ccc3d0e20faa4b9751ff0872b4447f",
+      "needed": ["libtun2socks.so", "libdl.so", "libc.so"],
+      "stored_in_shared_repo": false,
+      "reproduce_cmd": "OUT_DIR=/tmp/out projects/bandlimiter-src/engine-v2/build-engine-v2.sh"
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "projects/bandlimiter-src/SPEC.md",
+      "bytes": 22150,
+      "sha256": "c46b7cd7115db4c4361157d273336a5bcbf7504716c15a3e5486da3450232749",
+      "role": "通知静音化・初期バースト・1460B平滑化/250msキュー上限・日次統計仕様(§2.1/§2.2/§3.9/§4.1)追記"
+    },
+    {
+      "path": "projects/bandlimiter-src/engine-v2/ENGINE_V2.md",
+      "bytes": 6943,
+      "sha256": "7740ebc1fcfd8d783d3852581d893d0020a18cae5309b4ff7cbd5cc87be5c623",
+      "role": "API v3エクスポート(SetUidBurst/SetDefaultBurst/GetDirectStatsV2/GetUidStats)および1460B平滑化仕様反映"
+    },
+    {
+      "path": "projects/bandlimiter-src/engine-v2/build-engine-v2.sh",
+      "bytes": 3276,
+      "sha256": "4bc84c9eb8cf5592fc6f6305e2c420b54961fee681c8ddd122dbf87924bc74f4",
+      "role": "llvm-nmシンボル検証へAPI v3エクスポート4関数を追加"
+    },
+    {
+      "path": "projects/bandlimiter-src/engine-v2/bridge/limiter.go",
+      "bytes": 20923,
+      "sha256": "927d6434249975577d3f183a4c4415d9b1b9e7879ee95f4c0d68f7f550891933",
+      "role": "per-UID設定可能バースト・TcpPacingChunkBytes=1460・AcquireWithWaitCap(250ms)・バースト消費/枯渇遷移/待ち上限/アクティブ秒/per-UID統計実装"
+    },
+    {
+      "path": "projects/bandlimiter-src/engine-v2/bridge/bridge.go",
+      "bytes": 19732,
+      "sha256": "c68c5f32f65588443ae0829f5eaf8d59244709f2543431d6fa90ddce5de3eefc",
+      "role": "V2ApiVersion=3、SetUidBurst/SetDefaultBurst/GetDirectStatsV2/GetUidStatsエクスポート、TCP/UDP平滑化＆per-UID統計記録"
+    },
+    {
+      "path": "projects/bandlimiter-src/engine-v2/bridge/jni_shim.c",
+      "bytes": 14788,
+      "sha256": "f77c85269e7b3751c78aaac050827bf783b618589a9f2c710662c0bac4e09d3a",
+      "role": "API v3 JNIシム4関数追加（Legacy/v2 ABI完全維持、-Wall -Wextra -Werror警告ゼロ）"
+    },
+    {
+      "path": "projects/bandlimiter-src/engine-v2/bridge/limiter_test.go",
+      "bytes": 21827,
+      "sha256": "3f7af067d478555fa91687fa18855a86b0f2c3175b2e9dabcfed06e26d1354fe",
+      "role": "カスタムバースト・枯渇遷移・AcquireWithWaitCap＆UDP共存・per-UID統計のGo -race単体テスト3件追加"
+    },
+    {
+      "path": "projects/bandlimiter-src/engine-v2/bridge/direct_test.go",
+      "bytes": 12929,
+      "sha256": "f1636f26da10b7923c84a56e6967d7b03fc8db8ad372bc021b7aa9972c9ded88",
+      "role": "directHandler統合テストへFlowsTotalおよびper-UID統計検証追加"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/bandlimiter/TunEngine.java",
+      "bytes": 4374,
+      "sha256": "6f3ecca8682f81e7bc7d6be44b065996bfbe086d41b0ac5fdf4dfba4447fd0ae",
+      "role": "API v3 JNI宣言（nativeSetUidBurst/nativeSetDefaultBurst/nativeGetDirectStatsV2/nativeGetUidStats）とisBurstAndTelemetrySupported()追加"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/muse/bandlimiter/TokenBucket.java",
+      "bytes": 15979,
+      "sha256": "97ab2996875936a29242dc259309ac3e0931db96735b33f049379002db65e73c",
+      "role": "v1向けカスタムバースト・acquireWithWaitCap(250ms)・バースト消費/枯渇遷移/待ち上限カウンタ実装"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/muse/bandlimiter/SocksServer.java",
+      "bytes": 41766,
+      "sha256": "267535bc9151b6ce1fbf23e97c269b7280598a6b212a47d137fe15c456431980",
+      "role": "TCP_CHUNK_SIZE=1460平滑化・250msキュー上限・setBurstBytes・flowsTotal/activeSeconds/burst統計追加"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/muse/bandlimiter/RatePolicy.java",
+      "bytes": 12510,
+      "sha256": "d89ac2ed5a07e94b64d5107cf64d98686a857dbcc8f962e57a07825514f84f22",
+      "role": "固定静音通知文言(fixedNotificationText)・バースト既定/プリセット/解決・上りバースト上限・effectiveKbps計算追加"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/muse/bandlimiter/DailyStats.java",
+      "bytes": 19490,
+      "sha256": "1932f8ec7cb5a29a7189de20c798b63af6cafd87741975a2a12506426a5a8230",
+      "role": "新規: プライバシー保護型の日次集計モデル（最大7日保持・アプリ別数値統計・依存ゼロJSON往復）"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/muse/bandlimiter/Prefs.java",
+      "bytes": 7099,
+      "sha256": "8aadf2b8d1569a5e56d15d768200b7a7dfe363a84b5b9aaf1f1ec1b3312eefa7",
+      "role": "アプリ別バースト設定キー・セッション詳細統計キー・日次集計JSON保存キー追加"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/muse/bandlimiter/LimiterVpnService.java",
+      "bytes": 75824,
+      "sha256": "260e3d2086f636631f5a7bb4aaf068cd941f4376d7c3f34edeefedf4a28b5a4f",
+      "role": "v1/v2両経路の通知完全静音化(固定文言+setOnlyAlertOnce)・バースト反映・per-UID/v1アプリ別日次統計フラッシュ(15s間隔差分書込)"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/main/java/app/muse/bandlimiter/MainActivity.java",
+      "bytes": 24831,
+      "sha256": "ff94c23a16d94ea98fc73588a4e0868d30b17b8ec6cbc1fec46b00c4b90527e4",
+      "role": "アプリ別初期バースト調整UI(128/256/384/512KB)・セッション/日次/アプリ別(per-UID)/過去7日統計表示追加"
+    },
+    {
+      "path": "projects/bandlimiter-src/app/src/test/java/app/muse/bandlimiter/BandLimiterUnitTest.java",
+      "bytes": 80751,
+      "sha256": "d1772d920083a7f4388b6d3b323825ddfb1d10b9fcc802424a4c9a4e49",
+      "role": "静音通知・バーストポリシー・TokenBucketカスタムバースト/waitCap・SocksServerテレメトリ・DailyStatsの82アサーション追加(計398件)"
+    }
+  ],
+  "metrics": {
+    "go_tests_passed": {
+      "value": 17,
+      "n": 17,
+      "period": "2026-12-24",
+      "unit": "test_functions (incl. 6 subtests, -race)"
+    },
+    "go_tests_failed": {
+      "value": 0,
+      "n": 17,
+      "period": "2026-12-24",
+      "unit": "test_functions"
+    },
+    "java_unit_tests_passed": {
+      "value": 398,
+      "n": 398,
+      "period": "2026-12-24",
+      "unit": "assertions"
+    },
+    "java_unit_tests_failed": {
+      "value": 0,
+      "n": 398,
+      "period": "2026-12-24",
+      "unit": "assertions"
+    },
+    "java_unit_tests_added": {
+      "value": 82,
+      "n": 82,
+      "period": "2026-12-24",
+      "unit": "assertions"
+    },
+    "compiler_warnings": {
+      "value": 0,
+      "n": 13,
+      "period": "2026-12-24",
+      "unit": "warnings (javac -Xlint:all -Werror & clang/gcc -Wall -Wextra -Werror)"
+    },
+    "libtun2socks_arm64_bytes": {
+      "value": 12028008,
+      "n": 1,
+      "period": "2026-12-24",
+      "unit": "bytes"
+    },
+    "libtun2socksjni_arm64_bytes": {
+      "value": 15896,
+      "n": 1,
+      "period": "2026-12-24",
+      "unit": "bytes"
+    },
+    "changed_and_added_files": {
+      "value": 17,
+      "n": 17,
+      "period": "2026-12-24",
+      "unit": "files (16 modified, 1 added)"
+    }
+  },
+  "invariants_preserved": {
+    "default_engine_mode": "ENGINE_V1_SOCKS (0, v0.7.2 default preserved)",
+    "default_average_rates_kbps": "Brave 500 / YouTube 500 / X 1000 (unchanged)",
+    "spec_3_5_self_uid_and_ipv4_and_jni_pkg": "preserved",
+    "spec_3_7_not_vpn_network_tracking": "untouched",
+    "spec_3_8_blr06_blr12": "preserved",
+    "abi_backward_compatibility": "Legacy (StartEngine/StopEngine/EngineVersion) and v2 (GetDirectStats/SetUidRate/SetDefaultRate) ABIs preserved; v3 extensions safely gated by nativeV2ApiVersion() >= 3",
+    "privacy_boundary": "Zero IPs, domains, URLs, or personal data stored in Prefs or notifications"
+  },
+  "verification": [
+    {
+      "cmd": "OUT_DIR=/home/ops/workspace/tools/bandlimiter-v2-so /home/ops/agy-workspace/muse-gemini-share/projects/bandlimiter-src/engine-v2/build-engine-v2.sh",
+      "exit": 0,
+      "detail": "CGO_ENABLED=1 go vet ./... OK; CGO_ENABLED=1 go test -v -race -count=1 ./... PASS (17/17 test funcs, 6 subtests, 2.400s, 0 races); arm64 libtun2socks.so (12028008B) & libtun2socksjni.so (15896B, -Wall -Wextra -Werror 0 warnings) built; llvm-nm verified all 15 Go exports & 15 JNI exports; llvm-readelf NEEDED only Android system libs + libtun2socks.so"
+    },
+    {
+      "cmd": "Host linux/amd64 c-shared + gcc -Wall -Wextra -Werror jni_shim.c + java JniSmokeV3",
+      "exit": 0,
+      "detail": "JNI_SMOKE_V3_OK version=tun2socks v2.7.0 + bandlimiter-v2 (xjasonlyu, commit 8dda19e) api=3 (verified nativeV2ApiVersion()==3, isDirectSupported, isBurstAndTelemetrySupported, nativeSetDefaultBurst, nativeSetUidBurst, nativeGetDirectStatsV2, nativeGetUidStats for target UID & fallback -1)"
+    },
+    {
+      "cmd": "javac -Xlint:all -Werror -encoding UTF-8 -source 17 -target 17 -cp /home/ops/android-sdk/platforms/android-36/android.jar ... && /home/ops/android-sdk/build-tools/36.0.0/d8 --min-api 29 ... && java app.muse.bandlimiter.BandLimiterUnitTest && bash -n build.sh engine-v2/build-engine-v2.sh",
+      "exit": 0,
+      "detail": "All 12 main Java files + 1 test Java file compiled with 0 warnings/errors; d8 generated classes.dex; BandLimiterUnitTest: passed=398 failed=0 (316 existing + 82 new assertions); SCRIPTS_OK"
+    },
+    {
+      "cmd": null,
+      "detail": "未検証: APK署名ビルド、Pixel 9実機インストール・ADB書込み、実機上での通知挙動・YouTube検索欄体感速度・240p再生途切れ頻度・X体感および日次ログ実測は禁止制約により未実施（Muse側で回収・署名・実機検証予定）"
+    }
+  ],
+  "decisions_needed": [
+    "実機で新設の日次ログ（YouTube枯渇回数・UDP早期ドロップ・平均実効レート）を1〜2日計測した上で、バースト既定値（YT 384KB / Brave・X 256KB）の微調整、または240p途切れが残る場合のYouTube 600kbps候補採用要否を判断（今回は平均レート据え置き）",
+    "APKバージョン番号（現行build.shは0.8.0 / versionCode 10）のインクリメント要否はMuse側の回収・署名ビルド時に決定"
+  ],
+  "blockers": [],
+  "commits": []
+}

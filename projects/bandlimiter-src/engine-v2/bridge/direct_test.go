@@ -287,6 +287,17 @@ func TestDirectHandlerTcpPerUidAndFallback(t *testing.T) {
 	if snap.UidHits != 2 || snap.UidFallbacks != 1 {
 		t.Fatalf("UID stats = hits:%d fallbacks:%d, want 2/1", snap.UidHits, snap.UidFallbacks)
 	}
+	if snap.FlowsTotal != 3 {
+		t.Fatalf("FlowsTotal = %d, want 3", snap.FlowsTotal)
+	}
+	braveStats := rates.SnapshotUidStats(uidBrave)
+	if braveStats.Flows != 1 || braveStats.BytesDown < int64(len(payload)) || braveStats.BytesUp < int64(len(payload)) {
+		t.Fatalf("Brave per-UID stats mismatch: %+v", braveStats)
+	}
+	defStats := rates.SnapshotUidStats(InvalidUid)
+	if defStats.Flows != 1 || defStats.BytesDown < int64(len(payload)) {
+		t.Fatalf("Fallback per-UID stats mismatch: %+v", defStats)
+	}
 	wantMinBytes := int64(3 * len(payload))
 	if snap.BytesUp < wantMinBytes || snap.BytesDown < wantMinBytes {
 		t.Fatalf("byte stats too small: up=%d down=%d, want >=%d", snap.BytesUp, snap.BytesDown, wantMinBytes)

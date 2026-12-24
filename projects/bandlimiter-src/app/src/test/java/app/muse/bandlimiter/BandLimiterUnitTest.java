@@ -1191,6 +1191,310 @@ public final class BandLimiterUnitTest {
                 "制限中(v2 per-UID): B500/Y500/X100000kbps", "directNotificationText clamped");
     }
 
+    // -------------------------------------------------------------------------
+    // 11. Silent notification, configurable burst, pacing smoothing & DailyStats
+    // -------------------------------------------------------------------------
+
+    private static void testSilentNotificationAndBurstPolicy() {
+        // Silent fixed notification copy: strictly "制限中" or "無制限" regardless of app/rate.
+        checkEq(RatePolicy.fixedNotificationText(true), "制限中", "fixedNotificationText limiting");
+        checkEq(RatePolicy.fixedNotificationText(false), "無制限", "fixedNotificationText unlimited");
+        check(!RatePolicy.fixedNotificationText(true).contains("kbps"),
+                "fixed notification must not contain dynamic kbps");
+        check(!RatePolicy.fixedNotificationText(true).contains("YouTube"),
+                "fixed notification must not contain foreground app name");
+
+        // Burst defaults & presets (average rates remain unchanged: 500/500/1000).
+        checkEq(RatePolicy.DEFAULT_BRAVE_KBPS, 500, "Brave default average rate unchanged");
+        checkEq(RatePolicy.DEFAULT_YOUTUBE_KBPS, 500, "YouTube default average rate unchanged");
+        checkEq(RatePolicy.DEFAULT_X_KBPS, 1000, "X default average rate unchanged");
+        checkEq(RatePolicy.DEFAULT_BRAVE_BURST_KB, 256, "Brave default burst 256KB");
+        checkEq(RatePolicy.DEFAULT_YOUTUBE_BURST_KB, 384, "YouTube default burst 384KB");
+        checkEq(RatePolicy.DEFAULT_X_BURST_KB, 256, "X default burst 256KB");
+        check(Arrays.equals(RatePolicy.BURST_PRESETS_KB, new int[]{128, 256, 384, 512}), "BURST_PRESETS_KB");
+
+        // Clamp & conversion
+        checkEq(RatePolicy.clampBurstKb(0, 256), 256, "clampBurstKb zero -> fallback");
+        checkEq(RatePolicy.clampBurstKb(-10, 384), 384, "clampBurstKb neg -> fallback");
+        checkEq(RatePolicy.clampBurstKb(4, 256), 16, "clampBurstKb min floor 16KB");
+        checkEq(RatePolicy.clampBurstKb(9999, 256), 2048, "clampBurstKb max ceiling 2048KB");
+        checkEq(RatePolicy.burstKbToBytes(384), 384L * 1024L, "burstKbToBytes 384KB");
+        checkEq(RatePolicy.upBurstBytesForDown(384L * 1024L), 65536L, "upBurst capped at 64KB");
+        checkEq(RatePolicy.upBurstBytesForDown(32L * 1024L), 32768L, "upBurst <= 64KB kept");
+        checkEq(RatePolicy.upBurstBytesForDown(1024L), TokenBucket.MIN_BURST_BYTES, "upBurst floored at 16KB");
+
+        // resolveBurstKb respects foreground app, screen-off, and lock screen
+        checkEq(RatePolicy.resolveBurstKb(RatePolicy.PKG_YOUTUBE, true, false, 256, 384, 256),
+                384, "resolveBurstKb YouTube foreground -> 384KB");
+        checkEq(RatePolicy.resolveBurstKb(RatePolicy.PKG_BRAVE, true, false, 256, 384, 256),
+                256, "resolveBurstKb Brave foreground -> 256KB");
+        checkEq(RatePolicy.resolveBurstKb(RatePolicy.PKG_YOUTUBE, false, false, 256, 384, 256),
+                256, "resolveBurstKb screen off -> min 256KB");
+        checkEq(RatePolicy.resolveBurstKb(RatePolicy.PKG_YOUTUBE, true, true, 256, 384, 256),
+                256, "resolveBurstKb lock screen -> min 256KB");
+        checkEq(RatePolicy.minTargetBurstKb(256, 384, 128), 128, "minTargetBurstKb");
+
+        // Effective throughput calculation
+        checkRange(RatePolicy.effectiveKbps(625_000L, 10L), 499.9, 500.1, "effectiveKbps 625KB/10s == 500kbps");
+        checkRange(RatePolicy.effectiveKbps(0L, 10L), 0.0, 0.0, "effectiveKbps 0 bytes");
+        checkRange(RatePolicy.effectiveKbps(100_000L, 0L), 0.0, 0.0, "effectiveKbps 0 sec");
+    }
+
+    private static void testTokenBucketCustomBurstAndWaitCap() throws Exception {
+        // 1. Custom 384KB burst passes search UI immediately without raising 500kbps steady rate.
+        FakeClock fc = new FakeClock();
+        TokenBucket tb = new TokenBucket(62500L, fc); // 500 kbps
+        tb.setBurstBytes(384L * 1024L);
+        checkEq(tb.getBurstBytes(), 384L * 1024L, "custom burst 384KB applied");
+
+        long searchBytes = 250L * 1024L;
+        for (long rem = searchBytes; rem > 0L; ) {
+            int n = (int) Math.min(1460L, rem);
+            tb.acquire(n);
+            rem -= n;
+        }
+        checkEq(fc.totalSleptNs, 0L, "250KB search burst slept 0ns inside 384KB burst");
+        checkEq(tb.getBurstDepletions(), 0L, "zero depletions while inside burst");
+        checkRange((double) tb.getBurstConsumedBytes(), searchBytes - 16, searchBytes,
+                "burstConsumedBytes matches 250KB");
+
+        // Drain rest of burst + 200KB -> exactly 1 depletion transition.
+        for (long rem = 200L * 1024L; rem > 0L; ) {
+            int n = (int) Math.min(1460L, rem);
+            tb.acquire(n);
+            rem -= n;
+        }
+        checkEq(tb.getBurstDepletions(), 1L, "exactly 1 burst depletion transition");
+
+        // Steady state after depletion must remain 500kbps (+/-1%).
+        long t0 = fc.nanoTime();
+        for (int i = 0; i < 100; i++) {
+            tb.acquire(1460);
+        }
+        double elapsedSec = (fc.nanoTime() - t0) / 1e9;
+        double actualBps = (100.0 * 1460.0) / elapsedSec;
+        checkRange(actualBps, 62500.0 * 0.99, 62500.0 * 1.01, "steady rate stays 500kbps after custom burst");
+        checkEq(tb.getBurstDepletions(), 1L, "continuous steady pacing keeps depletions == 1");
+
+        // After idle recovery (2s -> 125KB credit), small burst passes without wait,
+        // and draining again increments burstDepletions to 2.
+        fc.nowNs += 2_000_000_000L;
+        tb.acquire(1460);
+        for (long rem = 150L * 1024L; rem > 0L; ) {
+            int n = (int) Math.min(1460L, rem);
+            tb.acquire(n);
+            rem -= n;
+        }
+        checkEq(tb.getBurstDepletions(), 2L, "second depletion after idle recovery == 2");
+
+        // Single chunk > maxQueueWait at low rate never deadlocks.
+        FakeClock lowClock = new FakeClock();
+        TokenBucket low = new TokenBucket(2000L, lowClock);
+        low.acquire((int) low.getBurstBytes());
+        low.acquireWithWaitCap(1460, 250_000_000L);
+        check(lowClock.totalSleptNs >= 700_000_000L, "low-rate acquireWithWaitCap completes without deadlock");
+
+        // 2. Real-time concurrent test: 8 TCP threads with 35ms wait cap at 125KB/s must NOT drop UDP (400ms cap).
+        final TokenBucket shared = new TokenBucket(125_000L); // 1 Mbps (1460B = 11.68ms)
+        shared.setBurstBytes(TokenBucket.MIN_BURST_BYTES);
+        shared.acquire((int) TokenBucket.MIN_BURST_BYTES);
+
+        final AtomicLong tcpDone = new AtomicLong();
+        final AtomicLong udpOk = new AtomicLong();
+        final AtomicLong udpDrop = new AtomicLong();
+        final CountDownLatch startGate = new CountDownLatch(1);
+        final CountDownLatch doneGate = new CountDownLatch(9);
+        for (int i = 0; i < 8; i++) {
+            Thread t = new Thread(() -> {
+                try {
+                    startGate.await();
+                    for (int j = 0; j < 5; j++) {
+                        shared.acquireWithWaitCap(1460, 35_000_000L);
+                        tcpDone.addAndGet(1460L);
+                    }
+                } catch (InterruptedException ignored) {
+                } finally {
+                    doneGate.countDown();
+                }
+            });
+            t.setDaemon(true);
+            t.start();
+        }
+        Thread udpThread = new Thread(() -> {
+            try {
+                startGate.await();
+                for (int j = 0; j < 15; j++) {
+                    if (shared.tryAcquireWithMaxWait(1200, 400_000_000L)) {
+                        udpOk.incrementAndGet();
+                    } else {
+                        udpDrop.incrementAndGet();
+                    }
+                }
+            } catch (InterruptedException ignored) {
+            } finally {
+                doneGate.countDown();
+            }
+        });
+        udpThread.setDaemon(true);
+        udpThread.start();
+
+        long rtStart = System.nanoTime();
+        startGate.countDown();
+        check(doneGate.await(5, TimeUnit.SECONDS), "concurrent wait-cap test completed within 5s");
+        double rtSec = (System.nanoTime() - rtStart) / 1e9;
+        checkEq(tcpDone.get(), 8L * 5L * 1460L, "zero TCP starvation under wait cap");
+        checkEq(udpDrop.get(), 0L, "zero UDP drops while TCP queue capped at 35ms");
+        checkEq(udpOk.get(), 15L, "all 15 UDP packets delivered");
+        check(shared.getWaitCapHits() > 0L, "waitCapHits recorded (" + shared.getWaitCapHits() + ")");
+        double rtBps = (tcpDone.get() + udpOk.get() * 1200.0) / rtSec;
+        checkRange(rtBps, 125_000.0 * 0.78, 125_000.0 * 1.18, "concurrent wait-cap average rate preserved");
+    }
+
+    private static byte[] readN(InputStream in, int len) throws IOException {
+        byte[] buf = new byte[len];
+        int got = 0;
+        while (got < len) {
+            int r = in.read(buf, got, len - got);
+            if (r < 0) throw new EOFException();
+            got += r;
+        }
+        return buf;
+    }
+
+    private static void testSocksServerBurstAndTelemetry() throws Exception {
+        ServerSocket echoSrv = new ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"));
+        final int echoPort = echoSrv.getLocalPort();
+        Thread srvThread = new Thread(() -> {
+            while (!echoSrv.isClosed()) {
+                try {
+                    Socket s = echoSrv.accept();
+                    Thread w = new Thread(() -> {
+                        try (Socket conn = s) {
+                            byte[] buf = new byte[4096];
+                            InputStream in = conn.getInputStream();
+                            OutputStream out = conn.getOutputStream();
+                            int n;
+                            while ((n = in.read(buf)) >= 0) {
+                                out.write(buf, 0, n);
+                                out.flush();
+                            }
+                        } catch (IOException ignored) {
+                        }
+                    });
+                    w.setDaemon(true);
+                    w.start();
+                } catch (IOException ignored) {
+                    break;
+                }
+            }
+        });
+        srvThread.setDaemon(true);
+        srvThread.start();
+
+        // 500kbps with 256KB down burst / 64KB up burst
+        SocksServer proxy = new SocksServer(62500L, 62500L);
+        proxy.setBurstBytes(256L * 1024L, 64L * 1024L);
+        checkEq(proxy.getDownBurstBytes(), 256L * 1024L, "SocksServer down burst 256KB");
+        checkEq(proxy.getUpBurstBytes(), 64L * 1024L, "SocksServer up burst 64KB");
+
+        int port = proxy.start();
+        try (Socket client = new Socket("127.0.0.1", port)) {
+            client.setSoTimeout(3000);
+            InputStream in = client.getInputStream();
+            OutputStream out = client.getOutputStream();
+            out.write(new byte[]{0x05, 0x01, 0x00});
+            out.flush();
+            byte[] m = readN(in, 2);
+            checkEq(m[1] & 0xFF, 0x00, "socks telemetry auth ok");
+
+            out.write(new byte[]{
+                    0x05, 0x01, 0x00, 0x01,
+                    127, 0, 0, 1,
+                    (byte) (echoPort >>> 8), (byte) echoPort
+            });
+            out.flush();
+            byte[] rep = readN(in, 10);
+            checkEq(rep[1] & 0xFF, 0x00, "socks telemetry connect ok");
+
+            byte[] payload = new byte[32768];
+            Arrays.fill(payload, (byte) 0x5A);
+            out.write(payload);
+            out.flush();
+            byte[] echoed = readN(in, payload.length);
+            check(Arrays.equals(payload, echoed), "socks telemetry 32KB echoed");
+
+            checkEq(proxy.getFlowsTotal(), 1L, "SocksServer counted 1 TCP flow");
+            check(proxy.getActiveSeconds() >= 1L, "SocksServer counted activeSeconds >= 1");
+            check(proxy.getBurstConsumedBytes() >= 32768L,
+                    "SocksServer counted burstConsumedBytes (" + proxy.getBurstConsumedBytes() + ")");
+            checkEq(proxy.getBurstDepletions(), 0L, "32KB inside 64KB/256KB burst -> 0 depletions");
+        } finally {
+            proxy.stop();
+            echoSrv.close();
+        }
+    }
+
+    private static void testDailyStatsPersistenceAndPrivacy() {
+        checkEq(DailyStats.appSlotForPackage(RatePolicy.PKG_BRAVE), DailyStats.APP_BRAVE, "slot Brave");
+        checkEq(DailyStats.appSlotForPackage(RatePolicy.PKG_YOUTUBE), DailyStats.APP_YOUTUBE, "slot YouTube");
+        checkEq(DailyStats.appSlotForPackage(RatePolicy.PKG_X), DailyStats.APP_X, "slot X");
+        checkEq(DailyStats.appSlotForPackage("com.other.app"), DailyStats.APP_OTHER, "slot other");
+        checkEq(DailyStats.appSlotForPackage(null), DailyStats.APP_OTHER, "slot null -> other");
+
+        DailyStats.History h = new DailyStats.History();
+        DailyStats.DayRecord d1 = h.getOrCreate("2026-12-24");
+        d1.totalActiveSeconds = 120;
+        d1.uidHits = 85;
+        d1.uidFallbacks = 5;
+        d1.dnsBypass = 40;
+        d1.app(DailyStats.APP_YOUTUBE).add(5_000_000L, 400_000L, 42L, 120L, 1_200_000L, 3L, 2L, 1L);
+        d1.app(DailyStats.APP_X).add(1_000_000L, 250_000L, 20L, 20L, 512_000L, 1L, 0L, 0L);
+
+        checkEq(d1.totalBytes(), 6_650_000L, "DayRecord totalBytes");
+        checkEq(d1.totalFlows(), 62L, "DayRecord totalFlows");
+        checkEq(d1.totalBurstConsumedBytes(), 1_712_000L, "DayRecord burstConsumed");
+        checkEq(d1.totalBurstDepletions(), 4L, "DayRecord burstDepletions");
+        checkEq(d1.totalWaitCapHits(), 2L, "DayRecord waitCapHits");
+        checkEq(d1.totalDroppedUdp(), 1L, "DayRecord droppedUdp");
+        checkRange(d1.app(DailyStats.APP_YOUTUBE).effectiveKbps(), 359.9, 360.1,
+                "YouTube effectiveKbps 5.4MB/120s == 360kbps");
+        checkRange(d1.app(DailyStats.APP_X).effectiveKbps(), 499.9, 500.1,
+                "X effectiveKbps 1.25MB/20s == 500kbps");
+
+        // JSON round-trip & privacy verification (strictly numeric, zero host/ip/url fields)
+        String json = h.toJson();
+        check(!json.contains("http") && !json.contains("172.") && !json.contains("youtube.com"),
+                "DailyStats JSON contains zero URL/IP/domain data");
+        DailyStats.History parsed = DailyStats.History.fromJson(json);
+        DailyStats.DayRecord p1 = parsed.find("2026-12-24");
+        check(p1 != null, "parsed DayRecord found");
+        if (p1 != null) {
+            checkEq(p1.totalBytes(), 6_650_000L, "roundtrip totalBytes");
+            checkEq(p1.totalActiveSeconds, 120L, "roundtrip activeSeconds");
+            checkEq(p1.uidHits, 85L, "roundtrip uidHits");
+            checkEq(p1.uidFallbacks, 5L, "roundtrip uidFallbacks");
+            checkEq(p1.dnsBypass, 40L, "roundtrip dnsBypass");
+            checkEq(p1.app(DailyStats.APP_YOUTUBE).bytesDown, 5_000_000L, "roundtrip YT bytesDown");
+            checkEq(p1.app(DailyStats.APP_YOUTUBE).burstDepletions, 3L, "roundtrip YT depletions");
+            checkEq(p1.app(DailyStats.APP_YOUTUBE).waitCapHits, 2L, "roundtrip YT waitCapHits");
+            checkEq(p1.app(DailyStats.APP_X).flows, 20L, "roundtrip X flows");
+        }
+
+        // Pruning to MAX_HISTORY_DAYS (7 most recent days)
+        for (int day = 16; day <= 25; day++) {
+            h.getOrCreate(String.format("2026-12-%02d", day));
+        }
+        checkEq(h.getDays().size(), DailyStats.MAX_HISTORY_DAYS, "history pruned to 7 days");
+        checkEq(h.getDays().get(0).date, "2026-12-25", "newest date first");
+        checkEq(h.getDays().get(DailyStats.MAX_HISTORY_DAYS - 1).date, "2026-12-19", "oldest kept is 7th day");
+        check(h.find("2026-12-18") == null, "day older than 7 days pruned");
+
+        // Corrupt JSON tolerance
+        checkEq(DailyStats.History.fromJson(null).getDays().size(), 0, "null JSON safe");
+        checkEq(DailyStats.History.fromJson("").getDays().size(), 0, "empty JSON safe");
+        checkEq(DailyStats.History.fromJson("{corrupt!!").getDays().size(), 0, "corrupt JSON safe");
+    }
+
     public static void main(String[] args) throws Exception {
         testRatePolicy();
         testForegroundParser();
@@ -1202,6 +1506,10 @@ public final class BandLimiterUnitTest {
         testSocksServerDnsBypassAndStop();
         testSocksServerUdpCodecBoundary();
         testV2EnginePolicyAndPerUidFallback();
+        testSilentNotificationAndBurstPolicy();
+        testTokenBucketCustomBurstAndWaitCap();
+        testSocksServerBurstAndTelemetry();
+        testDailyStatsPersistenceAndPrivacy();
 
         System.out.println("BandLimiterUnitTest: passed=" + passed + " failed=" + failed);
         if (failed > 0) {

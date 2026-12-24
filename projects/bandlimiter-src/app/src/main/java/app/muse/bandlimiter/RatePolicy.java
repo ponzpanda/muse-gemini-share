@@ -35,6 +35,20 @@ public final class RatePolicy {
     public static final int[] VIDEO_PRESETS_KBPS = { 300, 500, 800 };
     public static final int[] X_PRESETS_KBPS = { 600, 1000, 1500 };
 
+    // Initial burst capacities (KiB): allow small UI/search bursts (150-350KB) to
+    // render immediately without raising sustained average bitrates.
+    public static final int DEFAULT_BRAVE_BURST_KB = 256;
+    public static final int DEFAULT_YOUTUBE_BURST_KB = 384;
+    public static final int DEFAULT_X_BURST_KB = 256;
+
+    public static final int[] BURST_PRESETS_KB = { 128, 256, 384, 512 };
+    public static final int MIN_BURST_KB = 16;
+    public static final int MAX_BURST_KB = 2048;
+    public static final long MAX_UP_BURST_BYTES = 65536L; // 64 KiB cap for upload bursts
+
+    public static final String NOTIF_TEXT_LIMITING = "制限中";
+    public static final String NOTIF_TEXT_UNLIMITED = "無制限";
+
     public static final int MIN_KBPS = 50;
     public static final int MAX_KBPS = 100000;
 
@@ -257,5 +271,81 @@ public final class RatePolicy {
         int y = clampKbps(youtubeKbps, DEFAULT_YOUTUBE_KBPS);
         int x = clampKbps(xKbps, DEFAULT_X_KBPS);
         return "制限中(v2 per-UID): B" + b + "/Y" + y + "/X" + x + "kbps";
+    }
+
+    /**
+     * Fixed silent foreground notification copy (never includes foreground app,
+     * dynamic kbps, or stats so app/rate changes never trigger notification updates).
+     */
+    public static String fixedNotificationText(boolean limiting) {
+        return limiting ? NOTIF_TEXT_LIMITING : NOTIF_TEXT_UNLIMITED;
+    }
+
+    public static int clampBurstKb(int kb, int fallback) {
+        int value = (kb <= 0) ? fallback : kb;
+        if (value < MIN_BURST_KB) {
+            return MIN_BURST_KB;
+        }
+        if (value > MAX_BURST_KB) {
+            return MAX_BURST_KB;
+        }
+        return value;
+    }
+
+    public static int minTargetBurstKb(int braveBurstKb, int youtubeBurstKb, int xBurstKb) {
+        int b = clampBurstKb(braveBurstKb, DEFAULT_BRAVE_BURST_KB);
+        int y = clampBurstKb(youtubeBurstKb, DEFAULT_YOUTUBE_BURST_KB);
+        int x = clampBurstKb(xBurstKb, DEFAULT_X_BURST_KB);
+        return Math.min(b, Math.min(y, x));
+    }
+
+    public static int resolveBurstKb(
+            String fgPkg,
+            boolean screenInteractive,
+            boolean keyguardLocked,
+            int braveBurstKb,
+            int youtubeBurstKb,
+            int xBurstKb) {
+        int b = clampBurstKb(braveBurstKb, DEFAULT_BRAVE_BURST_KB);
+        int y = clampBurstKb(youtubeBurstKb, DEFAULT_YOUTUBE_BURST_KB);
+        int x = clampBurstKb(xBurstKb, DEFAULT_X_BURST_KB);
+        if (!canPollForeground(screenInteractive, keyguardLocked) || !isTargetPackage(fgPkg)) {
+            return Math.min(b, Math.min(y, x));
+        }
+        if (PKG_BRAVE.equals(fgPkg)) {
+            return b;
+        }
+        if (PKG_YOUTUBE.equals(fgPkg)) {
+            return y;
+        }
+        if (PKG_X.equals(fgPkg)) {
+            return x;
+        }
+        return Math.min(b, Math.min(y, x));
+    }
+
+    public static long burstKbToBytes(int kb) {
+        int clamped = clampBurstKb(kb, MIN_BURST_KB);
+        return clamped * 1024L;
+    }
+
+    /**
+     * Caps upload burst to 64 KiB so upload handshakes/queries pass instantly
+     * without allowing excessive initial upload spikes.
+     */
+    public static long upBurstBytesForDown(long downBurstBytes) {
+        long safe = Math.max(TokenBucket.MIN_BURST_BYTES, downBurstBytes);
+        return Math.min(safe, MAX_UP_BURST_BYTES);
+    }
+
+    /**
+     * Effective average throughput in kbps across active transfer seconds.
+     * Returns 0.0 when no active transfer seconds have been observed.
+     */
+    public static double effectiveKbps(long totalBytes, long activeSeconds) {
+        if (totalBytes <= 0L || activeSeconds <= 0L) {
+            return 0.0;
+        }
+        return ((double) totalBytes * 8.0) / ((double) activeSeconds * 1000.0);
     }
 }

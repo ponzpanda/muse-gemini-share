@@ -2,6 +2,7 @@ package app.muse.bandlimiter;
 
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -11,12 +12,19 @@ import java.util.concurrent.locks.ReentrantLock;
  *
  * Acquirers reserve their send timestamp under a short fair lock and sleep
  * outside the lock, eliminating large-chunk starvation and thundering-herd polling.
+ *
+ * Supports explicit configurable burst capacity (e.g. 256-512 KB for UI bursts),
+ * bounded-queue pacing (acquireWithWaitCap) for smooth 240p playback, and lock-free
+ * burst consumption / depletion / wait-cap telemetry counters.
  */
 public final class TokenBucket {
     public static final long MIN_BURST_BYTES = 16384L;
+    public static final long MAX_BURST_BYTES = 2L * 1024L * 1024L;
     public static final double BURST_SECONDS = 0.5;
 
     private static final long NANOS_PER_SECOND = 1_000_000_000L;
+    private static final long WAIT_CAP_BACKOFF_MIN_NS = 5_000_000L;  // 5ms
+    private static final long WAIT_CAP_BACKOFF_MAX_NS = 30_000_000L; // 30ms
 
     public interface Clock {
         long nanoTime();
@@ -46,12 +54,18 @@ public final class TokenBucket {
     private final ReentrantLock lock = new ReentrantLock(true);
     private final Set<Thread> waiters = ConcurrentHashMap.newKeySet();
 
+    private final AtomicLong burstConsumedBytes = new AtomicLong();
+    private final AtomicLong burstDepletions = new AtomicLong();
+    private final AtomicLong waitCapHits = new AtomicLong();
+
     private volatile long rateBps;
+    private volatile long customBurstBytes; // 0 = auto 0.5s burst, >0 = explicit burst cap
     private volatile boolean closed;
 
     // Guarded by lock
     private boolean initialized;
     private long nextFreeNs;
+    private boolean depleted;
 
     public TokenBucket() {
         this(0L, SYSTEM_CLOCK);
@@ -67,6 +81,30 @@ public final class TokenBucket {
         }
         this.clock = clock;
         this.rateBps = Math.max(0L, bytesPerSec);
+    }
+
+    /**
+     * Sets an explicit burst capacity in bytes (<= 0 reverts to automatic 0.5s burst).
+     * Clamps any existing banked credit to the new burst cap smoothly.
+     */
+    public void setBurstBytes(long burstBytes) {
+        long clamped = clampCustomBurstBytes(burstBytes);
+        lock.lock();
+        try {
+            this.customBurstBytes = clamped;
+            long bps = this.rateBps;
+            if (bps > 0L && initialized) {
+                long now = clock.nanoTime();
+                long newBurstBytes = effectiveBurstBytes(bps, clamped);
+                long newBurstNs = bytesToNanos(newBurstBytes, bps);
+                long minNextFreeNs = now - newBurstNs;
+                if (nextFreeNs - minNextFreeNs < 0L) {
+                    nextFreeNs = minNextFreeNs;
+                }
+            }
+        } finally {
+            lock.unlock();
+        }
     }
 
     /**
@@ -86,15 +124,17 @@ public final class TokenBucket {
                 this.rateBps = 0L;
                 this.initialized = false;
                 this.nextFreeNs = 0L;
+                this.depleted = false;
                 wakeAll = true;
             } else if (oldRate == 0L || !initialized) {
                 this.rateBps = newRate;
                 this.initialized = false;
             } else {
                 long now = clock.nanoTime();
-                long oldBurstBytes = computeBurstBytes(oldRate);
+                long custom = this.customBurstBytes;
+                long oldBurstBytes = effectiveBurstBytes(oldRate, custom);
                 long oldBurstNs = bytesToNanos(oldBurstBytes, oldRate);
-                long newBurstBytes = computeBurstBytes(newRate);
+                long newBurstBytes = effectiveBurstBytes(newRate, custom);
                 long diffNs = now - nextFreeNs;
                 if (diffNs >= 0L) {
                     long creditNs = Math.min(diffNs, oldBurstNs);
@@ -131,7 +171,31 @@ public final class TokenBucket {
     }
 
     public long getBurstBytes() {
-        return computeBurstBytes(rateBps);
+        return effectiveBurstBytes(rateBps, customBurstBytes);
+    }
+
+    public long getBurstConsumedBytes() {
+        return burstConsumedBytes.get();
+    }
+
+    public long getBurstDepletions() {
+        return burstDepletions.get();
+    }
+
+    public long getWaitCapHits() {
+        return waitCapHits.get();
+    }
+
+    public void resetStats() {
+        lock.lock();
+        try {
+            depleted = false;
+        } finally {
+            lock.unlock();
+        }
+        burstConsumedBytes.set(0L);
+        burstDepletions.set(0L);
+        waitCapHits.set(0L);
     }
 
     /**
@@ -139,7 +203,18 @@ public final class TokenBucket {
      * Immediately throws {@link InterruptedException} if closed or interrupted.
      */
     public void acquire(int bytes) throws InterruptedException {
-        reserveAndWait(bytes, 0L, false);
+        reserveAndWait(bytes, 0L, false, 0L);
+    }
+
+    /**
+     * Reserves and waits for {@code bytes} while capping scheduled queue lookahead
+     * to {@code maxQueueWaitNs}. When the bucket is already depleted and adding
+     * this chunk would exceed {@code maxQueueWaitNs}, backs off briefly without
+     * advancing {@code nextFreeNs} and retries. Average rate stays strictly exact
+     * while preventing multi-flow TCP queues from starving/dropping UDP packets.
+     */
+    public void acquireWithWaitCap(int bytes, long maxQueueWaitNs) throws InterruptedException {
+        reserveAndWait(bytes, 0L, false, Math.max(0L, maxQueueWaitNs));
     }
 
     /**
@@ -148,7 +223,7 @@ public final class TokenBucket {
      * advancing the reservation state (early drop).
      */
     public boolean tryAcquireWithMaxWait(int bytes, long maxWaitNs) throws InterruptedException {
-        return reserveAndWait(bytes, maxWaitNs, true);
+        return reserveAndWait(bytes, maxWaitNs, true, 0L);
     }
 
     /**
@@ -166,7 +241,7 @@ public final class TokenBucket {
     }
 
     /**
-     * Resets closed status and burst state while preserving the configured rate.
+     * Resets closed status and burst state while preserving the configured rate and burst cap.
      */
     public void reset() {
         lock.lock();
@@ -174,12 +249,13 @@ public final class TokenBucket {
             closed = false;
             initialized = false;
             nextFreeNs = 0L;
+            depleted = false;
         } finally {
             lock.unlock();
         }
     }
 
-    private boolean reserveAndWait(int bytes, long maxWaitNs, boolean bounded)
+    private boolean reserveAndWait(int bytes, long maxWaitNs, boolean boundedDrop, long maxQueueWaitNs)
             throws InterruptedException {
         if (closed) {
             throw new InterruptedException("TokenBucket closed");
@@ -188,54 +264,103 @@ public final class TokenBucket {
             throw new InterruptedException();
         }
         if (bytes <= 0) {
-            return !bounded || maxWaitNs >= 0L;
+            return !boundedDrop || maxWaitNs >= 0L;
         }
-        if (bounded && maxWaitNs < 0L) {
+        if (boundedDrop && maxWaitNs < 0L) {
             return false;
         }
         if (rateBps <= 0L) {
             return true;
         }
 
-        final long targetNs;
-        final long initialWaitNs;
-        lock.lockInterruptibly();
-        try {
-            if (closed) {
-                throw new InterruptedException("TokenBucket closed");
-            }
-            long bps = this.rateBps;
-            if (bps <= 0L) {
-                return true;
-            }
-            long now = clock.nanoTime();
-            long burstBytes = computeBurstBytes(bps);
-            long burstNs = bytesToNanos(burstBytes, bps);
-            if (!initialized) {
-                nextFreeNs = now - burstNs;
-                initialized = true;
-            }
-            long minNextFreeNs = now - burstNs;
-            long startNs = (nextFreeNs - minNextFreeNs < 0L) ? minNextFreeNs : nextFreeNs;
-            long costNs = bytesToNanos(bytes, bps);
-            long candidateNextFreeNs = startNs + costNs;
-            long diffNs = candidateNextFreeNs - now;
-            long neededWaitNs = (diffNs > 0L) ? diffNs : 0L;
-            if (bounded && neededWaitNs > maxWaitNs) {
-                return false;
-            }
-            nextFreeNs = candidateNextFreeNs;
-            if (neededWaitNs <= 0L) {
-                return true;
-            }
-            targetNs = candidateNextFreeNs;
-            initialWaitNs = neededWaitNs;
-        } finally {
-            lock.unlock();
-        }
+        while (true) {
+            final long targetNs;
+            final long initialWaitNs;
+            long retryBackoffNs = 0L;
 
-        sleepUntil(targetNs, initialWaitNs);
-        return true;
+            lock.lockInterruptibly();
+            try {
+                if (closed) {
+                    throw new InterruptedException("TokenBucket closed");
+                }
+                long bps = this.rateBps;
+                if (bps <= 0L) {
+                    return true;
+                }
+                long now = clock.nanoTime();
+                long burstBytes = effectiveBurstBytes(bps, this.customBurstBytes);
+                long burstNs = bytesToNanos(burstBytes, bps);
+                if (!initialized) {
+                    nextFreeNs = now - burstNs;
+                    initialized = true;
+                }
+                long minNextFreeNs = now - burstNs;
+                long startNs = (nextFreeNs - minNextFreeNs < 0L) ? minNextFreeNs : nextFreeNs;
+                long costNs = bytesToNanos(bytes, bps);
+                long candidateNextFreeNs = startNs + costNs;
+                long diffNs = candidateNextFreeNs - now;
+                long neededWaitNs = (diffNs > 0L) ? diffNs : 0L;
+
+                if (boundedDrop && neededWaitNs > maxWaitNs) {
+                    return false;
+                }
+
+                boolean alreadyDepleted = (startNs - now) > 0L;
+                if (!boundedDrop && maxQueueWaitNs > 0L && neededWaitNs > maxQueueWaitNs && alreadyDepleted) {
+                    waitCapHits.incrementAndGet();
+                    long excess = neededWaitNs - maxQueueWaitNs;
+                    if (excess < WAIT_CAP_BACKOFF_MIN_NS) {
+                        retryBackoffNs = WAIT_CAP_BACKOFF_MIN_NS;
+                    } else if (excess > WAIT_CAP_BACKOFF_MAX_NS) {
+                        retryBackoffNs = WAIT_CAP_BACKOFF_MAX_NS;
+                    } else {
+                        retryBackoffNs = excess;
+                    }
+                    targetNs = now + retryBackoffNs;
+                    initialWaitNs = retryBackoffNs;
+                } else {
+                    recordReservationTelemetry(now, startNs, neededWaitNs, bytes, bps);
+                    nextFreeNs = candidateNextFreeNs;
+                    if (neededWaitNs <= 0L) {
+                        return true;
+                    }
+                    targetNs = candidateNextFreeNs;
+                    initialWaitNs = neededWaitNs;
+                }
+            } finally {
+                lock.unlock();
+            }
+
+            sleepUntil(targetNs, initialWaitNs);
+            if (retryBackoffNs == 0L) {
+                return true;
+            }
+        }
+    }
+
+    private void recordReservationTelemetry(
+            long now,
+            long startNs,
+            long neededWaitNs,
+            int bytes,
+            long bps) {
+        long creditNs = now - startNs;
+        if (creditNs > 0L) {
+            long creditBytes = (long) Math.floor(
+                    ((double) creditNs * (double) bps) / (double) NANOS_PER_SECOND);
+            long consumed = Math.min((long) bytes, Math.max(0L, creditBytes));
+            if (consumed > 0L) {
+                burstConsumedBytes.addAndGet(consumed);
+            }
+        }
+        if (neededWaitNs > 0L) {
+            if (!depleted) {
+                depleted = true;
+                burstDepletions.incrementAndGet();
+            }
+        } else {
+            depleted = false;
+        }
     }
 
     private void sleepUntil(long targetNs, long initialWaitNs) throws InterruptedException {
@@ -288,9 +413,25 @@ public final class TokenBucket {
         }
     }
 
-    private static long computeBurstBytes(long bps) {
+    private static long clampCustomBurstBytes(long burstBytes) {
+        if (burstBytes <= 0L) {
+            return 0L;
+        }
+        if (burstBytes < MIN_BURST_BYTES) {
+            return MIN_BURST_BYTES;
+        }
+        if (burstBytes > MAX_BURST_BYTES) {
+            return MAX_BURST_BYTES;
+        }
+        return burstBytes;
+    }
+
+    private static long effectiveBurstBytes(long bps, long customBurst) {
         if (bps <= 0L) {
             return MIN_BURST_BYTES;
+        }
+        if (customBurst > 0L) {
+            return customBurst;
         }
         long scaled = (long) (bps * BURST_SECONDS);
         return Math.max(scaled, MIN_BURST_BYTES);

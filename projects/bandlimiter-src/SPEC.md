@@ -21,7 +21,7 @@
 ### 2.1 データプレーン（既存 `libtun2socks.so` 完全互換）
 - `VpnService` + `addAllowedApplication(対象アプリ)` で対象 3 アプリの IPv4 通信のみを `tun0`（`172.19.0.1/30`, `0.0.0.0/0`, MTU 1500）へ取り込む。
 - `app.bandlimiter.TunEngine`（Go `tun2socks v2.7.0`, `c-shared` + JNI）→ ループバック SOCKS5（`127.0.0.1:<ephemeral>`, セッション毎ランダム 24 文字 hex の RFC 1929 認証、`ENABLE_SOCKS_AUTH` 定数で 1 行切替可能）→ Java `SocksServer` → 上流直通。
-- **GCRA / 予約型 FIFO ペーサー（`TokenBucket`）**: 従来の `synchronized` + 100ms 固定ポーリングを撤廃し、短ロックで送信可能時刻を予約→ロック外で `LockSupport.parkNanos` 待機。バースト容量は `max(rateBps * 0.5, 16384B)`、TCP は 4KB チャンクでペーシングし、大チャンク飢餓と thundering herd を根治。
+- **GCRA / 予約型 FIFO ペーサー（`TokenBucket`）**: 従来の `synchronized` + 100ms 固定ポーリングを撤廃し、短ロックで送信可能時刻を予約→ロック外で `LockSupport.parkNanos` 待機。初期バースト容量を設定可能とし（既定: Brave 256KB / YouTube 384KB / X 256KB、プリセット `128 / 256 / 384 / 512KB`、上りバーストは 64KB 上限）、平均レートを変えずに検索 UI 等の小バーストを即通過させる。TCP ペーシングチャンクは 1460B（1 MSS 相当）へ細分化し、枯渇時の予約キュー先行上限を 250ms（UDP 早期ドロップ閾値 400ms 未満）に制限することで、大チャンク塊送信や複数 TCP フローによる QUIC 動画巻き添えドロップを抑制。
 - **DNS（UDP/53）完全バイパス**: 宛先または送信元ポート 53 の UDP パケットはトークンバケットを通さず即時中継し、動画再生でバケット枯渇中でも名前解決が詰まらないようにする。
 - **QUIC / UDP 最適化（公式 YouTube 対応）**:
   - `UdpRelaySession` により `relay` と `upstream` 両ソケットを一元管理し、TCP 制御切断・60 秒無通信タイムアウト・`stop()` の全経路で確実にクローズ（v0.6 の `upstream` 永久リークを根治）。
@@ -46,7 +46,7 @@
   - `ACTION_SCREEN_OFF` / `PowerManager.isInteractive() == false` のときは **ポーリングを即時完全停止し、最小レートを適用**する（X 閲覧直後に画面オフして YouTube / Brave をバックグラウンド再生しても X の 1000kbps が残留しない）。さらに `KeyguardManager.isKeyguardLocked() == true`（ロック画面点灯中）の間は前面ポーリングを開始せず最小レートを維持し、`ACTION_USER_PRESENT`（ロック解除）で即時再開する（ロック画面無効端末では `ACTION_SCREEN_ON` で即再開）。
 - **UI / 操作性 / `MODE_OFF` サービス起動方針**:
   - `MainActivity` は `ScrollView` ラップ、レート変更時は `ACTION_UPDATE_RATES` により VPN 再起動・再認証なしで即時レート反映。
-  - 通知には適用中レート・対象アプリ名・停止アクションを表示（文言変化時のみ更新）。
+  - 通知は v1/v2 両経路とも静音化: チャンネルは `IMPORTANCE_MIN`（音・バイブ・ライト・バッジ無効）を維持し、`setOnlyAlertOnce(true)` を付与。常駐通知文言は固定（「制限中」/「無制限」のみ）とし、アプリ切り替え・画面オフ・レート/バースト変更では一切更新しない。詳細（現在アプリ・kbps・per-UID 統計・バースト消費/枯渇・日次集計）はアプリ内表示のみとする。
   - `BandLimiterTileService` は `停止 → 自動 → ON固定 → 解除 → 停止` を循環切替し、VPN 未許可時のみ API 34+ 準拠の `startActivityAndCollapse(PendingIntent)` で `MainActivity` を開く。
   - **`MODE_OFF`（制限解除モード）時は監視サービス（`LimiterVpnService`）自体を起動しない方針に統一**（`RatePolicy.shouldRunService(enabled, mode)`）。`BootReceiver`・`MainActivity`（`onResume()` / モード切替 / 有効スイッチ / レート変更）・`BandLimiterTileService`・`LimiterVpnService` の全経路で一致させ、`MODE_OFF` へ切替えた場合は稼働中の監視サービスを停止する。`enabled && mode != MODE_OFF` の場合は Wi-Fi 起動時でも `startForegroundService()` で監視サービスを起動し、起動後の Wi-Fi → モバイル自動切替を維持する。
 
@@ -72,7 +72,7 @@
 ### 4.1 v2 Direct Engine のデータプレーンと制御
 - **`engine.Start()` 撤廃**: `fdbased.Open` + `core.CreateStack` + カスタム `adapter.TransportHandler`（`engine-v2/bridge/bridge.go`）で直接上流へ dial し、`engine.Start()` の `log.Fatalf` 残余リスクおよび停止時 `stack.Wait()` ハングリスク（2 秒上限＋`context.Cancel`＋全ソケット一括クローズ）を排除。
 - **SOCKS5 / Java `SocksServer` 完全撤廃**: v2 稼働時はループバック SOCKS5 待受ポートおよび `SocksServer` を一切起動しない。`StartDirectEngine` は `F_DUPFD_CLOEXEC` で TUN FD を複製し、Java 側は `pfd.getFd()` を渡すことで `fdsan` 安全性を確保。
-- **真の per-UID 帯域制御（前面ポーリング撤廃）**: フロー開始時に 1 回だけ JNI 経由で `ConnectivityManager.getConnectionOwnerUid()`（API 29+、追加権限不要）を呼び出し、Brave（既定 500kbps）・YouTube（既定 500kbps）・X（既定 1000kbps）を独立した GCRA `TokenPacer` で制限する（PiP・分割画面・裏再生の完全独立制御）。v2 稼働時は `fg-watcher`（`UsageStats` / `dumpsys` ポーリング）を起動しない。UID 取得失敗（`INVALID_UID = -1`）または未登録 UID は安全に最小ターゲットレート（`defaultPair`）へフォールバックする。
+- **真の per-UID 帯域・バースト制御（前面ポーリング撤廃）**: フロー開始時に 1 回だけ JNI 経由で `ConnectivityManager.getConnectionOwnerUid()`（API 29+、追加権限不要）を呼び出し、Brave（既定 500kbps / 256KB バースト）・YouTube（既定 500kbps / 384KB バースト）・X（既定 1000kbps / 256KB バースト）を独立した GCRA `TokenPacer` で制限する（PiP・分割画面・裏再生の完全独立制御）。v2 稼働時は `fg-watcher`（`UsageStats` / `dumpsys` ポーリング）を起動しない。UID 取得失敗（`INVALID_UID = -1`）または未登録 UID は安全に最小ターゲットレート（`defaultPair`）へフォールバックする。API v3 では `SetUidBurst`/`SetDefaultBurst` と `GetDirectStatsV2`/`GetUidStats` を追加し、per-UID 転送量・フロー数・バースト消費/枯渇回数・待ち上限ヒット・アクティブ秒数を取得可能にした。
 - **不変条件・DNS 追従の維持**: §3.5（自 UID を `addAllowedApplication` に入れない・IPv4 のみ）と §3.7（`NET_CAPABILITY_NOT_VPN` 下位回線追跡・`RatePolicy.underlyingScore`・`selectIpv4Dns`・`onLinkPropertiesChanged` による DNS 変更追従再構築）をそのまま維持。DNS（ポート 53）はトークンバケットおよび UID 解決をバイパスして下位回線の DNS へ直接解決する。
 - **安全な段階移行・自動フォールバック**: `engine-v2/` が生成する `.so` は v0.7.2 の `StartEngine`/`StopEngine`/`EngineVersion` ABI を完全維持した上で v2 API（`V2ApiVersion` 等）を追加。万一旧 `.so` のまま v2 が選択された場合でも `TunEngine.isDirectSupported()` が未対応を検知し v0.7.2 経路へ自動フォールバックする。
 - **未検証事項**: サーバー側での Go `-race` 単体/統合テスト・Java 単体テスト・Android/arm64 `.so` クロスビルド・ホスト JVM JNI スモークまで確認済み。Pixel 9 実機での APK 署名・インストール・`getConnectionOwnerUid` 応答率・PiP 同時独立レート・24 時間電池計測は未実施（Muse 側で検算・実機検証予定）。
@@ -99,3 +99,12 @@
 - **BLR-12（`MODE_OFF` 時のサービス起動方針統一）**: `BootReceiver` と `MainActivity.onResume()` 等で `MODE_OFF` 時の挙動が不一致だった問題に対処。`RatePolicy.shouldRunService(enabled, mode)`（`enabled && mode != MODE_OFF`）に統一し、`MODE_OFF` 時は監視サービス（`LimiterVpnService`）自体を起動せず、稼働中であれば停止する仕様とした（`BootReceiver` / `MainActivity` / `BandLimiterTileService` / `LimiterVpnService` すべて統一）。
 - **v0.7.1 経路の非変更**: `NET_CAPABILITY_NOT_VPN` 下位回線追跡・`RatePolicy.underlyingScore`・IPv4 DNS 解決経路は一切変更していない。
 - **バージョン**: `versionName 0.7.2` / `versionCode 9` へ更新。
+
+### 3.9 通知静音化・バースト許容・240p平滑化・日次ログ計測（2026-12-24 実使用フィードバック反映）
+- **背景**: Pixel 9（v0.8.0 / v2 Direct 有効）実使用にて「アプリ切り替え通知を減らす/無くしたい」「YouTube 検索欄表示が遅く 240p でも時々途切れる（すぐ戻る）」「X は少し遅いがぎり使える」「ログ計測で厳密に最適化したい」とのフィードバックを受領。
+- **通知の静音化（v1/v2 両経路）**: 常駐通知を `RatePolicy.fixedNotificationText(vpnUp)`（「制限中」または「無制限」のみ）へ固定し、`setOnlyAlertOnce(true)` および `IMPORTANCE_MIN`（無音・無振動）を徹底。アプリ切替・レート変更・バースト変更では `nm.notify()` を一切呼ばず、現在アプリ・kbps・UID/バースト/日次統計はすべて `MainActivity` 内に表示する。
+- **初期バースト許容（平均レート不変）**: 平均レート既定（Brave/YouTube 500kbps、X 1000kbps）は維持したまま、トークンバケットにアプリ別初期バースト容量を導入（既定: Brave 256KB / YouTube 384KB / X 256KB、設定プリセット `128 / 256 / 384 / 512KB`、上りは 64KB 上限）。v2 は per-UID `TokenPacer`、v1 は `SocksServer` の `TokenBucket` へ適用。検索 UI・API レスポンス・サムネイル数枚（約 150〜350KB）を即通過させつつ、連続動画再生時は定常 500kbps に収束させ ABR の高画質誤誘導を抑える。
+- **240p 途切れ対策（ペーシング平滑化＋予約キュー上限）**:
+  - TCP ペーシングチャンクを `4096B`（500kbps で 65.5ms/塊）から `1460B`（1 IPv4 TCP MSS 相当、23.4ms/パケット）へ細分化し、大チャンク停止→一気放出のジッタを約 1/3 に平滑化。
+  - 枯渇時の予約キュー先行上限（`TcpMaxQueueWait = 250ms`、デッドロック防止条件付きバックオフ再試行）を v1/v2 両方の `TokenBucket`/`TokenPacer` に導入。複数 TCP フローが `nextFree` を 400ms 超まで押し上げて QUIC/UDP 動画パケット（`UdpDownMaxWait = 400ms`）を巻き添え早期ドロップさせる現象を構造的に抑止（平均レートは厳密維持）。
+- **ログ計測・日次集計（プライバシー保護）**: per-UID（Brave / YouTube / X / その他）転送量（↓/↑）・バースト消費量・枯渇遷移回数・待ち上限ヒット数・UID 解決ヒット/フォールバック・フロー数・アクティブ転送秒数ベース平均実効レート（kbps）をアプリ内に表示し、`DailyStats` により `Prefs` へ最大 7 日分の日次数値集計を保存。IP アドレス・ドメイン・URL・個人情報はいっさい記録しない。

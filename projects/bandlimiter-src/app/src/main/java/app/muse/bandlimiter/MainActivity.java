@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.pm.PackageManager;
 import android.graphics.Insets;
 import android.net.VpnService;
 import android.os.Build;
@@ -32,7 +31,6 @@ public final class MainActivity extends Activity {
     public static final String EXTRA_START_FROM_TILE = "start_from_tile";
 
     private static final int REQ_VPN = 1;
-    private static final int REQ_NOTIF = 2;
     private static final String STATE_PENDING_START = "pending_start";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -49,7 +47,6 @@ public final class MainActivity extends Activity {
     private boolean v2NativeSupported = false;
     private boolean pendingStart = false;
     private boolean updatingUi = false;
-    private boolean notifRequested = false;
 
     private final Runnable ticker = new Runnable() {
         @Override
@@ -203,18 +200,42 @@ public final class MainActivity extends Activity {
                 Prefs.KEY_BRAVE_KBPS,
                 RatePolicy.VIDEO_PRESETS_KBPS,
                 RatePolicy.DEFAULT_BRAVE_KBPS,
+                "kbps",
+                sp));
+        root.addView(rateRow(
+                "Brave の初期バースト（UI/検索を即通す容量）",
+                Prefs.KEY_BRAVE_BURST_KB,
+                RatePolicy.BURST_PRESETS_KB,
+                RatePolicy.DEFAULT_BRAVE_BURST_KB,
+                "KB",
                 sp));
         root.addView(rateRow(
                 "YouTube の上限",
                 Prefs.KEY_YOUTUBE_KBPS,
                 RatePolicy.VIDEO_PRESETS_KBPS,
                 RatePolicy.DEFAULT_YOUTUBE_KBPS,
+                "kbps",
+                sp));
+        root.addView(rateRow(
+                "YouTube の初期バースト（検索欄/サムネ用）",
+                Prefs.KEY_YOUTUBE_BURST_KB,
+                RatePolicy.BURST_PRESETS_KB,
+                RatePolicy.DEFAULT_YOUTUBE_BURST_KB,
+                "KB",
                 sp));
         root.addView(rateRow(
                 "X の上限",
                 Prefs.KEY_X_KBPS,
                 RatePolicy.X_PRESETS_KBPS,
                 RatePolicy.DEFAULT_X_KBPS,
+                "kbps",
+                sp));
+        root.addView(rateRow(
+                "X の初期バースト（TL初動用）",
+                Prefs.KEY_X_BURST_KB,
+                RatePolicy.BURST_PRESETS_KB,
+                RatePolicy.DEFAULT_X_BURST_KB,
+                "KB",
                 sp));
 
         statusView = new TextView(this);
@@ -235,7 +256,7 @@ public final class MainActivity extends Activity {
         root.addView(stopBtn);
 
         TextView note = new TextView(this);
-        note.setText("初回のみ VPN の許可ダイアログが出ます。前面アプリ連動は「使用状況へのアクセス」を許可すると省電力（adb不要）で動作し、未許可時は DUMP 権限または最小レートへ自動フォールバックします。画面オフ時はポーリングを停止し最小レートを適用します。Spotify・Pudding EQ・サキヨミは対象外です。");
+        note.setText("初回のみ VPN の許可ダイアログが出ます。常駐通知は静音（制限中/無制限のみ）で、詳細と日次統計はこの画面に表示します（接続先や個人情報は記録しません）。初期バーストは平均レートを変えず検索UIや一覧表示だけ先に通します。Spotify・Pudding EQ・サキヨミは対象外です。");
         root.addView(note);
 
         scroll.addView(root);
@@ -244,8 +265,6 @@ public final class MainActivity extends Activity {
         if (savedInstanceState == null) {
             if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_START_FROM_TILE, false)) {
                 handleStartFromTile();
-            } else {
-                maybeRequestNotificationPermission();
             }
         }
     }
@@ -312,29 +331,26 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void maybeRequestNotificationPermission() {
-        if (notifRequested) return;
-        if (Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
-                        != PackageManager.PERMISSION_GRANTED) {
-            notifRequested = true;
-            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
-        }
-    }
 
-    private View rateRow(String label, String key, int[] options, int defaultKbps, SharedPreferences sp) {
+    private View rateRow(
+            String label,
+            String key,
+            int[] options,
+            int defaultVal,
+            String unit,
+            SharedPreferences sp) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         TextView tv = new TextView(this);
         tv.setText(label);
-        tv.setTextSize(16);
+        tv.setTextSize(15);
         box.addView(tv);
         RadioGroup rg = new RadioGroup(this);
         rg.setOrientation(RadioGroup.HORIZONTAL);
-        int saved = sp.getInt(key, defaultKbps);
+        int saved = sp.getInt(key, defaultVal);
         for (int opt : options) {
             RadioButton rb = new RadioButton(this);
-            rb.setText(opt + "kbps");
+            rb.setText(opt + unit);
             rb.setId(View.generateViewId());
             rb.setTag(opt);
             rg.addView(rb);
@@ -354,6 +370,7 @@ public final class MainActivity extends Activity {
                     startLimiter();
                 }
             }
+            refreshStatus();
         });
         box.addView(rg);
         return box;
@@ -382,7 +399,6 @@ public final class MainActivity extends Activity {
             pendingStart = true;
             startActivityForResult(prep, REQ_VPN);
         } else {
-            maybeRequestNotificationPermission();
             startForegroundService(new Intent(this, LimiterVpnService.class));
         }
     }
@@ -394,8 +410,7 @@ public final class MainActivity extends Activity {
             pendingStart = false;
             if (resultCode == RESULT_OK) {
                 if (RatePolicy.shouldRunService(Prefs.enabled(this), Prefs.mode(this))) {
-                    maybeRequestNotificationPermission();
-                    startForegroundService(new Intent(this, LimiterVpnService.class));
+                        startForegroundService(new Intent(this, LimiterVpnService.class));
                 }
             } else {
                 disableLimiter(Prefs.get(this));
@@ -442,36 +457,114 @@ public final class MainActivity extends Activity {
         int cur = sp.getInt(Prefs.KEY_CUR_KBPS, 0);
         String curPkg = Prefs.curPkg(this);
         String appSuffix = "";
-        if (cur > 0 && Prefs.activeEngine(this) != Prefs.ENGINE_V2_DIRECT) {
-            String appLabel = RatePolicy.displayName(curPkg.isEmpty() ? null : curPkg);
-            appSuffix = "（現在 " + cur + "kbps / " + appLabel + "）";
+        int activeEng = Prefs.activeEngine(this);
+        if (cur > 0) {
+            if (activeEng == Prefs.ENGINE_V2_DIRECT) {
+                appSuffix = "（B" + Prefs.braveKbps(this) + "/Y" + Prefs.youtubeKbps(this)
+                        + "/X" + Prefs.xKbps(this) + "kbps）";
+            } else {
+                String appLabel = RatePolicy.displayName(curPkg.isEmpty() ? null : curPkg);
+                appSuffix = "（現在 " + cur + "kbps / " + appLabel + "）";
+            }
         }
         statusView.setText("状態: " + st + appSuffix);
 
         long session = Math.max(0L, sp.getLong(Prefs.KEY_SESSION_BYTES, 0L));
+        long sessionFlows = Prefs.sessionFlows(this);
+        long sessionActiveSec = Prefs.sessionActiveSec(this);
+        long sessionBurstConsumed = Prefs.sessionBurstConsumed(this);
+        long sessionBurstDepletions = Prefs.sessionBurstDepletions(this);
+        long sessionWaitCapHits = Prefs.sessionWaitCapHits(this);
+        double sessionEffKbps = RatePolicy.effectiveKbps(session, sessionActiveSec);
+
         long today = Prefs.todayBytes(this);
         String fgSource = Prefs.fgSource(this);
         long droppedUdp = Prefs.droppedUdp(this);
         long dnsBypass = Prefs.dnsBypass(this);
-        int activeEng = Prefs.activeEngine(this);
+
+        DailyStats.History history = Prefs.dailyStatsHistory(this);
+        String todayDate = Prefs.todayDateString();
+        DailyStats.DayRecord todayRec = history.find(todayDate);
 
         StringBuilder sb = new StringBuilder();
-        sb.append("このセッションの転送量: ").append(fmt(session)).append('\n');
-        sb.append("今日の転送量: ").append(fmt(today)).append('\n');
-        sb.append("稼働エンジン設定: ").append(Prefs.engineLabel(effectiveEngine)).append('\n');
-        sb.append("前面検出方式: ").append(fgSource).append('\n');
+        sb.append("【セッション統計】\n");
+        sb.append("転送量: ").append(fmt(session))
+                .append(" / 平均実効: ").append(fmtKbps(sessionEffKbps))
+                .append("（稼働 ").append(sessionActiveSec).append("秒）\n");
+        sb.append("フロー数: ").append(sessionFlows)
+                .append(" / バースト消費: ").append(fmt(sessionBurstConsumed))
+                .append(" / 枯渇: ").append(sessionBurstDepletions).append("回");
+        if (sessionWaitCapHits > 0L) {
+            sb.append(" / 待ち上限: ").append(sessionWaitCapHits).append("回");
+        }
+        sb.append('\n');
+        sb.append("稼働エンジン: ").append(Prefs.engineLabel(effectiveEngine))
+                .append(" / 検出: ").append(fgSource).append('\n');
         if (activeEng == Prefs.ENGINE_V2_DIRECT) {
-            sb.append("UID解決: ヒット ").append(Prefs.uidHits(this))
+            sb.append("UID解決(セッション): ヒット ").append(Prefs.uidHits(this))
                     .append(" / フォールバック ").append(Prefs.uidFallbacks(this)).append('\n');
         }
-        if (dnsBypass > 0L) {
-            sb.append("DNSバイパス: ").append(dnsBypass).append(" パケット\n");
+        sb.append("DNSバイパス: ").append(dnsBypass)
+                .append(" / UDP早期ドロップ: ").append(droppedUdp).append('\n');
+
+        sb.append("\n【日次集計 (").append(todayDate).append(")】\n");
+        if (todayRec != null) {
+            sb.append("合計: ").append(fmt(Math.max(today, todayRec.totalBytes())))
+                    .append(" / 平均実効: ").append(fmtKbps(todayRec.effectiveKbps()))
+                    .append(" / フロー: ").append(todayRec.totalFlows()).append('\n');
+            sb.append("バースト消費: ").append(fmt(todayRec.totalBurstConsumedBytes()))
+                    .append(" / 枯渇: ").append(todayRec.totalBurstDepletions()).append("回")
+                    .append(" / 待ち上限: ").append(todayRec.totalWaitCapHits()).append("回\n");
+            sb.append("UID解決: ヒット ").append(todayRec.uidHits)
+                    .append(" / フォールバック ").append(todayRec.uidFallbacks)
+                    .append(" / UDPドロップ: ").append(todayRec.totalDroppedUdp()).append('\n');
+            sb.append("アプリ別(per-UID):\n");
+            boolean anyApp = false;
+            for (int i = 0; i < DailyStats.APP_COUNT; i++) {
+                DailyStats.AppCounters ac = todayRec.app(i);
+                if (ac.isEmpty()) continue;
+                anyApp = true;
+                sb.append("  ").append(DailyStats.APP_LABELS[i]).append(": ")
+                        .append(fmt(ac.totalBytes()))
+                        .append(" (↓").append(fmt(ac.bytesDown))
+                        .append("/↑").append(fmt(ac.bytesUp)).append(") ")
+                        .append(fmtKbps(ac.effectiveKbps()))
+                        .append(" fl=").append(ac.flows)
+                        .append(" burst=").append(fmt(ac.burstConsumedBytes))
+                        .append("/枯渇").append(ac.burstDepletions);
+                if (ac.droppedUdp > 0L) {
+                    sb.append(" drop=").append(ac.droppedUdp);
+                }
+                sb.append('\n');
+            }
+            if (!anyApp) {
+                sb.append("  （本日の記録はまだありません）\n");
+            }
+        } else {
+            sb.append("今日の転送量: ").append(fmt(today)).append("（詳細集計待機中）\n");
         }
-        if (droppedUdp > 0L) {
-            sb.append("UDP早期ドロップ: ").append(droppedUdp).append(" パケット\n");
+
+        java.util.List<DailyStats.DayRecord> pastDays = history.getDays();
+        if (pastDays.size() > 1) {
+            sb.append("\n【過去日次サマリ（最大").append(DailyStats.MAX_HISTORY_DAYS).append("日）】\n");
+            for (DailyStats.DayRecord d : pastDays) {
+                if (todayDate.equals(d.date)) continue;
+                sb.append("  ").append(d.date).append(": ")
+                        .append(fmt(d.totalBytes()))
+                        .append(" / ").append(fmtKbps(d.effectiveKbps()))
+                        .append(" / fl=").append(d.totalFlows())
+                        .append(" / 枯渇").append(d.totalBurstDepletions())
+                        .append(" / drop=").append(d.totalDroppedUdp()).append('\n');
+            }
         }
-        sb.append("エンジン: ").append(engineVersion);
+
+        sb.append("\nエンジン: ").append(engineVersion);
         statsView.setText(sb.toString());
+    }
+
+    private static String fmtKbps(double kbps) {
+        if (kbps <= 0.0) return "0 kbps";
+        return String.format(Locale.US, "%.0f kbps", kbps);
     }
 
     private static String fmt(long bytes) {

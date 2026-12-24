@@ -71,7 +71,7 @@ echo "=== 3. Build Android/arm64 libtun2socksjni.so (-Wall -Wextra -Werror) ==="
   -L"$OUT_DIR" -ltun2socks
 
 echo "=== 4. Verify dynamic symbols & NEEDED ==="
-"$LLVM_NM" -D "$OUT_DIR/libtun2socks.so" | grep -E ' (StartEngine|StopEngine|EngineVersion|FreeCString|V2ApiVersion|RegisterUidResolver|StartDirectEngine|StopDirectEngine|SetUidRate|SetDefaultRate|GetDirectStats)$'
+"$LLVM_NM" -D "$OUT_DIR/libtun2socks.so" | grep -E ' (StartEngine|StopEngine|EngineVersion|FreeCString|V2ApiVersion|RegisterUidResolver|StartDirectEngine|StopDirectEngine|SetUidRate|SetDefaultRate|SetUidBurst|SetDefaultBurst|GetDirectStats|GetDirectStatsV2|GetUidStats)$'
 "$LLVM_NM" -D "$OUT_DIR/libtun2socksjni.so" | grep -E ' (JNI_OnLoad|Java_app_bandlimiter_TunEngine_)'
 "$LLVM_READELF" -d "$OUT_DIR/libtun2socks.so" "$OUT_DIR/libtun2socksjni.so" | grep NEEDED
 

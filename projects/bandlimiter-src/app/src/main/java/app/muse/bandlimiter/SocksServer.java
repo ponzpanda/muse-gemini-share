@@ -80,7 +80,8 @@ public final class SocksServer {
     private static final int UDP_IDLE_TIMEOUT_MS = 60_000;
     private static final long UDP_IDLE_TIMEOUT_NS = TimeUnit.MILLISECONDS.toNanos(UDP_IDLE_TIMEOUT_MS);
 
-    private static final int TCP_CHUNK_SIZE = 4096;
+    private static final int TCP_CHUNK_SIZE = 1460;
+    private static final long TCP_MAX_QUEUE_WAIT_NS = 250_000_000L;
     private static final int UDP_UPSTREAM_RCVBUF = 24576;
     private static final long UDP_DOWN_MAX_WAIT_NS = 400_000_000L;
     private static final int UDP_UP_ACK_BYPASS_BYTES = 128;
@@ -115,6 +116,9 @@ public final class SocksServer {
     private final AtomicLong bytesUp = new AtomicLong();
     private final AtomicLong droppedUdpPackets = new AtomicLong();
     private final AtomicLong dnsBypassPackets = new AtomicLong();
+    private final AtomicLong flowsTotal = new AtomicLong();
+    private final AtomicLong activeSeconds = new AtomicLong();
+    private final AtomicLong lastActiveSec = new AtomicLong();
 
     private final Set<Socket> openSockets = ConcurrentHashMap.newKeySet();
     private final Set<UdpRelaySession> udpSessions = ConcurrentHashMap.newKeySet();
@@ -207,6 +211,19 @@ public final class SocksServer {
         setRateBps(bps, bps);
     }
 
+    public void setBurstBytes(long downBurstBytes, long upBurstBytes) {
+        downBucket.setBurstBytes(downBurstBytes);
+        upBucket.setBurstBytes(upBurstBytes);
+    }
+
+    public long getDownBurstBytes() {
+        return downBucket.getBurstBytes();
+    }
+
+    public long getUpBurstBytes() {
+        return upBucket.getBurstBytes();
+    }
+
     public long getRateBps() {
         return downBucket.getRateBps();
     }
@@ -235,8 +252,45 @@ public final class SocksServer {
         return dnsBypassPackets.get();
     }
 
+    public long getFlowsTotal() {
+        return flowsTotal.get();
+    }
+
+    public long getActiveSeconds() {
+        return activeSeconds.get();
+    }
+
+    public long getBurstConsumedBytes() {
+        return downBucket.getBurstConsumedBytes() + upBucket.getBurstConsumedBytes();
+    }
+
+    public long getBurstDepletions() {
+        return downBucket.getBurstDepletions() + upBucket.getBurstDepletions();
+    }
+
+    public long getWaitCapHits() {
+        return downBucket.getWaitCapHits() + upBucket.getWaitCapHits();
+    }
+
     public int getActiveUdpSessions() {
         return udpSessions.size();
+    }
+
+    private void recordActiveSecond() {
+        long nowSec = System.currentTimeMillis() / 1000L;
+        if (nowSec <= 0L) {
+            return;
+        }
+        while (true) {
+            long prev = lastActiveSec.get();
+            if (nowSec <= prev) {
+                return;
+            }
+            if (lastActiveSec.compareAndSet(prev, nowSec)) {
+                activeSeconds.incrementAndGet();
+                return;
+            }
+        }
     }
 
     /** Package-private DNS port check helper for tests. */
@@ -603,6 +657,7 @@ public final class SocksServer {
                 throw e;
             }
 
+            flowsTotal.incrementAndGet();
             startGate.countDown();
             pump(upstream, client, downBucket, bytesDown, lastActivityNs);
             try {
@@ -683,10 +738,11 @@ public final class SocksServer {
                     continue;
                 }
                 lastActivityNs.set(System.nanoTime());
-                bucket.acquire(n);
+                bucket.acquireWithWaitCap(n, TCP_MAX_QUEUE_WAIT_NS);
                 out.write(buf, 0, n);
                 out.flush();
                 counter.addAndGet(n);
+                recordActiveSecond();
             }
         } catch (IOException | InterruptedException ignored) {
         } finally {
@@ -730,6 +786,7 @@ public final class SocksServer {
                 return;
             }
 
+            flowsTotal.incrementAndGet();
             writeReply(out, REP_SUCCESS, LOOPBACK_IPV4, session.getRelayLocalPort());
 
             // UDP association lifetime is bounded by TCP control close, 60s UDP idle timeout, or stop().
@@ -860,6 +917,7 @@ public final class SocksServer {
                 try {
                     session.relay.send(sendPacket);
                     bytesDown.addAndGet(payloadLen);
+                    recordActiveSecond();
                 } catch (IOException e) {
                     if (!running || session.isClosed()) {
                         return;
@@ -920,7 +978,7 @@ public final class SocksServer {
                     dnsBypassPackets.incrementAndGet();
                 } else if (parsed.dataLen > UDP_UP_ACK_BYPASS_BYTES) {
                     try {
-                        upBucket.acquire(parsed.dataLen);
+                        upBucket.acquireWithWaitCap(parsed.dataLen, TCP_MAX_QUEUE_WAIT_NS);
                     } catch (InterruptedException e) {
                         return;
                     }
@@ -932,6 +990,7 @@ public final class SocksServer {
                 try {
                     session.upstream.send(sendPacket);
                     bytesUp.addAndGet(parsed.dataLen);
+                    recordActiveSecond();
                 } catch (IOException e) {
                     if (!running || session.isClosed()) {
                         return;
