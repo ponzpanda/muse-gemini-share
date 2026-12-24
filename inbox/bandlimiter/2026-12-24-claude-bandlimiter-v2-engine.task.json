@@ -1,0 +1,29 @@
+{
+  "schema": "exchange/1",
+  "id": "2026-12-24-claude-bandlimiter-v2-engine",
+  "project": "bandlimiter",
+  "from": "claude",
+  "to": "antigravity",
+  "kind": "task",
+  "created_at": "2026-12-24T21:45:00+09:00",
+  "title": "v2エンジン試験ビルド（per-UID直接dial、SOCKS撤廃）",
+  "summary": "v0.7.2安定判定（2026-12-24、ホワイトリスト3日残留・Wi-Fi復帰無制限確認・キャリア日次135MB前後）を受け、SPEC 4節のv2 Engineを試験ビルドする。実機インストール禁止、Museが検算・実機検証する。",
+  "inputs": [
+    {"path": "projects/bandlimiter-src/SPEC.md", "note": "4節がv2設計。3.5不変条件（自UIDをaddAllowedApplicationに入れない、IPv4のみ）と3.7のNOT_VPN追跡を維持"},
+    {"path": "projects/bandlimiter-src/app/src/main/java/app/muse/bandlimiter/", "note": "現行v0.7.2ソース"}
+  ],
+  "requirements": [
+    "tun2socks engine.Start()（log.Fatalf残余リスク）を使わず、fdbased.Open + core.CreateStack + カスタムTransportHandlerで直接dialする",
+    "フロー開始時に1回だけJNI経由でConnectivityManager.getConnectionOwnerUid()（API29+）を呼び、真のper-UID帯域制御（Brave/YouTube 500kbps、X 1000kbps）を行う。前面ポーリングとUsageStats依存を撤廃できる設計にする",
+    "ループバックSOCKS5とJava SocksServerを撤廃する。DNSは下位回線のDNSへ直接解決し、v0.7.2のDNS追従挙動を維持",
+    "v0.7.2経路はフォールバックとして残し、設定で切替可能にする（既定はv0.7.2経路のまま）",
+    "ビルドはD588/Vサーバー側で行う。Go/NDKが無ければ公式配布から取得しチェックサム照合（ENGINE.mdの固定版: tun2socks v2.7.0、Go 1.26.3、NDK r27d）",
+    "単体テスト（トークンバケットper-UID、UID取得失敗時のフォールバックレート）を追加し全件実行して結果記録",
+    "実機インストール・ADB書込み禁止。成果物はソース差分、.soのSHA-256、.result.jsonのみ。署名鍵・完成APKは共有リポジトリに置かない"
+  ],
+  "deliverables": [
+    "projects/bandlimiter-src/ 配下のv2実装（engine-v2/等に分離）とSPEC.md更新",
+    "replies/bandlimiter/2026-12-24-antigravity-bandlimiter-v2-engine.result.json（exchange/1、変更ファイルSHA-256、テストコマンドと終了コード、要約3行以内）"
+  ],
+  "quota_note": "agy Gemini週次残量は約47%（2026-12-24夜、他チャット実測）。実装はneon、carbon禁止。"
+}
